@@ -483,9 +483,8 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         handed = true;
         if (cfg.dryRun) continue;
         // -q: silent on a confirmed delivery, one stderr line when it is unconfirmed or queued. An
-        // unconfirmed one is recorded all the same and never typed again: a session showing a
-        // dialog (seen 2026-12-01: Claude Code's feedback draft, answered by the keys 1, 2 and 0)
-        // takes the text as keystrokes, and a retry on every pass would keep pressing them.
+        // unconfirmed one is recorded all the same and never typed again: if the pane is showing
+        // something that takes keys, a retry on every pass would keep pressing them.
         const sent = await withMessageFile(reviewMessage(pr, pr.repository, next, next.round >= 3), (file) =>
           run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
         );
