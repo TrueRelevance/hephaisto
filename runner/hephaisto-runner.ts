@@ -482,9 +482,18 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         log(`handing review ${next.id} (round ${next.round}, ${next.verdict}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
         handed = true;
         if (cfg.dryRun) continue;
-        await withMessageFile(reviewMessage(pr, pr.repository, next, next.round >= 3), (file) =>
-          run('agent-deck', ['session', 'send', '-message-file', file, s.id], { timeout: 120_000 }),
+        // -q: silent on a confirmed delivery, one stderr line when it is unconfirmed or queued. An
+        // unconfirmed one is recorded all the same and never typed again: a session showing a
+        // dialog (seen 2026-12-01: Claude Code's feedback draft, answered by the keys 1, 2 and 0)
+        // takes the text as keystrokes, and a retry on every pass would keep pressing them.
+        const sent = await withMessageFile(reviewMessage(pr, pr.repository, next, next.round >= 3), (file) =>
+          run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
         );
+        const unconfirmed = sent.stderr.trim();
+        if (unconfirmed) {
+          log(`the review may not have reached ${s.title}: ${unconfirmed.split('\n')[0]}`);
+          report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} was sent, but agent-deck could not confirm it arrived: look at the session`;
+        }
         state.handed[s.id] = [...(state.handed[s.id] ?? []), next.id];
         report.reviewsHandedOn = state.handed[s.id]!.length;
         saveState(state);
