@@ -81,6 +81,58 @@ public sealed class GitHubClientTests
         callers.Should().BeEquivalentTo("PlannerService.cs");
     }
 
+    // --- pull request reviews (v0.16.0) ------------------------------------------------------
+
+    [Fact]
+    public async Task The_open_pull_requests_are_read_with_their_head_and_base_commits()
+    {
+        var (client, handler, _) = Build(_ => Json(HttpStatusCode.OK, """
+            [{"number":12,"node_id":"PR_1","title":"Round half-up","body":null,"html_url":"https://github.com/octo/shop/pull/12",
+              "user":{"login":"Flou21","id":40125985},"draft":false,"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T10:00:00Z",
+              "head":{"ref":"fix/round","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"octo/shop"}},
+              "base":{"ref":"main","sha":"cccccccccccccccccccccccccccccccccccccccc","repo":{"full_name":"octo/shop"}}}]
+            """));
+
+        var list = await client.ListOpenPullRequestsAsync(Repo, Ct);
+
+        handler.Requests.Single().Uri.Should().Be("https://github.example/api/v3/repos/octo/shop/pulls?state=open&sort=updated&direction=desc&per_page=100");
+        var pr = list.Value!.Should().ContainSingle().Subject;
+        pr.Number.Should().Be(12);
+        pr.HeadSha.Should().Be(new string('a', 40));
+        pr.BaseSha.Should().Be(new string('c', 40));
+        pr.BaseRef.Should().Be("main");
+        pr.Author.Login.Should().Be("Flou21");
+        pr.Body.Should().BeNull();
+        pr.HeadRepository.Should().Be("octo/shop");
+    }
+
+    [Fact]
+    public async Task A_review_is_one_post_on_its_commit_with_its_comments_on_the_new_side()
+    {
+        var (client, handler, _) = Build(_ => Json(HttpStatusCode.OK, """
+            {"id":77,"user":{"login":"tr-agent-dev","id":339094978},"state":"CHANGES_REQUESTED","body":"b","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+             "submitted_at":"2026-12-01T10:05:00Z","html_url":"https://github.com/octo/shop/pull/12#pullrequestreview-77"}
+            """));
+
+        var posted = await client.CreatePullRequestReviewAsync(Repo, 12, new string('a', 40), GitHubReviewEvent.RequestChanges, "b",
+            [new GitHubReviewComment("src/A.cs", 3, "Null here.")], Ct);
+
+        var sent = handler.Requests.Single();
+        sent.Method.Should().Be(HttpMethod.Post);
+        sent.Uri.Should().Be("https://github.example/api/v3/repos/octo/shop/pulls/12/reviews");
+        using var body = System.Text.Json.JsonDocument.Parse(sent.Body);
+        body.RootElement.GetProperty("commit_id").GetString().Should().Be(new string('a', 40));
+        body.RootElement.GetProperty("event").GetString().Should().Be("REQUEST_CHANGES");
+        var comment = body.RootElement.GetProperty("comments")[0];
+        comment.GetProperty("path").GetString().Should().Be("src/A.cs");
+        comment.GetProperty("line").GetInt32().Should().Be(3);
+        comment.GetProperty("side").GetString().Should().Be("RIGHT");
+
+        posted.Ok.Should().BeTrue();
+        posted.Value!.Id.Should().Be(77);
+        posted.Value.Author.Login.Should().Be("tr-agent-dev");
+    }
+
     // --- the list ---------------------------------------------------------------------------
 
     [Fact]

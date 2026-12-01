@@ -25,6 +25,13 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   `query_prometheus`, with thresholds, a level in words and glyphs, and a link to the dashboard
   that explains it (`health.tiles`; [The health page](https://docs.hephaisto.dev/operate/health)).
   Empty until configured.
+- **Pull request reviews** (`github.pullRequestReview`; [Pull request reviews](https://docs.hephaisto.dev/operate/pull-request-reviews)).
+  Every open pull request of the listed repositories is reviewed by Claude in a read-only coder
+  Job of phase `pr-review` (contract `pr-review-*.schema.json` v1 in dev-context), independently
+  of whoever wrote it, and posted as ONE review from the agent's account: a verdict, a summary,
+  and comments held to lines of the diff. A new push is reviewed again with the earlier reviews
+  in the request, up to `maxReviewsPerPullRequest`; then a person takes over. Nothing is stored:
+  each review carries a marker. `/pullrequests` shows where each pull request stands.
 
 ## v0.15.0 — unreleased
 

@@ -59,6 +59,9 @@ public sealed partial class GitHubOptions
     /// <summary>The planner (v0.15.0): one project's open issues, walked through in the console.</summary>
     public GitHubPlannerOptions Planner { get; set; } = new();
 
+    /// <summary>Pull request reviews (v0.16.0): Claude reviews every open pull request of the listed repositories.</summary>
+    public GitHubPullRequestReviewOptions PullRequestReview { get; set; } = new();
+
     /// <summary>The approvers as numbers. Only meaningful once <see cref="Problems"/> is empty.</summary>
     public IReadOnlySet<long> ApproverIds() =>
         Approvers
@@ -91,14 +94,19 @@ public sealed partial class GitHubOptions
         {
             // The one fault an install with GitHub off can have: a planner that was asked for
             // and would silently never show a board.
-            return Planner.Enabled
-                ? ["GitHub:Planner:Enabled needs GitHub:Enabled: the planner reads its board with the agent's GitHub token, and there is none."]
-                : [];
+            return (Planner.Enabled
+                    ? ["GitHub:Planner:Enabled needs GitHub:Enabled: the planner reads its board with the agent's GitHub token, and there is none."]
+                    : Array.Empty<string>())
+                .Concat(PullRequestReview.Enabled
+                    ? ["GitHub:PullRequestReview:Enabled needs GitHub:Enabled: a review is posted with the agent's GitHub token, and there is none."]
+                    : [])
+                .ToList();
         }
 
         var problems = new List<string>();
 
         problems.AddRange(Planner.Problems());
+        problems.AddRange(PullRequestReview.Problems());
 
         if (string.IsNullOrWhiteSpace(Token))
         {

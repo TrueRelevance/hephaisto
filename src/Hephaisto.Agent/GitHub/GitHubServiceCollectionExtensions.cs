@@ -52,6 +52,9 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<Planner.Review.ReviewReader>();
         services.TryAddSingleton<Planner.Review.ReviewActions>();
 
+        // Pull request reviews (v0.16.0), registered always so its page and API say "off".
+        services.TryAddSingleton<Reviews.PullRequestReviewRunner>();
+
         var configured = configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
 
         if (!configured.Enabled)
@@ -80,6 +83,9 @@ public static class GitHubServiceCollectionExtensions
         // The weekly review's schedule (#312). Starts nothing while the review is off; at startup
         // it ends a run an earlier process left going.
         services.AddHostedService<Planner.Review.ReviewScheduler>();
+
+        // The pull request reviewer (v0.16.0). Asks nothing while it is off.
+        services.AddHostedService(sp => sp.GetRequiredService<Reviews.PullRequestReviewRunner>());
 
         return services;
     }

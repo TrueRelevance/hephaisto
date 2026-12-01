@@ -841,6 +841,39 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .pullRequestReview }}
+            {{- if .enabled }}
+            # Pull request reviews (v0.16.0): a read-only coder Job per new head, one review posted.
+            - name: GitHub__PullRequestReview__Enabled
+              value: "true"
+            {{- range $i, $r := .repositories }}
+            - name: GitHub__PullRequestReview__Repositories__{{ $i }}
+              value: {{ $r | quote }}
+            {{- end }}
+            - name: GitHub__PullRequestReview__PollInterval
+              value: {{ .pollInterval | default "00:02:00" | quote }}
+            - name: GitHub__PullRequestReview__MaxCostUsd
+              value: {{ .maxCostUsd | default 3 | toString | quote }}
+            - name: GitHub__PullRequestReview__MaxTurns
+              value: {{ int64 (.maxTurns | default 60) | quote }}
+            - name: GitHub__PullRequestReview__Deadline
+              value: {{ .deadline | default "00:20:00" | quote }}
+            - name: GitHub__PullRequestReview__MaxConcurrentJobs
+              value: {{ int64 (.maxConcurrentJobs | default 2) | quote }}
+            - name: GitHub__PullRequestReview__MaxReviewsPerPullRequest
+              value: {{ int64 (.maxReviewsPerPullRequest | default 3) | quote }}
+            - name: GitHub__PullRequestReview__IncludeDrafts
+              value: {{ .includeDrafts | default false | quote }}
+            {{- range $i, $a := .skipAuthors }}
+            - name: GitHub__PullRequestReview__SkipAuthors__{{ $i }}
+              value: {{ $a | quote }}
+            {{- end }}
+            - name: GitHub__PullRequestReview__Approve
+              value: {{ .approve | default false | quote }}
+            - name: GitHub__PullRequestReview__CloneBaseUrl
+              value: {{ .cloneBaseUrl | default "https://github.com" | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- end }}
 

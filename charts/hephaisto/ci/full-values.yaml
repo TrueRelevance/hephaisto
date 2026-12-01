@@ -238,6 +238,19 @@ mcp:
 github:
   enabled: true
   apiBaseUrl: https://api.github.com
+  pullRequestReview:
+    enabled: true
+    repositories: [acme/shop]
+    pollInterval: "00:02:00"
+    maxCostUsd: 3
+    maxTurns: 60
+    deadline: "00:20:00"
+    maxConcurrentJobs: 2
+    maxReviewsPerPullRequest: 3
+    includeDrafts: false
+    skipAuthors: ["renovate[bot]"]
+    approve: false
+    cloneBaseUrl: https://github.com
   botLogin: hephaisto-bot
   pollInterval: "00:01:00"
   issues:

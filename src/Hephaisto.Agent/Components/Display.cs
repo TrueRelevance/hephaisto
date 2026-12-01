@@ -116,6 +116,51 @@ public static class Display
         _ => "no answer",
     };
 
+    /// <summary>
+    /// Where a pull request stands with its reviewer (v0.16.0), in the code-fix vocabulary:
+    /// <c>*</c> waiting, <c>~</c> read-only work running, <c>+</c> reviewed, <c>!</c> a person's
+    /// turn, <c>.</c> not looked at, <c>x</c> failed.
+    /// </summary>
+    public static string ReviewGlyph(Reviews.PullRequestReviewState state) => state switch
+    {
+        Reviews.PullRequestReviewState.Waiting => "*",
+        Reviews.PullRequestReviewState.Reviewing => "~",
+        Reviews.PullRequestReviewState.Reviewed => "+",
+        Reviews.PullRequestReviewState.HandedOver => "!",
+        Reviews.PullRequestReviewState.Skipped => ".",
+        Reviews.PullRequestReviewState.Failed => "x",
+        _ => "?",
+    };
+
+    public static string ReviewClass(Reviews.PullRequestReviewState state) => state switch
+    {
+        Reviews.PullRequestReviewState.Waiting => "st-detected",
+        Reviews.PullRequestReviewState.Reviewing => "st-investigating",
+        Reviews.PullRequestReviewState.Reviewed => "st-resolved",
+        Reviews.PullRequestReviewState.HandedOver => "st-awaiting",
+        Reviews.PullRequestReviewState.Skipped => "st-expired",
+        Reviews.PullRequestReviewState.Failed => "st-escalated",
+        _ => "st-detected",
+    };
+
+    public static string ReviewWord(Reviews.PullRequestReviewState state) => state switch
+    {
+        Reviews.PullRequestReviewState.Waiting => "waiting",
+        Reviews.PullRequestReviewState.Reviewing => "reviewing",
+        Reviews.PullRequestReviewState.Reviewed => "reviewed",
+        Reviews.PullRequestReviewState.HandedOver => "a person's turn",
+        Reviews.PullRequestReviewState.Skipped => "skipped",
+        Reviews.PullRequestReviewState.Failed => "failed",
+        _ => "unknown",
+    };
+
+    public static string VerdictWord(string verdict) => verdict switch
+    {
+        "request_changes" => "changes requested",
+        "approve" => "approved",
+        _ => "commented",
+    };
+
     /// <summary>A tile's number, invariant culture, at the tile's decimals.</summary>
     public static string HealthValue(double? value, int decimals) => value switch
     {

@@ -17,6 +17,7 @@ test.describe('the three areas', () => {
     await expect(planning.getByTestId('nav-review')).toBeVisible();
 
     const implementing = page.getByTestId('nav-area-implementing');
+    await expect(implementing.getByTestId('nav-pullrequests')).toBeVisible();
     await expect(implementing.getByTestId('nav-codefixes')).toBeVisible();
     await expect(implementing.getByTestId('nav-workitems')).toBeVisible();
 
@@ -44,5 +45,20 @@ test.describe('the three areas', () => {
       expect(['ok', 'warning', 'critical']).toContain(level);
     }
     await expect(page.getByTestId('health-problem')).toHaveCount(0);
+  });
+
+  test('the pull requests page says whether reviews are on, and lists each open one with a state when they are', async ({ page }) => {
+    await open(page, '/pullrequests');
+
+    const off = page.getByTestId('pullrequests-off');
+    if (await off.count()) {
+      await expect(off).toContainText('github.pullRequestReview.enabled');
+      return;
+    }
+
+    await expect(page.getByTestId('pullrequests-read-at')).toBeVisible({ timeout: 60_000 });
+    for (const state of await page.getByTestId('pullrequest-row').evaluateAll(els => els.map(e => e.getAttribute('data-state')))) {
+      expect(['waiting', 'reviewing', 'reviewed', 'handedover', 'skipped', 'failed']).toContain(state);
+    }
   });
 });

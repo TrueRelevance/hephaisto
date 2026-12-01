@@ -1,0 +1,122 @@
+@page "/pullrequests"
+@using Hephaisto.Agent.Reviews
+@inject PullRequestReviewRunner Runner
+@implements IDisposable
+
+@*
+    Pull request reviews (v0.16.0): every open pull request of the listed repositories and where
+    it stands with its reviewer - Claude in a read-only Job, posting one review per head from the
+    agent's account. The review itself, and the author's answers, are on GitHub: this page links
+    there and shows nothing of a review's text but its verdict.
+
+    A title and an author are somebody else's text, rendered as text. A link is one only through
+    Display.HttpUrl.
+*@
+
+<PageTitle>hephaisto — pull requests</PageTitle>
+
+<h1>pull requests</h1>
+
+@if (!Runner.Enabled)
+{
+    <p class="hp-empty" data-testid="pullrequests-off">
+        Pull request reviews are off: <span class="mono">github.pullRequestReview.enabled</span> is not set. With it on,
+        every open pull request of the listed repositories is reviewed by Claude in a read-only Job, independently of
+        whoever wrote it, and the review is posted on GitHub from Hephaisto's account. A new push is reviewed again,
+        up to a limit; then a person takes over.
+    </p>
+}
+else
+{
+    var snap = Runner.Snapshot;
+
+    <div class="hp-filters">
+        <span class="hp-filter-status">
+            @if (snap.ReadAt is { } at)
+            {
+                <span class="hp-muted" data-testid="pullrequests-read-at">@snap.Rows.Count open · read @Display.TimeOnly(at) · reviews by <span class="mono">@snap.BotLogin</span></span>
+            }
+            else
+            {
+                <span class="hp-muted">not read yet: the first pass runs shortly after startup</span>
+            }
+        </span>
+    </div>
+
+    @foreach (var p in snap.Problems)
+    {
+        <p class="hp-error" data-testid="pullrequests-problem"><span class="glyph">!!</span> @p</p>
+    }
+
+    @if (snap.ReadAt is not null && snap.Rows.Count == 0)
+    {
+        <p class="hp-empty" data-testid="pullrequests-empty">No pull request is open in the listed repositories.</p>
+    }
+    else if (snap.Rows.Count > 0)
+    {
+        <table class="hp-table hp-codefixes" data-testid="pullrequests-table">
+            <thead>
+                <tr>
+                    <th>state</th>
+                    <th>pull request</th>
+                    <th>author</th>
+                    <th>reviews</th>
+                    <th>last review</th>
+                    <th>updated</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in snap.Rows)
+                {
+                    <tr data-testid="pullrequest-row" data-state="@r.State.ToString().ToLowerInvariant()">
+                        <td class="@Display.ReviewClass(r.State)"><span class="glyph">@Display.ReviewGlyph(r.State)</span> @Display.ReviewWord(r.State)</td>
+                        <td>
+                            @if (Display.HttpUrl(r.Url) is { } href)
+                            {
+                                <a class="mono" href="@href" target="_blank" rel="noopener noreferrer">@r.Reference</a>
+                            }
+                            else
+                            {
+                                <span class="mono">@r.Reference</span>
+                            }
+                            <div>@r.Title</div>
+                            @if (r.Note is { } note)
+                            {
+                                <div class="hp-muted">@note</div>
+                            }
+                        </td>
+                        <td class="mono">@r.Author</td>
+                        <td class="mono">@r.Rounds</td>
+                        <td>
+                            @if (r.Last is { } last)
+                            {
+                                @if (Display.HttpUrl(last.Url) is { } review)
+                                {
+                                    <a href="@review" target="_blank" rel="noopener noreferrer">@Display.VerdictWord(last.Verdict)</a>
+                                }
+                                else
+                                {
+                                    <span>@Display.VerdictWord(last.Verdict)</span>
+                                }
+                                <span class="hp-muted mono"> at @last.Sha[..Math.Min(7, last.Sha.Length)]</span>
+                            }
+                            else
+                            {
+                                <span class="hp-muted">—</span>
+                            }
+                        </td>
+                        <td class="mono">@Display.Timestamp(r.UpdatedAt)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    protected override void OnInitialized() => Runner.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Runner.Changed -= OnChanged;
+}

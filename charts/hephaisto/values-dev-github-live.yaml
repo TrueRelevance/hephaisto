@@ -28,6 +28,16 @@ github:
   issues:
     repositories:
       - TrueRelevance/hephaisto-sandbox
+  # Pull request reviews (v0.16.0) of the sandbox only: a review is posted with the agent's token
+  # above, which needs Pull requests: read and write there to post one. A test pull request is
+  # opened from a branch and closed after; main stays the fixture's commit.
+  pullRequestReview:
+    enabled: true
+    repositories:
+      - TrueRelevance/hephaisto-sandbox
+    pollInterval: "00:00:30"
+    maxCostUsd: 2
+    maxConcurrentJobs: 1
   # Flou21, by number (gh api users/Flou21 --jq .id). The suite plays the person with the `gh`
   # of whoever runs it, and refuses unless that account's number is here.
   approvers:

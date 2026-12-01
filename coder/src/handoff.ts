@@ -32,7 +32,7 @@ export const PrepareHandoffZ = z
     handoff_version: z.literal(HANDOFF_VERSION),
     role: z.literal('prepare'),
     attempt_id: z.string().max(64),
-    phase: z.enum(['plan', 'implement', 'investigate', 'triage', 'review']),
+    phase: z.enum(['plan', 'implement', 'investigate', 'triage', 'review', 'pr-review']),
     /** When prepare started. The Job's deadline has been running since then, so the later roles count from here. */
     started_at_ms: z.number().int().min(0),
     /** An early result - already_exists, or a failure. The role that prints prints it, and nothing else runs. */
@@ -61,6 +61,11 @@ export const PrepareHandoffZ = z
     source: z.object({ cloned: z.boolean(), analysed_ref: z.string().max(64).nullable(), error: z.string().max(1000).nullable() }).strict().nullable(),
     /** review: every repository of the batch, cloned read-only under <work>/repos/<owner>/<repo> or not, and why not. */
     clones: z.array(ReviewCloneZ).max(50).optional(),
+    /** pr-review: the checkout at the pull request's head, and the diff against its base, written by prepare. */
+    pull_request: z
+      .object({ head: Sha, base: Sha, diff_file: z.string().max(255), files_changed: z.number().int().min(0), diff_bytes: z.number().int().min(0) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type PrepareHandoff = z.infer<typeof PrepareHandoffZ>;

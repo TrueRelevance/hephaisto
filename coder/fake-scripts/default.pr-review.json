@@ -1,0 +1,20 @@
+{
+  "description": "Default FAKE SDK pull request review: reads the diff and answers request_changes with one comment on the first line the diff offers, and one on a line it does not. No model runs; it exists to exercise the plumbing end to end - an inline comment GitHub accepts, a remark that moves into the summary, and a verdict an author has to answer.",
+  "steps": [
+    { "tool": "Read", "input": { "file_path": "{{diff_file}}" } },
+    {
+      "result": {
+        "cost_usd": 0,
+        "structured_output": {
+          "outcome": "reviewed",
+          "verdict": "request_changes",
+          "summary": "FAKE SDK review (no model ran) of {{pr_ref}} at {{head_sha}}.",
+          "comments": [
+            { "path": "{{fake_path}}", "line": "{{#fake_line}}", "body": "FAKE SDK comment: nothing was reviewed." },
+            { "path": "not/in/the/diff.txt", "line": 1, "body": "A remark on a line the diff does not offer: it moves into the summary." }
+          ]
+        }
+      }
+    }
+  ]
+}

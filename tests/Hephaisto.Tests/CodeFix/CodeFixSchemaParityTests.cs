@@ -49,6 +49,9 @@ public sealed class CodeFixSchemaParityTests
         { "triage-request.json", typeof(TriageRequest) },
         { "triage-result.json", typeof(TriageResult) },
         { "triage-result-failed.json", typeof(TriageResult) },
+        { "pr-review-request.json", typeof(PullRequestReviewRequest) },
+        { "pr-review-result.json", typeof(PullRequestReviewResult) },
+        { "pr-review-result-failed.json", typeof(PullRequestReviewResult) },
         { "review-request.json", typeof(ReviewRequest) },
         { "review-result.json", typeof(ReviewResult) },
         { "review-result-failed.json", typeof(ReviewResult) },
@@ -85,6 +88,7 @@ public sealed class CodeFixSchemaParityTests
     [InlineData("investigate-request-missing-max-turns.json", typeof(InvestigateRequest))]
     [InlineData("triage-result-unknown-member.json", typeof(TriageResult))]
     [InlineData("triage-request-missing-labels.json", typeof(TriageRequest))]
+    [InlineData("pr-review-result-unknown-member.json", typeof(PullRequestReviewResult))]
     [InlineData("review-result-unknown-member.json", typeof(ReviewResult))]
     [InlineData("review-request-missing-board.json", typeof(ReviewRequest))]
     public void StructurallyInvalidSamples_AreRefused(string sample, Type type)
@@ -150,6 +154,8 @@ public sealed class CodeFixSchemaParityTests
                      ("investigate-result.schema.json", typeof(InvestigateResult)),
                      ("triage-request.schema.json", typeof(TriageRequest)),
                      ("triage-result.schema.json", typeof(TriageResult)),
+                     ("pr-review-request.schema.json", typeof(PullRequestReviewRequest)),
+                     ("pr-review-result.schema.json", typeof(PullRequestReviewResult)),
                      ("review-request.schema.json", typeof(ReviewRequest)),
                      ("review-result.schema.json", typeof(ReviewResult)),
                  })

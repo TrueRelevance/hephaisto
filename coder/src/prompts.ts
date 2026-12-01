@@ -24,7 +24,9 @@ export type TemplateName =
   // for the planner: label and analyse one GitHub issue (v0.15.0)
   | 'triage'
   // for the weekly review: one verdict for each issue of a batch (#312)
-  | 'review';
+  | 'review'
+  // for a pull request: one independent review of its head (v0.16.0)
+  | 'pr-review';
 
 /** investigate.md, the section appended to Hephaisto's investigation prompt. */
 export const INVESTIGATE_VARS = ['context_dir', 'memory_dir', 'source_block'] as const;

@@ -109,6 +109,7 @@ export default defineConfig({
                     { text: 'GitHub issues as work', link: '/operate/github-issues' },
                     { text: 'The planner', link: '/operate/planner' },
                     { text: 'The health page', link: '/operate/health' },
+                    { text: 'Pull request reviews', link: '/operate/pull-request-reviews' },
                 ],
             },
             {

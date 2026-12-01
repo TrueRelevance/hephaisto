@@ -273,6 +273,31 @@ public interface IGitHubClient
     /// <summary>An issue's sub-issues, open and closed, one page of <see cref="GitHubClient.PageSize"/>.</summary>
     Task<GitHubResult<IReadOnlyList<GitHubSubIssue>>> ListSubIssuesAsync(string repository, int number, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubSubIssue>>(GitHubOutcome.Rejected, null, "this client does not read sub-issues"));
+
+    // Pull request reviews (v0.16.0), GitHubClient.PullRequests.cs. A client that does not know
+    // them - a test double of the poller's - refuses, never pretends.
+
+    /// <summary>A repository's open pull requests, newest update first, one page of <see cref="GitHubClient.PageSize"/>.</summary>
+    Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListOpenPullRequestsAsync(string repository, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "this client does not list pull requests"));
+
+    /// <summary>The reviews of one pull request, oldest first, one page of <see cref="GitHubClient.PageSize"/>.</summary>
+    Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReview>>(GitHubOutcome.Rejected, null, "this client does not read reviews"));
+
+    /// <summary>
+    /// One review, submitted at once, on <paramref name="commitId"/>. Its comments sit on lines of
+    /// the new file; GitHub refuses the whole review (422) when one names a line outside the diff.
+    /// </summary>
+    Task<GitHubResult<GitHubPullRequestReview>> CreatePullRequestReviewAsync(
+        string repository,
+        int number,
+        string commitId,
+        GitHubReviewEvent reviewEvent,
+        string body,
+        IReadOnlyList<GitHubReviewComment> comments,
+        CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<GitHubPullRequestReview>(GitHubOutcome.Rejected, null, "this client does not review"));
 }
 
 /// <summary>

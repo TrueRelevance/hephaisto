@@ -24,6 +24,8 @@ export const SCHEMA_FILES = {
   triage: 'triage-result.schema.json',
   reviewRequest: 'review-request.schema.json',
   review: 'review-result.schema.json',
+  prReviewRequest: 'pr-review-request.schema.json',
+  'pr-review': 'pr-review-result.schema.json',
 } as const;
 export type SchemaName = keyof typeof SCHEMA_FILES;
 
@@ -63,6 +65,8 @@ const validators: Record<SchemaName, ValidateFunction> = {
   triage: compiled('triage'),
   reviewRequest: compiled('reviewRequest'),
   review: compiled('review'),
+  prReviewRequest: compiled('prReviewRequest'),
+  'pr-review': compiled('pr-review'),
 };
 
 export interface Validation {
@@ -577,6 +581,78 @@ export const ReviewResultZ = z
   })
   .strict();
 
+// ---- pr-review (v0.16.0): the same runner, a Job that reviews one open pull request at its head
+
+const ShaZ = z.string().regex(/^[0-9a-f]{40,64}$/);
+
+export const PrReviewCommentZ = z
+  .object({ path: z.string().min(1).max(500), line: z.number().int().min(1), body: z.string().min(1).max(2000) })
+  .strict();
+
+export const PrReviewVerdictZ = z.enum(['approve', 'comment', 'request_changes']);
+
+export const PrReviewRequestZ = z
+  .object({
+    contract_version: z.literal('1'),
+    attempt_id: z.guid(),
+    phase: z.literal('pr-review'),
+    budget: z
+      .object({
+        max_cost_usd: z.number().min(0).max(1000),
+        deadline_seconds: z.number().int().min(60).max(86400),
+        max_turns: z.number().int().min(1).max(500),
+      })
+      .strict(),
+    context: z.object({ repository_url: z.string().min(1).max(512), ref: z.string().min(1).max(255) }).strict(),
+    repository: z
+      .object({
+        repository: RepositoryNameZ,
+        url: z.string().max(512).regex(/^(https:\/\/|http:\/\/|file:\/\/)[^\s]+$/),
+        default_branch: z.string().min(1).max(255),
+      })
+      .strict(),
+    pull_request: z
+      .object({
+        number: z.number().int().min(1),
+        url: z.string().min(1).max(512),
+        title: z.string().min(1).max(512),
+        author: z.string().min(1).max(100),
+        body: z.string().max(20000).nullable(),
+        base_ref: z.string().min(1).max(255),
+        base_sha: ShaZ,
+        head_ref: z.string().min(1).max(255),
+        head_sha: ShaZ,
+        draft: z.boolean(),
+      })
+      .strict(),
+    previous_reviews: z
+      .array(z.object({ sha: ShaZ, verdict: PrReviewVerdictZ, summary: z.string().max(4000), comments: z.array(PrReviewCommentZ).max(30) }).strict())
+      .max(5),
+  })
+  .strict();
+
+export const PrReviewOutcomeZ = z.enum(['reviewed', 'budget_exhausted', 'max_turns', 'rate_limited', 'failed']);
+
+export const PrReviewResultZ = z
+  .object({
+    contract_version: z.literal('1'),
+    attempt_id: z.guid(),
+    phase: z.literal('pr-review'),
+    outcome: PrReviewOutcomeZ,
+    verdict: z.literal(['approve', 'comment', 'request_changes', null]),
+    summary: z.string().max(6000),
+    comments: z.array(PrReviewCommentZ).max(30),
+    head_sha: ShaZ.nullable(),
+    cost_usd: z.number().min(0),
+    billing: BillingZ,
+    turns: z.number().int().min(0),
+    session_id: z.string().max(128).nullable(),
+    context_sha: z.string().max(64).nullable(),
+    error: z.string().max(4000).nullable(),
+    denied_tool_calls: z.array(DenialZ).max(50),
+  })
+  .strict();
+
 export type IncidentRequest = z.infer<typeof RequestZ>;
 export type WorkItemRequest = z.infer<typeof WorkItemRequestZ>;
 /** What a code-fix Job is asked to do: for an incident (version 1) or for a work item (version 2). Ask subject.ts which. */
@@ -602,6 +678,11 @@ export type ReviewResult = z.infer<typeof ReviewResultZ>;
 export type ReviewOutcome = z.infer<typeof ReviewOutcomeZ>;
 export type Verdict = z.infer<typeof VerdictZ>;
 export type ReviewClone = z.infer<typeof ReviewCloneZ>;
+export type PrReviewRequest = z.infer<typeof PrReviewRequestZ>;
+export type PrReviewResult = z.infer<typeof PrReviewResultZ>;
+export type PrReviewOutcome = z.infer<typeof PrReviewOutcomeZ>;
+export type PrReviewComment = z.infer<typeof PrReviewCommentZ>;
+export type PrReviewVerdict = z.infer<typeof PrReviewVerdictZ>;
 /** Every phase the runner can report; each one names its result schema. */
-export type Phase = CodeFixPhase | 'investigate' | 'triage' | 'review';
-export type AnyResult = PlanResult | ImplementResult | InvestigateResult | TriageResult | ReviewResult;
+export type Phase = CodeFixPhase | 'investigate' | 'triage' | 'review' | 'pr-review';
+export type AnyResult = PlanResult | ImplementResult | InvestigateResult | TriageResult | ReviewResult | PrReviewResult;

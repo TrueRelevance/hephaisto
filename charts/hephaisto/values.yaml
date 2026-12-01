@@ -962,6 +962,34 @@ github:
   useEgressProxy: true
 
   # ---------------------------------------------------------------------------------------
+  # Pull request reviews (v0.16.0). Every open pull request of `repositories` is reviewed by
+  # Claude in a read-only coder Job (codeFix's image, dev-context and model credential),
+  # independently of whoever wrote it, and the answer is posted as ONE GitHub review from the
+  # agent's account: a verdict, a summary and comments on lines of the diff. A new push is
+  # reviewed again, with the earlier reviews in the request, up to maxReviewsPerPullRequest;
+  # the last review says a person takes over. Nothing is stored: each review carries a marker,
+  # by which a restart knows which head was reviewed.
+  #
+  # The agent's token needs Pull requests: read and write on each repository (classic: repo).
+  # GitHub refuses changes-requested and approval on a pull request the account opened itself;
+  # there the review is a comment.
+  pullRequestReview:
+    enabled: false
+    repositories: []
+    pollInterval: "00:02:00"
+    maxCostUsd: 3
+    maxTurns: 60
+    deadline: "00:20:00"
+    maxConcurrentJobs: 2
+    maxReviewsPerPullRequest: 3
+    includeDrafts: false
+    # e.g. renovate[bot]
+    skipAuthors: []
+    # Off: a verdict of approve is posted as a comment, so the agent's account never counts
+    # toward a branch protection's required approvals.
+    approve: false
+    cloneBaseUrl: https://github.com
+
   # The planner (v0.15.0) - OFF by default
   # ---------------------------------------------------------------------------------------
   # /planner in the console: the open issues of ONE project of an organisation, walked through

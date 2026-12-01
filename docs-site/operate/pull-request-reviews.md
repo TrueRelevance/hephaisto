@@ -1,0 +1,71 @@
+# Pull request reviews
+
+*New in v0.16.0. Off by default.*
+
+Every open pull request of the listed repositories is reviewed by Claude, **independently of
+whoever wrote it** - a person, a coding agent, a bot - and the review is posted on GitHub from
+Hephaisto's account. The author answers it there: fixes and pushes, or replies. A new push is
+reviewed again, with the earlier reviews in hand, until a limit; after that a person takes over.
+
+## How a review happens
+
+1. Every `pollInterval` (two minutes) Hephaisto lists the open pull requests of each repository
+   in `github.pullRequestReview.repositories`, and reads the reviews of each whose head it has not
+   seen reviewed.
+2. A head without a review of Hephaisto's gets a **read-only coder Job** (phase `pr-review`): the
+   `prepare` container clones the repository, fetches the pull request's head and base by commit,
+   checks the head out and writes the diff against the merge base; the `coder` container runs
+   Claude in that checkout with dev-context beside it. It holds the model's credential and no
+   GitHub token, and nothing it does is written anywhere.
+3. Claude answers a verdict - *approve*, *comment* or *request changes* - a summary, and comments
+   on lines of the diff. The runner keeps a comment only on a line GitHub accepts one on (an added
+   or context line of a hunk); every other one moves into the summary with its path and line.
+4. Hephaisto posts ONE review on the head that was reviewed. If GitHub refuses a comment's line
+   anyway, the review is posted again with every comment in its text.
+
+Nothing about a pull request is stored. Each review ends in a marker
+(`<!-- hephaisto:pr-review sha=… verdict=… round=… -->`), and a review counts as Hephaisto's when
+its account wrote it and it carries one. A restart reads the reviews again.
+
+## What the verdict does
+
+| Verdict | Posted as |
+|---|---|
+| request changes | *changes requested* |
+| comment | a comment |
+| approve | a comment, unless `approve: true` - then an approval |
+
+GitHub refuses *changes requested* and *approval* on a pull request the account opened itself;
+there every review is a comment. Leave `approve` off unless the account may count toward a
+branch protection's required approvals.
+
+## Configuration
+
+```yaml
+github:
+  pullRequestReview:
+    enabled: true
+    repositories:
+      - TrueRelevance/CaitMatchingService
+    pollInterval: "00:02:00"
+    maxCostUsd: 3            # one review
+    maxTurns: 60
+    deadline: "00:20:00"
+    maxConcurrentJobs: 2
+    maxReviewsPerPullRequest: 3
+    includeDrafts: false
+    skipAuthors: [renovate[bot]]
+    approve: false
+```
+
+It needs the code-fix stage's Job machinery (`codeFix`: the coder image, dev-context and the
+`hephaisto-codefix` Secret with the model credential and a `GITHUB_TOKEN` that can read each
+repository) and the agent's own token (`secrets.github`) with **Pull requests: read and write** on
+each repository (classic: `repo`).
+
+`/pullrequests` in the console lists every open pull request with where it stands - waiting,
+reviewing, reviewed, a person's turn, skipped or failed - and links to its newest review.
+`GET /api/reviews` answers the same; `POST /api/reviews/pass` (approver) looks at once.
+
+A Job that fails is not asked again for the same head for an hour, so a pull request that cannot
+be cloned costs one attempt an hour, not one a pass.

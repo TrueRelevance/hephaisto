@@ -6,6 +6,7 @@
 @inject Hephaisto.Agent.Planner.PlannerService Planner
 @inject Hephaisto.Agent.Planner.Review.ReviewReader Review
 @inject Hephaisto.Agent.Planner.Review.ReviewActions ReviewActions
+@inject Hephaisto.Agent.Reviews.PullRequestReviewRunner PullRequestReviews
 @implements IDisposable
 
 <nav class="hp-nav">
@@ -48,6 +49,14 @@
         </li>
         <li class="hp-navgroup" data-testid="nav-area-implementing">
             <span class="hp-navgroup-name">implementing</span>
+            @* Pull request reviews (v0.16.0). The badge is the reviews running now. *@
+            <NavLink href="pullrequests" data-testid="nav-pullrequests">
+                pull requests
+                @if (ReviewsRunning > 0)
+                {
+                    <span class="hp-nav-badge" data-testid="nav-pullrequests-badge" title="@ReviewsRunning reviews running">@ReviewsRunning</span>
+                }
+            </NavLink>
             @* The badge counts what needs somebody: a Job running now, or a plan waiting for a
                decision. PRs already opened are not counted - they are a forge's queue, not this
                console's - and a badge that never returns to zero is one people stop seeing. *@
@@ -112,6 +121,8 @@
     private string ProfileInitial =>
         _viewer.SignedInAs is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?";
 
+    private int ReviewsRunning => PullRequestReviews.Snapshot.Rows.Count(r => r.State == Hephaisto.Agent.Reviews.PullRequestReviewState.Reviewing);
+
     private int CodeFixBadge => _codeFixes is { } c ? c.Running + c.AwaitingApproval : 0;
 
     private int PlannerBadge => Planner.Kept?.Entries.Count(e => e.Day == Hephaisto.Core.Planning.PlannerDay.Today) ?? 0;
@@ -161,6 +172,7 @@
         // tab, or of another one, is the day's plan changing.
         Planner.Changed += OnPlannerChanged;
         ReviewActions.Changed += OnReviewChanged;
+        PullRequestReviews.Changed += OnPlannerChanged;
     }
 
     private void OnPlannerChanged() => _ = InvokeAsync(StateHasChanged);
@@ -266,6 +278,7 @@
     {
         Planner.Changed -= OnPlannerChanged;
         ReviewActions.Changed -= OnReviewChanged;
+        PullRequestReviews.Changed -= OnPlannerChanged;
         _cts?.Cancel();
         _cts?.Dispose();
     }

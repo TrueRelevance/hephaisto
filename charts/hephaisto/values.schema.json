@@ -1592,6 +1592,68 @@
               }
             }
           }
+        },
+        "pullRequestReview": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Pull request reviews (v0.16.0): every open pull request of the listed repositories is reviewed by Claude in a read-only coder Job and the review is posted from the agent's account. Needs codeFix (its image, dev-context and model credential).",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$"
+              }
+            },
+            "pollInterval": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "maxCostUsd": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maxTurns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "deadline": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "maxConcurrentJobs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "maxReviewsPerPullRequest": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "includeDrafts": {
+              "type": "boolean"
+            },
+            "skipAuthors": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "approve": {
+              "type": "boolean",
+              "description": "Post a verdict of approve as an approval. Off: as a comment, so the agent never counts toward required approvals."
+            },
+            "cloneBaseUrl": {
+              "type": "string",
+              "pattern": "^https?://"
+            }
+          }
         }
       }
     },

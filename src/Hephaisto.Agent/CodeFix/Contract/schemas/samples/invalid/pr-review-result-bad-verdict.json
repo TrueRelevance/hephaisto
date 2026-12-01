@@ -1,0 +1,23 @@
+{
+  "contract_version": "1",
+  "attempt_id": "0193a5e0-7c1d-7f00-8a00-0000000000a1",
+  "phase": "pr-review",
+  "outcome": "reviewed",
+  "verdict": "merge",
+  "summary": "The change rounds half-up as asked, but the test still expects banker's rounding.",
+  "comments": [
+    {
+      "path": "tests/TotalTests.cs",
+      "line": 22,
+      "body": "This expectation is the old rounding: `2.5` must become `3`."
+    }
+  ],
+  "head_sha": "1f3c2b9a8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+  "cost_usd": 0.41,
+  "billing": "subscription",
+  "turns": 12,
+  "session_id": "s-1",
+  "context_sha": "c7f523a729e8c35dbaeab39c77b6972747af4131",
+  "error": null,
+  "denied_tool_calls": []
+}

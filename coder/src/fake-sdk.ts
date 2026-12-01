@@ -66,7 +66,7 @@ type Step = z.infer<typeof StepZ>;
 export interface FakeContext {
   scriptDir: string;
   repoName: string;
-  phase: 'plan' | 'implement' | 'investigate' | 'triage' | 'review';
+  phase: 'plan' | 'implement' | 'investigate' | 'triage' | 'review' | 'pr-review';
   /** Substituted into every string of the script as {{name}}. */
   vars: Record<string, string>;
   /** investigate: script file names to try, in order, instead of <repoName>.<phase>.json / default.<phase>.json. */
@@ -113,6 +113,8 @@ export function loadScript(ctx: FakeContext): { script: FakeScript; path: string
 }
 
 function substitute(v: unknown, vars: Record<string, string>): unknown {
+  // "{{#name}}" as a whole string is the number the variable holds: a line, a count
+  if (typeof v === 'string' && /^\{\{#\s*[a-zA-Z0-9_]+\s*\}\}$/.test(v)) return Number(vars[v.replace(/[{}#\s]/g, '')] ?? Number.NaN);
   if (typeof v === 'string') return v.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k: string) => vars[k] ?? '');
   if (Array.isArray(v)) return v.map((x) => substitute(x, vars));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substitute(x, vars)]));

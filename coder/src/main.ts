@@ -5,10 +5,11 @@ import { billingOf, fakeScriptCandidates, prepareInvestigate, runInvestigate } f
 import { addRedaction, log, redact, setLogPrefix } from './log.js';
 import { type PhaseDeps, coderImplement, coderPlan, prepareImplement, preparePlan } from './phases.js';
 import { runPublish } from './publish.js';
+import { preparePrReview, runPrReview } from './pr-review.js';
 import { prepareReview, runReview } from './review.js';
 import { prepareTriage, runTriage } from './triage.js';
 import { NIL_UUID, emitPrBody, emitResult, hasEmitted, minimalFailed, validUuid } from './result.js';
-import { type AnyResult, type CodeFixRequest, type InvestigateRequest, type InvestigateResult, type Phase, type ReviewRequest, SCHEMA_FILES, type TriageRequest, validate } from './schemas.js';
+import { type AnyResult, type CodeFixRequest, type InvestigateRequest, type InvestigateResult, type Phase, type PrReviewRequest, type ReviewRequest, SCHEMA_FILES, type TriageRequest, validate } from './schemas.js';
 import { loadQuery } from './sdk.js';
 
 // Entry point. One invariant above all others: exactly ONE framed result is the last thing on
@@ -20,7 +21,7 @@ import { loadQuery } from './sdk.js';
 // one of them prints:
 //
 //   plan, investigate,  prepare (init) -> coder             coder prints
-//   triage, review
+//   triage, review, pr-review
 //   implement           prepare (init) -> coder (init) -> publish   publish prints
 //
 // A role that does not print hands its result to the next through a handoff file and exits 0,
@@ -58,7 +59,7 @@ function identityFrom(raw: unknown): Identity {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
     attemptId: typeof o.attempt_id === 'string' && validUuid(o.attempt_id) ? o.attempt_id : NIL_UUID,
-    phase: o.phase === 'implement' ? 'implement' : o.phase === 'investigate' ? 'investigate' : o.phase === 'triage' ? 'triage' : o.phase === 'review' ? 'review' : 'plan',
+    phase: o.phase === 'implement' ? 'implement' : o.phase === 'investigate' ? 'investigate' : o.phase === 'triage' ? 'triage' : o.phase === 'review' ? 'review' : o.phase === 'pr-review' ? 'pr-review' : 'plan',
   };
 }
 
@@ -191,10 +192,11 @@ export async function main(opts: MainOptions = {}): Promise<MainResult> {
   const investigating = identity.phase === 'investigate';
   const triaging = identity.phase === 'triage';
   const reviewing = identity.phase === 'review';
+  const prReviewing = identity.phase === 'pr-review';
   // A code-fix request is one of two documents, told apart by the version it states: 1 is for an
   // incident, 2 for a work item. Each is held to its own schema, so a refusal names one file and
   // one member - never "matches neither of two shapes".
-  const schema = investigating ? 'investigateRequest' : triaging ? 'triageRequest' : reviewing ? 'reviewRequest' : (raw as { contract_version?: unknown } | null)?.contract_version === '2' ? 'requestV2' : 'request';
+  const schema = investigating ? 'investigateRequest' : triaging ? 'triageRequest' : reviewing ? 'reviewRequest' : prReviewing ? 'prReviewRequest' : (raw as { contract_version?: unknown } | null)?.contract_version === '2' ? 'requestV2' : 'request';
   const v = validate(schema, raw);
   if (!v.ok) {
     log.error(`request does not match ${SCHEMA_FILES[schema]}: ${v.errors.join('; ')}`);
@@ -245,6 +247,7 @@ export async function main(opts: MainOptions = {}): Promise<MainResult> {
       if (investigating) return await prepareInvestigate(raw as InvestigateRequest, { env: e, paths, abort, startedAt });
       if (triaging) return await prepareTriage(raw as TriageRequest, { env: e, paths, abort, startedAt });
       if (reviewing) return await prepareReview(raw as ReviewRequest, { env: e, paths, abort, startedAt });
+      if (prReviewing) return await preparePrReview(raw as PrReviewRequest, { env: e, paths, abort, startedAt });
       const req = raw as CodeFixRequest;
       const deps = { env: e, paths, deadline, abort, startedAt };
       return req.phase === 'plan' ? await preparePlan(req, deps) : await prepareImplement(req, deps);
@@ -334,6 +337,28 @@ export async function main(opts: MainOptions = {}): Promise<MainResult> {
       log.info(`outcome ${result.outcome}${result.error ? `: ${result.error}` : ''}, ${result.verdicts.length} verdicts (cost $${result.cost_usd.toFixed(4)}, ${result.billing})`);
       return result;
     }
+    if (prReviewing) {
+      const preq = raw as PrReviewRequest;
+      const result = await runPrReview(
+        preq,
+        {
+          env: e,
+          paths,
+          deadline,
+          abort,
+          makeQuery: (vars) =>
+            loadQuery(e.sdkMode, {
+              scriptDir: e.fakeScriptDir,
+              repoName: preq.repository.repository.split('/')[1] ?? '',
+              phase: 'pr-review',
+              vars,
+            }),
+        },
+        h,
+      );
+      log.info(`outcome ${result.outcome}${result.error ? `: ${result.error}` : ''}, verdict ${result.verdict ?? '-'}, ${result.comments.length} comments (cost $${result.cost_usd.toFixed(4)}, ${result.billing})`);
+      return result;
+    }
     const req = raw as CodeFixRequest;
     const deps: PhaseDeps = {
       env: e,
@@ -372,7 +397,7 @@ export async function main(opts: MainOptions = {}): Promise<MainResult> {
   const terminal = (h: PrepareHandoff): AnyResult => {
     const t = { ...(h.terminal as unknown as AnyResult), attempt_id: identity.attemptId, phase: identity.phase } as AnyResult;
     // prepare holds no model credential, so it cannot say who would have paid; this role can
-    return identity.phase === 'investigate' || identity.phase === 'triage' || identity.phase === 'review' ? ({ ...t, billing: billingOf(runnerEnv) } as AnyResult) : t;
+    return identity.phase === 'investigate' || identity.phase === 'triage' || identity.phase === 'review' || identity.phase === 'pr-review' ? ({ ...t, billing: billingOf(runnerEnv) } as AnyResult) : t;
   };
 
   try {

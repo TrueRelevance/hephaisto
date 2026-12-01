@@ -761,6 +761,23 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   `areas.spec.ts` holds that each has a number.
 - **The nav's link words are what the e2e suite finds links by**; an area's name is a label
   (`hp-navgroup-name`), never a link.
+- **Pull request reviews are level-triggered and store nothing** (`Reviews/`, `coder/src/pr-review.ts`,
+  contract `pr-review-*.schema.json`). A review of Hephaisto's is known by its account AND its
+  marker (`PullRequestReviewText`); a head with one is done, a head without one gets a Job, and
+  `MaxReviewsPerPullRequest` ends the loop. Running Jobs, failed heads (an hour's pause) and the
+  page's snapshot are memory. `PullRequestReviewRunner.cs` is the ONLY caller of
+  `CreatePullRequestReviewAsync` - a test holds it: a review is the one thing Hephaisto writes on
+  GitHub unasked, and it is advice.
+- **The `prepare` container clones the repository FULLY, never blobless**: the `coder` container
+  has no GitHub token, so a blob it needs later cannot be fetched. Head and base are fetched by
+  sha, then by `refs/pull/<n>/head`. Comments are held to the diff's new-side lines by the hunk
+  header's counts (`commentableLines`), and what does not fit moves into the summary.
+- **A fake script can now put a NUMBER into a member**: `"{{#name}}"` as a whole string is
+  `Number(vars[name])` (`fake-sdk.ts`). `default.pr-review.json` uses it for a comment's line.
+- **The dev stack's live tier cannot clone from github.com today**: the `GITHUB_TOKEN` in the dev
+  `hephaisto-codefix` Secret (made 2026-10-07) is refused ("Invalid username or token"). The
+  reviewer itself was seen working against it - listing, the Job, the failure on the page - and
+  stops at the clone. Renewing that token is the owner's; never read it.
 
 ## The Teams bot, as of v0.9.0-rc4
 

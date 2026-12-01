@@ -1,0 +1,17 @@
+{
+  "contract_version": "1",
+  "attempt_id": "0193a5e0-7c1d-7f00-8a00-0000000000a1",
+  "phase": "pr-review",
+  "outcome": "failed",
+  "verdict": null,
+  "summary": "",
+  "comments": [],
+  "head_sha": null,
+  "cost_usd": 0,
+  "billing": "subscription",
+  "turns": 0,
+  "session_id": null,
+  "context_sha": "c7f523a729e8c35dbaeab39c77b6972747af4131",
+  "error": "the pull request's head could not be fetched",
+  "denied_tool_calls": []
+}

@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TrueRelevance/dev-context/schemas/pr-review-result.schema.json",
+  "title": "PullRequestReviewResult",
+  "description": "What a pull request review Job answers, as the last framed block of its log: a verdict, a summary, and comments on lines of the diff. Hephaisto posts it as one GitHub review.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "attempt_id",
+    "phase",
+    "outcome",
+    "verdict",
+    "summary",
+    "comments",
+    "head_sha",
+    "cost_usd",
+    "billing",
+    "turns",
+    "session_id",
+    "context_sha",
+    "error",
+    "denied_tool_calls"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "1"
+    },
+    "attempt_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "phase": {
+      "const": "pr-review"
+    },
+    "outcome": {
+      "enum": [
+        "reviewed",
+        "budget_exhausted",
+        "max_turns",
+        "rate_limited",
+        "failed"
+      ],
+      "description": "reviewed = the model answered a verdict that passed the schema, and the comments were held to the diff."
+    },
+    "verdict": {
+      "enum": [
+        "approve",
+        "comment",
+        "request_changes",
+        null
+      ],
+      "description": "approve: nothing blocks a merge. comment: remarks, none of them blocking. request_changes: at least one thing must change before a merge. Null unless reviewed."
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 6000,
+      "description": "Markdown: what the change does, what is good, what must change. Comments that could not be placed on a line are appended here by the runner."
+    },
+    "comments": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "line",
+          "body"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Relative to the repository root, as the diff names it."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "A line of the NEW file that is part of the diff (an added or a context line of a hunk). Anything else cannot be commented on and moves into the summary."
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Markdown. What is wrong, why it matters, and what to do instead."
+          }
+        }
+      }
+    },
+    "head_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "The commit that was reviewed: the request's head_sha, as checked out."
+    },
+    "cost_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The SDK's total_cost_usd; notional on a subscription."
+    },
+    "billing": {
+      "enum": [
+        "subscription",
+        "api",
+        "fake"
+      ]
+    },
+    "turns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "session_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "context_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 4000
+    },
+    "denied_tool_calls": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool",
+          "input",
+          "reason"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  }
+}

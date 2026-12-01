@@ -61,6 +61,10 @@ public static partial class CodeFixResultParser
     public static CodeFixParse<ReviewResult> ParseReview(string? log, Guid attemptId) =>
         Parse<ReviewResult>(log, attemptId, "review", r => (r.AttemptId, r.Phase));
 
+    /// <summary>A pull request review Job's answer (v0.16.0), under exactly the same framing rules.</summary>
+    public static CodeFixParse<PullRequestReviewResult> ParsePullRequestReview(string? log, Guid attemptId) =>
+        Parse<PullRequestReviewResult>(log, attemptId, PullRequestReviewRequest.PhaseName, r => (r.AttemptId, r.Phase));
+
     public static readonly IReadOnlySet<string> TriageOutcomes =new HashSet<string>(StringComparer.Ordinal)
     {
         "triaged", "budget_exhausted", "max_turns", "rate_limited", "failed",
