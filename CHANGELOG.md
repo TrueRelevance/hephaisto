@@ -38,7 +38,8 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   reviewed). Up to five rounds (`maxReviewsPerPullRequest`).
   What is a person's to review now - nothing blocking on its head, or out of rounds - carries the
   label `ready-for-review` (`readyLabel`), kept by Hephaisto and taken off by a new push: one filter
-  on GitHub or in gh-dash. `/pullrequests` lists those first and its nav badge counts them.
+  on GitHub or in gh-dash. `/pullrequests` is grouped: ready for you, in review, author's turn,
+  skipped, and what merged or closed in the past seven days last; its nav badge counts the first.
 - **Coding agents on the developer machine** (`github.agents`; [Coding agents](https://docs.hephaisto.dev/operate/agents)).
   The planner's *hand to an agent* puts the label `agent` and In progress on an issue; a runner
   on the machine (`runner/`, Node, no dependencies) pulls `/api/runner/work`, starts an

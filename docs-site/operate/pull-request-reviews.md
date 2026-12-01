@@ -39,8 +39,12 @@ its account wrote it and it carries one. A restart reads the reviews again.
 A pull request is **ready for you** when Hephaisto's newest review is on its current head and found
 nothing blocking - or when the reviewer's rounds are used up. Hephaisto keeps the label
 `ready-for-review` (`readyLabel`) on exactly those and takes it off when a new head arrives, so
-`is:open label:ready-for-review` on GitHub, or a gh-dash section with that filter, is the list. On
-`/pullrequests` they come first, and the navigation's badge counts them.
+`is:open label:ready-for-review` on GitHub, or a gh-dash section with that filter, is the list.
+
+`/pullrequests` shows every pull request in sections, in the order a person works: **ready for you**
+(and out of rounds), **in review** (waiting, reviewing, failed), **author's turn**, **skipped** (drafts,
+skipped authors), and last **merged or closed** in the past seven days. The navigation's badge counts
+the first section.
 
 ## What the verdict does
 

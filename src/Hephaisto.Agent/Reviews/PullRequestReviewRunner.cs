@@ -31,11 +31,28 @@ public enum PullRequestReviewState
 
     /// <summary>Its head has a review of Hephaisto's that found nothing blocking: a person's to review and merge.</summary>
     Ready = 6,
+
+    /// <summary>Merged within <see cref="PullRequestReviewRunner.ShowClosedFor"/>.</summary>
+    Merged = 7,
+
+    /// <summary>Closed without a merge within <see cref="PullRequestReviewRunner.ShowClosedFor"/>.</summary>
+    Closed = 8,
+}
+
+/// <summary>The page's sections, in the order they are shown: what is a person's first, what is done last.</summary>
+public enum PullRequestReviewGroup
+{
+    ReadyForYou = 0,
+    InReview = 1,
+    AuthorsTurn = 2,
+    Skipped = 3,
+    Done = 4,
 }
 
 /// <param name="Rounds">Hephaisto's reviews of it so far.</param>
 /// <param name="Last">The newest of them, when there is one.</param>
 /// <param name="Note">Why it is skipped, or why the last Job failed.</param>
+/// <param name="ClosedAt">When it was merged or closed; null while it is open.</param>
 public sealed record PullRequestReviewRow(
     string Repository,
     int Number,
@@ -48,9 +65,19 @@ public sealed record PullRequestReviewRow(
     PullRequestReviewState State,
     int Rounds,
     PostedReview? Last,
-    string? Note)
+    string? Note,
+    DateTimeOffset? ClosedAt = null)
 {
     public string Reference => $"{Repository}#{Number}";
+
+    public PullRequestReviewGroup Group => State switch
+    {
+        PullRequestReviewState.Ready or PullRequestReviewState.HandedOver => PullRequestReviewGroup.ReadyForYou,
+        PullRequestReviewState.Waiting or PullRequestReviewState.Reviewing or PullRequestReviewState.Failed => PullRequestReviewGroup.InReview,
+        PullRequestReviewState.Reviewed => PullRequestReviewGroup.AuthorsTurn,
+        PullRequestReviewState.Skipped => PullRequestReviewGroup.Skipped,
+        _ => PullRequestReviewGroup.Done,
+    };
 }
 
 /// <summary>What the console and the API show: the open pull requests of every listed repository, as last read.</summary>
@@ -93,6 +120,9 @@ public sealed class PullRequestReviewRunner(
 {
     /// <summary>Beyond the Job's deadline, before a Job that never ended is given up on.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(3);
+
+    /// <summary>How long a merged or closed pull request stays on the page, in its last section.</summary>
+    public static readonly TimeSpan ShowClosedFor = TimeSpan.FromDays(7);
 
     /// <summary>A head whose Job failed is not asked about again sooner. A failure that repeats on every pass is a bill.</summary>
     public static readonly TimeSpan RetryFailedAfter = TimeSpan.FromHours(1);
@@ -232,6 +262,22 @@ public sealed class PullRequestReviewRunner(
                 var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
                 rows.Add(await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false));
             }
+
+            // What is done, for the page's last section: no review is read for it, and a failed
+            // read leaves the section short rather than the page.
+            var closed = await client.ListRecentlyClosedPullRequestsAsync(repository, ct).ConfigureAwait(false);
+
+            if (closed.Ok)
+            {
+                foreach (var pr in closed.Value!.Where(p => p.ClosedAt is { } at && now - at <= ShowClosedFor))
+                {
+                    var known = seen.TryGetValue(Key(repository, pr.Number), out var k) ? k : default;
+                    rows.Add(new PullRequestReviewRow(
+                        repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
+                        pr.MergedAt is null ? PullRequestReviewState.Closed : PullRequestReviewState.Merged,
+                        known.Rounds, known.Last, null, pr.ClosedAt));
+                }
+            }
         }
 
         // What closed is forgotten: its next life is a new pull request.
@@ -241,7 +287,7 @@ public sealed class PullRequestReviewRunner(
             failed.TryRemove(key, out _);
         }
 
-        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderByDescending(r => r.UpdatedAt)], problems, bot);
+        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot);
         Changed?.Invoke();
     }
 

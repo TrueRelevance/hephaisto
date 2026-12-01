@@ -59,7 +59,7 @@ test.describe('the three areas', () => {
 
     await expect(page.getByTestId('pullrequests-read-at')).toBeVisible({ timeout: 60_000 });
     for (const state of await page.getByTestId('pullrequest-row').evaluateAll(els => els.map(e => e.getAttribute('data-state')))) {
-      expect(['waiting', 'reviewing', 'reviewed', 'handedover', 'skipped', 'failed', 'ready']).toContain(state);
+      expect(['waiting', 'reviewing', 'reviewed', 'handedover', 'skipped', 'failed', 'ready', 'merged', 'closed']).toContain(state);
     }
   });
 });

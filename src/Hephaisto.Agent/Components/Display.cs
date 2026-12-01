@@ -130,6 +130,8 @@ public static class Display
         Reviews.PullRequestReviewState.Skipped => ".",
         Reviews.PullRequestReviewState.Failed => "x",
         Reviews.PullRequestReviewState.Ready => "!",
+        Reviews.PullRequestReviewState.Merged => "+",
+        Reviews.PullRequestReviewState.Closed => "/",
         _ => "?",
     };
 
@@ -141,7 +143,9 @@ public static class Display
         Reviews.PullRequestReviewState.HandedOver => "st-awaiting",
         Reviews.PullRequestReviewState.Skipped => "st-expired",
         Reviews.PullRequestReviewState.Failed => "st-escalated",
-        Reviews.PullRequestReviewState.Ready => "st-resolved",
+        Reviews.PullRequestReviewState.Ready => "st-awaiting",
+        Reviews.PullRequestReviewState.Merged => "st-resolved",
+        Reviews.PullRequestReviewState.Closed => "st-closed",
         _ => "st-detected",
     };
 
@@ -151,6 +155,8 @@ public static class Display
         Reviews.PullRequestReviewState.Reviewing => "reviewing",
         Reviews.PullRequestReviewState.Reviewed => "author's turn",
         Reviews.PullRequestReviewState.Ready => "ready for you",
+        Reviews.PullRequestReviewState.Merged => "merged",
+        Reviews.PullRequestReviewState.Closed => "closed",
         Reviews.PullRequestReviewState.HandedOver => "a person's turn",
         Reviews.PullRequestReviewState.Skipped => "skipped",
         Reviews.PullRequestReviewState.Failed => "failed",
@@ -174,6 +180,15 @@ public static class Display
         "stopped" => "st-expired",
         "error" => "st-escalated",
         _ => "st-detected",
+    };
+
+    public static string ReviewGroupWord(Reviews.PullRequestReviewGroup group) => group switch
+    {
+        Reviews.PullRequestReviewGroup.ReadyForYou => "ready for you",
+        Reviews.PullRequestReviewGroup.InReview => "in review",
+        Reviews.PullRequestReviewGroup.AuthorsTurn => "author's turn",
+        Reviews.PullRequestReviewGroup.Skipped => "skipped",
+        _ => "merged or closed, last 7 days",
     };
 
     public static string VerdictWord(string verdict) => verdict switch

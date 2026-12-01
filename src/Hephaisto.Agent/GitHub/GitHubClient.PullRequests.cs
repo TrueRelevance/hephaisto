@@ -20,7 +20,9 @@ public sealed record GitHubOpenPullRequest(
     string? HeadRepository,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<string>? Labels = null);
+    IReadOnlyList<string>? Labels = null,
+    DateTimeOffset? ClosedAt = null,
+    DateTimeOffset? MergedAt = null);
 
 /// <summary>One review on a pull request.</summary>
 /// <param name="State"><c>APPROVED</c>, <c>CHANGES_REQUESTED</c>, <c>COMMENTED</c>, <c>DISMISSED</c> or <c>PENDING</c>.</param>
@@ -57,6 +59,15 @@ public sealed partial class GitHubClient
         SendAsync<IReadOnlyList<GitHubOpenPullRequest>>(
             HttpMethod.Get,
             $"repos/{repository}/pulls?state=open&sort=updated&direction=desc&per_page={PageSize}",
+            null,
+            null,
+            (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
+            ct);
+
+    public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListRecentlyClosedPullRequestsAsync(string repository, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<GitHubOpenPullRequest>>(
+            HttpMethod.Get,
+            $"repos/{repository}/pulls?state=closed&sort=updated&direction=desc&per_page=30",
             null,
             null,
             (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
@@ -157,7 +168,9 @@ public sealed partial class GitHubClient
             Stamp(json, "updated_at"),
             json.TryGetProperty("labels", out var labels) && labels.ValueKind == JsonValueKind.Array
                 ? [.. labels.EnumerateArray().Select(l => Text(l, "name")).OfType<string>()]
-                : []);
+                : [],
+            Text(json, "closed_at") is { } closed && DateTimeOffset.TryParse(closed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c) ? c : null,
+            Text(json, "merged_at") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null);
     }
 
     private static GitHubPullRequestReview Review(JsonElement json) => new(

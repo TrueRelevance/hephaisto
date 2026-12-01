@@ -368,6 +368,40 @@ public class PullRequestReviewRunnerTests
         gh.LabelWrites.Should().BeEmpty();
     }
 
+
+    [Fact]
+    public async Task The_rows_come_in_groups_a_persons_first_and_what_closed_this_week_last()
+    {
+        var clock = new TestClock(DateTimeOffset.UnixEpoch.AddDays(10));
+        var (runner, gh, _) = Build(o => o.MaxConcurrentJobs = 1, clock);
+        gh.Open.Add(Pr(10, new string('1', 40)));                     // reviewing: a Job starts
+        gh.Open.Add(Pr(11, new string('2', 40)));                     // waiting: no slot left
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];             // ready for you
+        gh.Open.Add(Pr(13, Head2));
+        gh.Reviews[13] = [Posted(2, Head2, "comment", 1)];             // author's turn
+        gh.Open.Add(Pr(14, new string('4', 40)) with { Draft = true }); // skipped
+        gh.Closed =
+        [
+            Pr(20, new string('5', 40)) with { ClosedAt = clock.UtcNow.AddDays(-1), MergedAt = clock.UtcNow.AddDays(-1) },
+            Pr(21, new string('6', 40)) with { ClosedAt = clock.UtcNow.AddDays(-2) },
+            Pr(22, new string('7', 40)) with { ClosedAt = clock.UtcNow.AddDays(-9), MergedAt = clock.UtcNow.AddDays(-9) },
+        ];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        runner.Snapshot.Rows.Select(r => (r.Number, r.Group)).Should().Equal(
+            (12, PullRequestReviewGroup.ReadyForYou),
+            (11, PullRequestReviewGroup.InReview),
+            (10, PullRequestReviewGroup.InReview),
+            (13, PullRequestReviewGroup.AuthorsTurn),
+            (14, PullRequestReviewGroup.Skipped),
+            (20, PullRequestReviewGroup.Done),
+            (21, PullRequestReviewGroup.Done));
+        runner.Snapshot.Rows.Single(r => r.Number == 20).State.Should().Be(PullRequestReviewState.Merged);
+        runner.Snapshot.Rows.Single(r => r.Number == 21).State.Should().Be(PullRequestReviewState.Closed);
+    }
+
     // --- doubles --------------------------------------------------------------------------------
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -555,6 +589,14 @@ public class PullRequestReviewRunnerTests
         public Task<GitHubResult<bool>> SetProjectDateAsync(string projectId, string itemId, string fieldId, DateOnly? date, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<GitHubResult<bool>> CloseIssueAsync(string issueId, bool notPlanned, CancellationToken ct) => throw new NotSupportedException();
+
+        /// <summary>The repository's recently closed pull requests; null answers what the interface's default does.</summary>
+        public List<GitHubOpenPullRequest>? Closed { get; set; }
+
+        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListRecentlyClosedPullRequestsAsync(string repository, CancellationToken ct) =>
+            Closed is { } c
+                ? Ok<IReadOnlyList<GitHubOpenPullRequest>>([.. c])
+                : Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "no closed list"));
 
         /// <summary>Every label write, as "+label #n" or "-label #n".</summary>
         public List<string> LabelWrites { get; } = [];
