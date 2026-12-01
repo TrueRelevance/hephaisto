@@ -19,11 +19,35 @@
         <span class="hp-mode @ModeClass" title="@ModeTitle">@ModeText</span>
     </div>
 
+    @* Three areas, the order of a developer's day (v0.16.0): what has to be done, what is being
+       built and reviewed, and whether the system is well. Each area's name is a label, not a
+       link - its pages are the links. The words of the links are unchanged: the e2e suite finds
+       links by them. *@
     <ul class="hp-navlinks">
-        <li>
-            <NavLink href="" Match="NavLinkMatch.All">incidents</NavLink>
+        <li class="hp-navgroup" data-testid="nav-area-planning">
+            <span class="hp-navgroup-name">planning</span>
+            @* The planner (v0.15.0). The badge is what is planned for today and still open, from
+               the board as it was last read - the navigation asks GitHub nothing, so it shows
+               nothing until somebody has opened the page. *@
+            <NavLink href="planner" Match="NavLinkMatch.All" data-testid="nav-planner">
+                planner
+                @if (PlannerBadge > 0)
+                {
+                    <span class="hp-nav-badge" data-testid="nav-planner-badge" title="@PlannerBadge planned for today and still open">@PlannerBadge</span>
+                }
+            </NavLink>
+            @* The weekly review (#312). The badge is the verdicts nobody decided yet, read on the
+               navigation's slow timer and at once after a click on the review. *@
+            <NavLink href="planner/review" data-testid="nav-review">
+                review
+                @if (_reviewPending > 0)
+                {
+                    <span class="hp-nav-badge" data-testid="nav-review-badge" title="@_reviewPending verdicts of the weekly review nobody decided yet">@_reviewPending</span>
+                }
+            </NavLink>
         </li>
-        <li>
+        <li class="hp-navgroup" data-testid="nav-area-implementing">
+            <span class="hp-navgroup-name">implementing</span>
             @* The badge counts what needs somebody: a Job running now, or a plan waiting for a
                decision. PRs already opened are not counted - they are a forge's queue, not this
                console's - and a badge that never returns to zero is one people stop seeing. *@
@@ -35,41 +59,19 @@
                           title="@_codeFixes!.Running running, @_codeFixes.AwaitingApproval awaiting approval">@CodeFixBadge</span>
                 }
             </NavLink>
-        </li>
-        <li>
             @* What Hephaisto was handed (v0.14.0): GitHub issues assigned to its account. No
                badge of its own - a plan that waits for an answer is counted beside "code fixes",
                whichever kind of attempt it is. *@
             <NavLink href="workitems" data-testid="nav-workitems">work items</NavLink>
         </li>
-        <li>
-            @* The planner (v0.15.0). The badge is what is planned for today and still open, from
-               the board as it was last read - the navigation asks GitHub nothing, so it shows
-               nothing until somebody has opened the page. *@
-            <NavLink href="planner" Match="NavLinkMatch.All" data-testid="nav-planner">
-                planner
-                @if (PlannerBadge > 0)
-                {
-                    <span class="hp-nav-badge" data-testid="nav-planner-badge" title="@PlannerBadge planned for today and still open">@PlannerBadge</span>
-                }
-            </NavLink>
-        </li>
-        <li>
-            @* The weekly review (#312). The badge is the verdicts nobody decided yet, read on the
-               navigation's slow timer and at once after a click on the review. *@
-            <NavLink href="planner/review" data-testid="nav-review">
-                review
-                @if (_reviewPending > 0)
-                {
-                    <span class="hp-nav-badge" data-testid="nav-review-badge" title="@_reviewPending verdicts of the weekly review nobody decided yet">@_reviewPending</span>
-                }
-            </NavLink>
-        </li>
-        <li>
-            <NavLink href="search">search</NavLink>
-        </li>
-        <li>
+        <li class="hp-navgroup" data-testid="nav-area-monitoring">
+            <span class="hp-navgroup-name">monitoring</span>
+            <NavLink href="" Match="NavLinkMatch.All">incidents</NavLink>
+            <NavLink href="health" data-testid="nav-health">health</NavLink>
             <NavLink href="status">status</NavLink>
+        </li>
+        <li class="hp-navgroup">
+            <NavLink href="search">search</NavLink>
         </li>
     </ul>
 

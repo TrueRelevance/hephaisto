@@ -11,6 +11,21 @@ the links to it below are to that record.
 Versions are set by the git tag through MinVer; the chart version and the app version are always
 the same number.
 
+## v0.16.0 — unreleased
+
+**A home for a developer's day.** The console is grouped into the three things a developer does:
+plan what has to be done, implement and review it, and watch the system. Planning stays on GitHub
+(the board), implementing happens in coding agents and pull requests, and monitoring stays in
+Grafana; Hephaisto is the one screen in front of them, and stores only what none of them has.
+
+### New
+- **Three areas in the navigation**: *planning* (planner, review), *implementing* (code fixes,
+  work items), *monitoring* (incidents, health, status). The words of every link are unchanged.
+- **`/health`: a few headline numbers**, each one PromQL instant query read through grafana-mcp's
+  `query_prometheus`, with thresholds, a level in words and glyphs, and a link to the dashboard
+  that explains it (`health.tiles`; [The health page](https://docs.hephaisto.dev/operate/health)).
+  Empty until configured.
+
 ## v0.15.0 — unreleased
 
 **A board somebody walks.** v0.14.0 let Hephaisto be handed a GitHub issue. This release is

@@ -248,3 +248,17 @@ github:
     - 1001
     - 12345678
   useEgressProxy: true
+
+health:
+  datasourceUid: prometheus
+  cacheFor: "00:02:00"
+  tiles:
+    - title: Targets up
+      group: cluster
+      query: sum(up)
+      unit: ""
+      decimals: 0
+      warnBelow: 10
+      critBelow: 1
+      link: https://grafana.example.com/d/abc
+      description: Scrape targets that answered.

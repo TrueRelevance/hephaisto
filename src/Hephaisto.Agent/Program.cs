@@ -1,3 +1,4 @@
+using Hephaisto.Agent.Health;
 using Hephaisto.Agent.CodeFix;
 using Hephaisto.Agent.Components;
 using Hephaisto.Agent.Demo;
@@ -56,6 +57,9 @@ builder.Services.AddHephaistoGitHub(builder.Configuration);
 // Investigation in a Job (v0.12.0 F5). Registered always so the executor can be reported; every
 // default resolves to in-process, which is exactly v0.11.
 builder.Services.AddHephaistoInvestigationJob(builder.Configuration);
+
+// The health page's headline numbers (v0.16.0), read through grafana-mcp. Inert without tiles.
+builder.Services.AddHephaistoHealth(builder.Configuration);
 builder.Services.AddHephaistoWeb();
 
 // OIDC (#110). Off unless Auth:Enabled, because the eval harness, a developer running

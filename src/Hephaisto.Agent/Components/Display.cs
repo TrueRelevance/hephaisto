@@ -89,6 +89,43 @@ public static class Display
     };
 
     /// <summary>
+    /// A health tile's level (v0.16.0), in the connection vocabulary: the same four meanings -
+    /// fine, worth a look, broken, and no answer - so the two pages read alike.
+    /// </summary>
+    public static string HealthGlyph(Health.HealthLevel level) => level switch
+    {
+        Health.HealthLevel.Ok => "+",
+        Health.HealthLevel.Warning => "~",
+        Health.HealthLevel.Critical => "!!",
+        _ => "?",
+    };
+
+    public static string HealthClass(Health.HealthLevel level) => level switch
+    {
+        Health.HealthLevel.Ok => "conn-healthy",
+        Health.HealthLevel.Warning => "conn-degraded",
+        Health.HealthLevel.Critical => "conn-unreachable",
+        _ => "conn-unset",
+    };
+
+    public static string HealthWord(Health.HealthLevel level) => level switch
+    {
+        Health.HealthLevel.Ok => "ok",
+        Health.HealthLevel.Warning => "warning",
+        Health.HealthLevel.Critical => "critical",
+        _ => "no answer",
+    };
+
+    /// <summary>A tile's number, invariant culture, at the tile's decimals.</summary>
+    public static string HealthValue(double? value, int decimals) => value switch
+    {
+        null => "—",
+        double v when double.IsNaN(v) => "NaN",
+        double v when double.IsInfinity(v) => v > 0 ? "∞" : "-∞",
+        double v => v.ToString("N" + Math.Clamp(decimals, 0, 6), System.Globalization.CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>
     /// A code-fix attempt's state (v0.9.0). Its own vocabulary, because an attempt has its own
     /// lifecycle and is routinely running on an incident that is already Closed.
     /// </summary>

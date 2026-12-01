@@ -746,6 +746,22 @@ reads the stand-in's `GET /github/control/writes` to hold that a run writes noth
 coder image is `hephaisto/coder:dev`, built in the VM by hand (see "Images the agent only NAMES"
 under "The cluster is a single shared resource").
 
+## The developer home, as of v0.16.0
+
+The console is three areas - planning, implementing, monitoring - and every system of record
+stays where it is: issues and the board on GitHub, coding agents in agent-deck on the Studio,
+dashboards in Grafana. Hephaisto is the screen in front of them.
+
+- **`/health` reads through grafana-mcp, never Prometheus directly** (`Health/HealthBoard.cs`):
+  `query_prometheus` with `queryType: instant` and `endTime: now` (`startTime` is ignored for an
+  instant query and an empty `endTime` is a syntax error - measured on mcp-grafana 2.0.1). The
+  answer is `{"data":[{"metric":{},"value":[ts,"v"]}]}`; `HealthAnswer.Parse` is pure and its
+  test is the shape. A tile's text is configuration and still rendered as text; its link only
+  through `Display.HttpUrl`. The dev stack names four tiles in `values-dev.yaml`, and
+  `areas.spec.ts` holds that each has a number.
+- **The nav's link words are what the e2e suite finds links by**; an area's name is a label
+  (`hp-navgroup-name`), never a link.
+
 ## The Teams bot, as of v0.9.0-rc4
 
 `notifications.teamsBot`: one board in a channel, edited in place, and alerts by personal chat.

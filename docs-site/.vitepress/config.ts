@@ -108,6 +108,7 @@ export default defineConfig({
                     { text: 'Notifications', link: '/operate/notifications' },
                     { text: 'GitHub issues as work', link: '/operate/github-issues' },
                     { text: 'The planner', link: '/operate/planner' },
+                    { text: 'The health page', link: '/operate/health' },
                 ],
             },
             {

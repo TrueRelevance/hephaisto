@@ -336,6 +336,37 @@ spec:
                   key: token
             {{- end }}
 
+            {{- with .Values.health }}
+            # The health page's numbers (v0.16.0), read through grafana-mcp.
+            {{- with .datasourceUid }}
+            - name: Health__DatasourceUid
+              value: {{ . | quote }}
+            {{- end }}
+            - name: Health__CacheFor
+              value: {{ .cacheFor | default "00:01:00" | quote }}
+            {{- range $i, $t := .tiles }}
+            - name: Health__Tiles__{{ $i }}__Title
+              value: {{ $t.title | quote }}
+            - name: Health__Tiles__{{ $i }}__Query
+              value: {{ $t.query | quote }}
+            {{- range $k := list "unit" "group" "link" "description" }}
+            {{- with index $t $k }}
+            - name: Health__Tiles__{{ $i }}__{{ title $k }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if hasKey $t "decimals" }}
+            - name: Health__Tiles__{{ $i }}__Decimals
+              value: {{ int64 $t.decimals | quote }}
+            {{- end }}
+            {{- range $k := list "warnAbove" "critAbove" "warnBelow" "critBelow" }}
+            {{- if and (hasKey $t $k) (not (kindIs "invalid" (index $t $k))) }}
+            - name: Health__Tiles__{{ $i }}__{{ title $k }}
+              value: {{ index $t $k | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- range $name, $uid := .Values.grafanaMcp.datasourceUids }}
             # A fact the agent cannot look up is what the environment card is for. Each of
             # these saves a list_datasources call on every investigation that touches Grafana.

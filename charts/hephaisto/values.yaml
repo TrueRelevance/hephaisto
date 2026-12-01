@@ -1169,6 +1169,26 @@ otel:
 #
 # The agent does not use `grafana_api_request`, the server's raw door to Grafana's HTTP API:
 # a server started with --disable-api, as the tested one was, loses nothing the agent needs.
+# The console's health page (v0.16.0): a few headline numbers, each one PromQL instant query
+# read through grafana-mcp's query_prometheus (the door the investigations use), with an optional
+# link to the dashboard that explains it. A summary, not a second Grafana: keep it to the ten or so
+# numbers worth a glance. With no tiles the page says how to add one.
+#
+#   tiles:
+#     - title: Matching queue lag
+#       group: pipeline
+#       query: max(cait_matching_queue_lag_seconds)
+#       unit: s
+#       warnAbove: 600
+#       critAbove: 3600
+#       link: https://grafana.example.com/d/abc/matching
+health:
+  # Empty: grafanaMcp.datasourceUids.prometheus.
+  datasourceUid: ""
+  # .NET TimeSpan: how long one read of all tiles is shown before a page load asks again.
+  cacheFor: "00:01:00"
+  tiles: []
+
 grafanaMcp:
   # INCLUDE THE PATH. The value is used verbatim as the streamable-http endpoint, so
   # `http://grafana-mcp:8000` connects to nothing and every Grafana tool is lost - which

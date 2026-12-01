@@ -1,0 +1,129 @@
+@page "/health"
+@using Hephaisto.Agent.Health
+@inject HealthBoard Board
+@implements IDisposable
+
+@*
+    The health page (v0.16.0): the few numbers worth a glance, each a PromQL instant query read
+    through grafana-mcp, and a link to where it is explained. Not a second Grafana - a number
+    that needs a chart is a link, and one that is not a metric yet is not here.
+
+    A tile's title, unit and description are the install's configuration, rendered as text. The
+    link is one only through Display.HttpUrl.
+*@
+
+<PageTitle>hephaisto — health</PageTitle>
+
+<h1>health</h1>
+
+@if (!Board.Configured)
+{
+    <p class="hp-empty" data-testid="health-off">
+        No numbers are configured. Each one is an entry of <span class="mono">health.tiles</span> in the chart's
+        values: a title, a PromQL query that answers one series, and optionally a unit, thresholds and a link to
+        the dashboard that explains it. The queries go through grafana-mcp, as the investigations' do.
+    </p>
+}
+else if (_reading is null)
+{
+    <p class="hp-muted">@(_error ?? "loading…")</p>
+}
+else
+{
+    <div class="hp-filters">
+        <span class="hp-filter-status">
+            <span class="hp-muted" data-testid="health-read-at">read @Display.TimeOnly(_reading.ReadAt)</span>
+            <button type="button" @onclick="RefreshAsync" disabled="@_loading" data-testid="health-refresh">read again</button>
+        </span>
+    </div>
+
+    @if (_reading.Problem is { } problem)
+    {
+        <p class="hp-error" data-testid="health-problem"><span class="glyph">!!</span> @problem</p>
+    }
+
+    @foreach (var group in _reading.Tiles.GroupBy(t => t.Tile.Group ?? string.Empty))
+    {
+        <section class="hp-section">
+            @if (group.Key.Length > 0)
+            {
+                <h2>@group.Key</h2>
+            }
+
+            <div class="hp-status-grid">
+                @foreach (var t in group)
+                {
+                    <div class="hp-stat" data-testid="health-tile" data-level="@t.Level.ToString().ToLowerInvariant()" title="@t.Tile.Description">
+                        <span class="hp-stat-label">@t.Tile.Title</span>
+                        <span class="hp-stat-value mono" data-testid="health-value">
+                            @Display.HealthValue(t.Value, t.Tile.Decimals)@if (t.Value is not null && !string.IsNullOrEmpty(t.Tile.Unit))
+                            {
+                                <span class="hp-stat-unit">@t.Tile.Unit</span>
+                            }
+                        </span>
+                        <span class="@Display.HealthClass(t.Level)">
+                            <span class="glyph">@Display.HealthGlyph(t.Level)</span> @Display.HealthWord(t.Level)
+                        </span>
+                        @if (t.Problem is { } p)
+                        {
+                            <span class="hp-muted" data-testid="health-tile-problem">@p</span>
+                        }
+                        else if (t.Series > 1)
+                        {
+                            <span class="hp-muted">the first of @t.Series series - the query should answer one</span>
+                        }
+                        @if (Display.HttpUrl(t.Tile.Link) is { } href)
+                        {
+                            <a href="@href" target="_blank" rel="noopener noreferrer">explained in Grafana</a>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private HealthReading? _reading;
+    private string? _error;
+    private bool _loading;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Board.Configured)
+        {
+            await LoadAsync(refresh: false);
+        }
+    }
+
+    private Task RefreshAsync() => LoadAsync(refresh: true);
+
+    private async Task LoadAsync(bool refresh)
+    {
+        _loading = true;
+
+        try
+        {
+            _reading = await Board.ReadAsync(refresh, _cts.Token);
+            _error = null;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

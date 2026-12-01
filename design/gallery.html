@@ -618,12 +618,17 @@ Events:
         &mdash; and every row&rsquo;s timestamp leads to the attempt&rsquo;s own page.
       </p>
       <ul class="hp-navlinks" style="margin-bottom:.8rem">
-        <li><a href="#">incidents</a></li>
-        <li><a href="#" class="active" data-testid="nav-codefixes">code fixes <span class="hp-nav-badge" title="1 running, 1 awaiting approval">2</span></a></li>
-        <li><a href="#" data-testid="nav-workitems">work items</a></li>
-        <li><a href="#" data-testid="nav-planner">planner <span class="hp-nav-badge" title="3 planned for today and still open">3</span></a></li>
-        <li><a href="#">search</a></li>
-        <li><a href="#">status</a></li>
+        <li class="hp-navgroup"><span class="hp-navgroup-name">planning</span>
+          <a href="#" data-testid="nav-planner">planner <span class="hp-nav-badge" title="3 planned for today and still open">3</span></a>
+          <a href="#" data-testid="nav-review">review</a></li>
+        <li class="hp-navgroup"><span class="hp-navgroup-name">implementing</span>
+          <a href="#" class="active" data-testid="nav-codefixes">code fixes <span class="hp-nav-badge" title="1 running, 1 awaiting approval">2</span></a>
+          <a href="#" data-testid="nav-workitems">work items</a></li>
+        <li class="hp-navgroup"><span class="hp-navgroup-name">monitoring</span>
+          <a href="#">incidents</a>
+          <a href="#">health</a>
+          <a href="#">status</a></li>
+        <li class="hp-navgroup"><a href="#">search</a></li>
       </ul>
       <div class="hp-codefix-summary" data-testid="codefix-summary">
         <span class="hp-mode mode-auto" title="code-fix mode Pr, bound by Helm">code-fix mode pr</span>

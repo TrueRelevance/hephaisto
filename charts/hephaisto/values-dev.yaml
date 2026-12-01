@@ -62,6 +62,29 @@ grafanaMcp:
   # What this stack's OTel collector labels a pod's log stream with.
   podLogSelector: '{k8s_namespace_name="<namespace>", k8s_pod_name="<pod>"}'
 
+# The health page (v0.16.0), on this stack's own Prometheus: numbers that exist here.
+health:
+  tiles:
+    - title: Scrape targets up
+      group: cluster
+      query: sum(up)
+      critBelow: 1
+      link: http://macstudio-von-florian.tail3043f4.ts.net:3030/explore
+    - title: Targets down
+      group: cluster
+      query: count(up == 0) or vector(0)
+      warnAbove: 0
+      critAbove: 3
+    - title: Pod restarts, last hour
+      group: workloads
+      query: sum(increase(kube_pod_container_status_restarts_total[1h]))
+      decimals: 0
+      warnAbove: 5
+      critAbove: 20
+    - title: Hephaisto open incidents
+      group: workloads
+      query: sum(hephaisto_incidents_open) or vector(0)
+
 postgres:
   embedded:
     enabled: true
