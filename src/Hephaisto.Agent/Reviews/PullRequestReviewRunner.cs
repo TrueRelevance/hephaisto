@@ -265,7 +265,7 @@ public sealed class PullRequestReviewRunner(
 
             // What is done, for the page's last section: no review is read for it, and a failed
             // read leaves the section short rather than the page.
-            var closed = await client.ListRecentlyClosedPullRequestsAsync(repository, ct).ConfigureAwait(false);
+            var closed = await client.ListFinishedPullRequestsAsync(repository, ct).ConfigureAwait(false);
 
             if (closed.Ok)
             {

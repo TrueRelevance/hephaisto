@@ -593,7 +593,7 @@ public class PullRequestReviewRunnerTests
         /// <summary>The repository's recently closed pull requests; null answers what the interface's default does.</summary>
         public List<GitHubOpenPullRequest>? Closed { get; set; }
 
-        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListRecentlyClosedPullRequestsAsync(string repository, CancellationToken ct) =>
+        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListFinishedPullRequestsAsync(string repository, CancellationToken ct) =>
             Closed is { } c
                 ? Ok<IReadOnlyList<GitHubOpenPullRequest>>([.. c])
                 : Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "no closed list"));

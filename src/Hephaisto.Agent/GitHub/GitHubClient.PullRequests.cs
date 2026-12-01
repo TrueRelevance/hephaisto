@@ -64,7 +64,7 @@ public sealed partial class GitHubClient
             (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
             ct);
 
-    public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListRecentlyClosedPullRequestsAsync(string repository, CancellationToken ct) =>
+    public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListFinishedPullRequestsAsync(string repository, CancellationToken ct) =>
         SendAsync<IReadOnlyList<GitHubOpenPullRequest>>(
             HttpMethod.Get,
             $"repos/{repository}/pulls?state=closed&sort=updated&direction=desc&per_page=30",

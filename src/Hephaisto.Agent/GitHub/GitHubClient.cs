@@ -282,7 +282,7 @@ public interface IGitHubClient
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "this client does not list pull requests"));
 
     /// <summary>A repository's 30 most recently updated closed pull requests - merged or not - for the page's last section.</summary>
-    Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListRecentlyClosedPullRequestsAsync(string repository, CancellationToken ct) =>
+    Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListFinishedPullRequestsAsync(string repository, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "this client does not list closed pull requests"));
 
     /// <summary>The reviews of one pull request, oldest first, one page of <see cref="GitHubClient.PageSize"/>.</summary>
