@@ -37,6 +37,7 @@ runner/start.sh                            # in tmux, for good
 | `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
+| `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
 Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub
 whose it is and accepts the login only when it is in `github.agents.logins`; it keeps no token.

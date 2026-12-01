@@ -9,5 +9,6 @@
   "intervalSeconds": 30,
   "tool": "claude",
   "autoMode": true,
-  "dryRun": false
+  "dryRun": false,
+  "cloudflareAccess": null
 }

@@ -36,6 +36,12 @@ export interface Config {
   autoMode: boolean;
   /** Decide and log, start and send nothing. */
   dryRun: boolean;
+  /**
+   * A Cloudflare Access service token, when Hephaisto's host sits behind Access: sent as
+   * CF-Access-Client-Id / CF-Access-Client-Secret on every request. Also from the environment
+   * (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET). Hephaisto still checks the GitHub token behind it.
+   */
+  cloudflareAccess: { clientId: string; clientSecret: string } | null;
 }
 
 export interface WorkItem {
@@ -248,6 +254,10 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     tool: raw.tool ?? 'claude',
     autoMode: raw.autoMode ?? true,
     dryRun: process.env.HEPHAISTO_RUNNER_DRY_RUN === '1' || (raw.dryRun ?? false),
+    cloudflareAccess:
+      process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
+        ? { clientId: process.env.CF_ACCESS_CLIENT_ID, clientSecret: process.env.CF_ACCESS_CLIENT_SECRET }
+        : (raw.cloudflareAccess ?? null),
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -276,10 +286,25 @@ async function ghToken(): Promise<string> {
 async function hephaisto<T>(cfg: Config, token: string, method: string, path: string, body?: unknown): Promise<T | null> {
   const res = await fetch(new URL(path, cfg.hephaistoUrl), {
     method,
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json',
+      ...(cfg.cloudflareAccess ? { 'cf-access-client-id': cfg.cloudflareAccess.clientId, 'cf-access-client-secret': cfg.cloudflareAccess.clientSecret } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
+    // A redirect is a sign-in page in front of Hephaisto, never Hephaisto: say so instead of following it.
+    redirect: 'manual',
   });
+  if (res.status >= 300 && res.status < 400) {
+    const where = res.headers.get('location') ?? '';
+    throw new Error(
+      /cloudflareaccess\.com/.test(where)
+        ? `Cloudflare Access stands in front of ${cfg.hephaistoUrl}: set cloudflareAccess (a service token) in the runner's config`
+        : `Hephaisto ${method} ${path} redirected to ${where.split('?')[0]}`,
+    );
+  }
   if (res.status === 204) return null;
   if (!res.ok) throw new Error(`Hephaisto ${method} ${path}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return (await res.json()) as T;
