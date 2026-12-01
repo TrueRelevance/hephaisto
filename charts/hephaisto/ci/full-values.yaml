@@ -255,7 +255,8 @@ github:
     maxTurns: 60
     deadline: "00:20:00"
     maxConcurrentJobs: 2
-    maxReviewsPerPullRequest: 3
+    maxReviewsPerPullRequest: 5
+    settleFor: "00:05:00"
     includeDrafts: false
     skipAuthors: ["renovate[bot]"]
     approve: false

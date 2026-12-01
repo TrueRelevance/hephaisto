@@ -7,6 +7,13 @@ whoever wrote it** - a person, a coding agent, a bot - and the review is posted 
 Hephaisto's account. The author answers it there: fixes and pushes, or replies. A new push is
 reviewed again, with the earlier reviews in hand, until a limit; after that a person takes over.
 
+**Bigger rounds, not more of them.** A pull request is reviewed once it has been quiet for
+`settleFor` (five minutes): an author answering a review pushes a fix, merges its base and replies on
+the threads in a burst, and one round reviews all of it. A head that moved without changing the pull
+request's own diff - its base merged in, as in a stack of pull requests where a fix lands in the one
+below - is no new round: each review carries a hash of the change it reviewed, and an equal hash
+means it was reviewed already.
+
 ## How a review happens
 
 1. Every `pollInterval` (two minutes) Hephaisto lists the open pull requests of each repository
@@ -52,7 +59,8 @@ github:
     maxTurns: 60
     deadline: "00:20:00"
     maxConcurrentJobs: 2
-    maxReviewsPerPullRequest: 3
+    maxReviewsPerPullRequest: 5
+    settleFor: "00:05:00"     # quiet this long before a head is reviewed
     includeDrafts: false
     skipAuthors: [renovate[bot]]
     approve: false

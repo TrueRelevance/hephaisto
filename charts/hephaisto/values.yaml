@@ -981,7 +981,11 @@ github:
     maxTurns: 60
     deadline: "00:20:00"
     maxConcurrentJobs: 2
-    maxReviewsPerPullRequest: 3
+    maxReviewsPerPullRequest: 5
+    # Bigger rounds rather than more of them: a head is reviewed once the pull request has been
+    # quiet this long, and a head that moved without changing the pull request's own diff (its
+    # base merged in, as in a stack) is no new round.
+    settleFor: "00:05:00"
     includeDrafts: false
     # e.g. renovate[bot]
     skipAuthors: []

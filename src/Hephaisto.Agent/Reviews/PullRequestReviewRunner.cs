@@ -58,7 +58,7 @@ public sealed record PullRequestReviewSnapshot(bool Enabled, DateTimeOffset? Rea
 }
 
 /// <summary>One Job reviewing one head.</summary>
-internal sealed record ReviewJob(string Repository, int Number, string HeadSha, int Round, bool OwnPullRequest, Guid AttemptId, string JobName, DateTimeOffset StartedAt);
+internal sealed record ReviewJob(string Repository, int Number, string HeadSha, int Round, bool OwnPullRequest, Guid AttemptId, string JobName, DateTimeOffset StartedAt, string? Diff = null);
 
 /// <summary>
 /// The pull request reviewer (v0.16.0): every open pull request of the listed repositories gets
@@ -268,6 +268,14 @@ public sealed class PullRequestReviewRunner(
         // An unchanged head that was seen reviewed costs no read of its reviews.
         if (known.Head != pr.HeadSha)
         {
+            // Bigger rounds, not more of them: a head is reviewed once the pull request has been
+            // quiet for SettleFor, so an author's burst of pushes, merges and replies is one round.
+            if (now - pr.UpdatedAt < o.SettleFor)
+            {
+                return Row(PullRequestReviewState.Waiting, known.Rounds, known.Last,
+                    $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} minutes");
+            }
+
             var reviews = await client.ListPullRequestReviewsAsync(repository, pr.Number, ct).ConfigureAwait(false);
 
             if (!reviews.Ok)
@@ -282,7 +290,20 @@ public sealed class PullRequestReviewRunner(
 
             if (!ours.Any(r => r.Sha == pr.HeadSha) && ours.Count < o.MaxReviewsPerPullRequest)
             {
-                return await StartOrWaitAsync(repository, pr, bot, ours, o, now, ct).ConfigureAwait(false) switch
+                // The head moved, but did the change? A merge of the base into a stacked pull
+                // request brings the base's commits and leaves the pull request's own diff as it
+                // was: that is no new round.
+                var files = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
+                var diff = files.Ok ? PullRequestReviewText.DiffHash(files.Value!) : null;
+
+                if (diff is not null && last?.Diff == diff)
+                {
+                    seen[key] = (pr.HeadSha, ours.Count, last);
+                    return Row(PullRequestReviewState.Reviewed, ours.Count, last,
+                        $"the head moved to {pr.HeadSha[..7]} but the change is the one reviewed at {last.Sha[..7]} (its base was merged in): no new round");
+                }
+
+                return await StartOrWaitAsync(repository, pr, bot, ours, o, now, ct, diff).ConfigureAwait(false) switch
                 {
                     { } note when note.StartsWith("started", StringComparison.Ordinal) => Row(PullRequestReviewState.Reviewing, ours.Count, last, note),
                     { } note when failed.TryGetValue(key, out var f) && f.Head == pr.HeadSha => Row(PullRequestReviewState.Failed, ours.Count, last, f.Why),
@@ -298,7 +319,7 @@ public sealed class PullRequestReviewRunner(
 
     /// <summary>Starts a Job for the head, or says why not. A note that starts with "started" is a Job.</summary>
     private async Task<string?> StartOrWaitAsync(
-        string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct)
+        string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct, string? diff = null)
     {
         var key = Key(repository, pr.Number);
 
@@ -337,7 +358,7 @@ public sealed class PullRequestReviewRunner(
                 job => PullRequestReviewJobSpec.RequestConfigMap(attemptId, c, json, job),
                 ct).ConfigureAwait(false);
 
-            running[key] = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, jobName, now);
+            running[key] = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, jobName, now, diff);
             failed.TryRemove(key, out _);
             logger.LogInformation("Claude is reviewing {PullRequest} at {Head}, round {Round}, in Job {Job}.", reference, pr.HeadSha[..12], round, jobName);
 
@@ -412,7 +433,7 @@ public sealed class PullRequestReviewRunner(
         var o = github.CurrentValue.PullRequestReview;
         var reviewEvent = PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
         var comments = result.Comments.Select(PullRequestReviewText.Comment).ToList();
-        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest);
+        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, diff: job.Diff);
 
         var first = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, body, comments, ct).ConfigureAwait(false);
 
@@ -427,7 +448,7 @@ public sealed class PullRequestReviewRunner(
             // 422: GitHub took a line for one outside the diff after all. The review is not lost:
             // its comments go into the text.
             logger.LogWarning("GitHub refused the review of {Repository}#{Number} with its comments ({Detail}); posting them in the text.", job.Repository, job.Number, first.Describe());
-            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, result.Comments);
+            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, result.Comments, job.Diff);
             var second = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, all, [], ct).ConfigureAwait(false);
 
             if (second.Ok)
@@ -444,7 +465,7 @@ public sealed class PullRequestReviewRunner(
 
     private void Remember(ReviewJob job, GitHubPullRequestReview posted, PullRequestReviewResult result)
     {
-        var last = new PostedReview(posted.Id, job.HeadSha, result.Verdict ?? "comment", job.Round, result.Summary, posted.SubmittedAt ?? clock.UtcNow, posted.Url);
+        var last = new PostedReview(posted.Id, job.HeadSha, result.Verdict ?? "comment", job.Round, result.Summary, posted.SubmittedAt ?? clock.UtcNow, posted.Url, job.Diff);
         seen[Key(job.Repository, job.Number)] = (job.HeadSha, job.Round, last);
         logger.LogInformation(
             "Reviewed {Repository}#{Number} at {Head}: {Verdict}, {Comments} comments, ${Cost} ({Billing}).",

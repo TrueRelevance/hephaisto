@@ -167,7 +167,7 @@ export function findPullRequest(prs: PullRequest[], repository: string, number: 
   return findPullRequests(prs, repository, number).find((p) => p.state === 'OPEN' || p.state === 'MERGED') ?? null;
 }
 
-const MARKER = /<!-- hephaisto:pr-review sha=([0-9a-f]{40,64}) verdict=(approve|comment|request_changes) round=([0-9]{1,3}) -->/;
+const MARKER = /<!-- hephaisto:pr-review sha=([0-9a-f]{40,64}) verdict=(approve|comment|request_changes) round=([0-9]{1,3})(?: diff=[0-9a-f]{12})? -->/;
 
 /** The reviewer's reviews, known as Hephaisto knows them: its account AND its marker. Oldest first. */
 export function ourReviews(reviews: Review[], reviewer: string | null): OurReview[] {

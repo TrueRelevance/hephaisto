@@ -1652,6 +1652,11 @@
             "cloneBaseUrl": {
               "type": "string",
               "pattern": "^https?://"
+            },
+            "settleFor": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
+              "description": "How long a pull request must be quiet before its head is reviewed: a burst of pushes, merges and replies is one round."
             }
           }
         },

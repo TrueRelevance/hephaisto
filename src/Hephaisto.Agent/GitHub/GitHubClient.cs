@@ -286,6 +286,14 @@ public interface IGitHubClient
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReview>>(GitHubOutcome.Rejected, null, "this client does not read reviews"));
 
     /// <summary>
+    /// The pull request's own change, file by file, as GitHub diffs it (merge base to head): up to
+    /// <see cref="GitHubClient.MaxPullRequestFilePages"/> pages of <see cref="GitHubClient.PageSize"/>.
+    /// <c>Complete</c> is false when there were more.
+    /// </summary>
+    Task<GitHubResult<GitHubPullRequestFiles>> ListPullRequestFilesAsync(string repository, int number, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<GitHubPullRequestFiles>(GitHubOutcome.Rejected, null, "this client does not read a pull request's files"));
+
+    /// <summary>
     /// One review, submitted at once, on <paramref name="commitId"/>. Its comments sit on lines of
     /// the new file; GitHub refuses the whole review (422) when one names a line outside the diff.
     /// </summary>

@@ -886,7 +886,9 @@ spec:
             - name: GitHub__PullRequestReview__MaxConcurrentJobs
               value: {{ int64 (.maxConcurrentJobs | default 2) | quote }}
             - name: GitHub__PullRequestReview__MaxReviewsPerPullRequest
-              value: {{ int64 (.maxReviewsPerPullRequest | default 3) | quote }}
+              value: {{ int64 (.maxReviewsPerPullRequest | default 5) | quote }}
+            - name: GitHub__PullRequestReview__SettleFor
+              value: {{ .settleFor | default "00:05:00" | quote }}
             - name: GitHub__PullRequestReview__IncludeDrafts
               value: {{ .includeDrafts | default false | quote }}
             {{- range $i, $a := .skipAuthors }}

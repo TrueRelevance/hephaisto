@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Hephaisto.Agent.CodeFix.Contract;
@@ -8,7 +9,8 @@ namespace Hephaisto.Agent.Reviews;
 
 /// <summary>A review of Hephaisto's, as its marker states it.</summary>
 /// <param name="Round">1 for the first review of the pull request.</param>
-public sealed record PostedReview(long Id, string Sha, string Verdict, int Round, string Summary, DateTimeOffset? At, string Url);
+/// <param name="Diff">The hash of the pull request's own change that was reviewed (<see cref="PullRequestReviewText.DiffHash"/>); null on a review from before v0.16.0-rc2.</param>
+public sealed record PostedReview(long Id, string Sha, string Verdict, int Round, string Summary, DateTimeOffset? At, string Url, string? Diff = null);
 
 /// <summary>
 /// What a review says on GitHub, and how one of Hephaisto's is known again (v0.16.0). Pure: the
@@ -35,8 +37,30 @@ public static partial class PullRequestReviewText
 
     public const int MaxComment = 2000;
 
-    public static string Marker(string sha, string verdict, int round) =>
-        $"{MarkerPrefix} sha={sha} verdict={verdict} round={round} -->";
+    public static string Marker(string sha, string verdict, int round, string? diff = null) =>
+        diff is { Length: > 0 }
+            ? $"{MarkerPrefix} sha={sha} verdict={verdict} round={round} diff={diff} -->"
+            : $"{MarkerPrefix} sha={sha} verdict={verdict} round={round} -->";
+
+    /// <summary>
+    /// The pull request's own change, as one short hash: every file's name, status, former name and
+    /// patch, in name order. A head that moved because its base branch was merged in - a stacked
+    /// pull request taking the fix of the one below it - has the same change and the same hash.
+    /// Null when the change could not be read whole (too many files) or a file has no patch.
+    /// </summary>
+    public static string? DiffHash(GitHub.GitHubPullRequestFiles files)
+    {
+        if (!files.Complete || files.Files.Count == 0 || files.Files.Any(f => f.Patch is null))
+        {
+            return null;
+        }
+
+        var text = string.Join('\u0001', files.Files
+            .OrderBy(f => f.Filename, StringComparer.Ordinal)
+            .Select(f => $"{f.Filename}\u0002{f.Status}\u0002{f.PreviousFilename}\u0002{f.Patch}"));
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12];
+    }
 
     /// <summary>The review of Hephaisto's account that carries a marker, or null.</summary>
     public static PostedReview? Parse(GitHubPullRequestReview review, string botLogin)
@@ -63,7 +87,8 @@ public static partial class PullRequestReviewText
             int.Parse(m.Groups["round"].Value, System.Globalization.CultureInfo.InvariantCulture),
             cut >= 0 ? summary[(cut + SummaryStart.Length)..].Trim() : summary,
             review.SubmittedAt,
-            review.Url);
+            review.Url,
+            m.Groups["diff"].Success ? m.Groups["diff"].Value : null);
     }
 
     /// <summary>Hephaisto's reviews of one pull request, oldest first.</summary>
@@ -87,7 +112,7 @@ public static partial class PullRequestReviewText
     private const string SummaryStart = "<!-- summary -->";
 
     /// <summary>The review's text: a heading, the model's summary, what happens next, and the marker last.</summary>
-    public static string Body(PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null)
+    public static string Body(PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null)
     {
         var verdict = result.Verdict ?? "comment";
         var word = verdict switch
@@ -119,7 +144,7 @@ public static partial class PullRequestReviewText
         sb.Append(round >= maxRounds
             ? "<sub>This was the last automatic review of this pull request: a person takes over from here.</sub>"
             : "<sub>Reviewed by Claude in a read-only Job, independently of the author. Answer each comment here; a new push is reviewed again.</sub>");
-        sb.Append("\n\n").Append(Marker(headSha, verdict, round));
+        sb.Append("\n\n").Append(Marker(headSha, verdict, round, diff));
 
         return sb.ToString();
     }
@@ -127,6 +152,6 @@ public static partial class PullRequestReviewText
     public static GitHubReviewComment Comment(PullRequestReviewComment c) =>
         new(c.Path, c.Line, IssueComments.NeutraliseBlock(c.Body, MaxComment));
 
-    [GeneratedRegex(@"<!-- hephaisto:pr-review sha=(?<sha>[0-9a-f]{40,64}) verdict=(?<verdict>approve|comment|request_changes) round=(?<round>[0-9]{1,3}) -->")]
+    [GeneratedRegex(@"<!-- hephaisto:pr-review sha=(?<sha>[0-9a-f]{40,64}) verdict=(?<verdict>approve|comment|request_changes) round=(?<round>[0-9]{1,3})(?: diff=(?<diff>[0-9a-f]{12}))? -->")]
     private static partial Regex MarkerRegex();
 }

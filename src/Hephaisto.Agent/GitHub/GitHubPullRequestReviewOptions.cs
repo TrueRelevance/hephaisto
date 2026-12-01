@@ -33,7 +33,14 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// Reviews of one pull request at most, one per head. The reply loop between an author and
     /// the reviewer ends here: the last review says a person takes over.
     /// </summary>
-    public int MaxReviewsPerPullRequest { get; set; } = 3;
+    public int MaxReviewsPerPullRequest { get; set; } = 5;
+
+    /// <summary>
+    /// How long a pull request has to be quiet - no push, no comment, no reply - before its head
+    /// is reviewed. An author answering a review pushes, merges its base and replies in a burst;
+    /// one round reviews the whole burst instead of each step of it.
+    /// </summary>
+    public TimeSpan SettleFor { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>Draft pull requests are work in progress; reviewed only when this is set.</summary>
     public bool IncludeDrafts { get; set; }
@@ -97,6 +104,11 @@ public sealed partial class GitHubPullRequestReviewOptions
         if (MaxConcurrentJobs is < 1 or > 10)
         {
             problems.Add("GitHub:PullRequestReview:MaxConcurrentJobs must be between 1 and 10.");
+        }
+
+        if (SettleFor < TimeSpan.Zero || SettleFor > TimeSpan.FromHours(2))
+        {
+            problems.Add("GitHub:PullRequestReview:SettleFor must be between 0 and 2 hours.");
         }
 
         if (MaxReviewsPerPullRequest is < 1 or > 20)

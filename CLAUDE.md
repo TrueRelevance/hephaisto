@@ -768,6 +768,12 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   page's snapshot are memory. `PullRequestReviewRunner.cs` is the ONLY caller of
   `CreatePullRequestReviewAsync` - a test holds it: a review is the one thing Hephaisto writes on
   GitHub unasked, and it is advice.
+- **Rounds are bigger, not more** (rc2): a head is reviewed only after the pull request was quiet
+  for `SettleFor` (its `updated_at`, which a reply or a push moves), and the marker carries
+  `diff=<12 hex>`, `PullRequestReviewText.DiffHash` of the pull request's own files - a new head with
+  the last review's hash is marked reviewed without a Job. Found on the first real session
+  (CaitMediaScraper#89): a stacked pull request spent a round on every merge of its base. A marker
+  without `diff=` (before rc2) parses, and only never matches.
 - **The `prepare` container clones the repository FULLY, never blobless**: the `coder` container
   has no GitHub token, so a blob it needs later cannot be fetched. Head and base are fetched by
   sha, then by `refs/pull/<n>/head`. Comments are held to the diff's new-side lines by the hunk

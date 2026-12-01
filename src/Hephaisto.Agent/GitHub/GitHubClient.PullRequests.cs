@@ -36,6 +36,12 @@ public sealed record GitHubPullRequestReview(
 /// <summary>A comment of a new review, on a line of the new file (<c>side: RIGHT</c>).</summary>
 public sealed record GitHubReviewComment(string Path, int Line, string Body);
 
+/// <summary>One file of a pull request's change. <see cref="Patch"/> is null for a binary file or one too large to diff.</summary>
+public sealed record GitHubPullRequestFile(string Filename, string Status, string? PreviousFilename, string? Patch);
+
+/// <param name="Complete">False when the pull request changes more files than were read.</param>
+public sealed record GitHubPullRequestFiles(IReadOnlyList<GitHubPullRequestFile> Files, bool Complete);
+
 /// <summary>What a pull request review is: GitHub's three events.</summary>
 public enum GitHubReviewEvent
 {
@@ -63,6 +69,43 @@ public sealed partial class GitHubClient
             null,
             (json, _) => [.. json.EnumerateArray().Select(Review)],
             ct);
+
+    /// <summary>Three pages: a pull request with more than 300 files is not one whose diff is compared.</summary>
+    public const int MaxPullRequestFilePages = 3;
+
+    public async Task<GitHubResult<GitHubPullRequestFiles>> ListPullRequestFilesAsync(string repository, int number, CancellationToken ct)
+    {
+        var files = new List<GitHubPullRequestFile>();
+
+        for (var page = 1; page <= MaxPullRequestFilePages; page++)
+        {
+            var read = await SendAsync<IReadOnlyList<GitHubPullRequestFile>>(
+                HttpMethod.Get,
+                $"repos/{repository}/pulls/{Number(number)}/files?per_page={PageSize}&page={page}",
+                null,
+                null,
+                (json, _) => [.. json.EnumerateArray().Select(f => new GitHubPullRequestFile(
+                    Text(f, "filename") ?? string.Empty,
+                    Text(f, "status") ?? string.Empty,
+                    Text(f, "previous_filename"),
+                    Text(f, "patch")))],
+                ct).ConfigureAwait(false);
+
+            if (!read.Ok)
+            {
+                return new GitHubResult<GitHubPullRequestFiles>(read.Outcome, null, read.Detail, RetryAt: read.RetryAt);
+            }
+
+            files.AddRange(read.Value!);
+
+            if (read.Value!.Count < PageSize)
+            {
+                return new GitHubResult<GitHubPullRequestFiles>(GitHubOutcome.Ok, new GitHubPullRequestFiles(files, Complete: true));
+            }
+        }
+
+        return new GitHubResult<GitHubPullRequestFiles>(GitHubOutcome.Ok, new GitHubPullRequestFiles(files, Complete: false));
+    }
 
     public Task<GitHubResult<GitHubPullRequestReview>> CreatePullRequestReviewAsync(
         string repository,

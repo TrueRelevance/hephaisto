@@ -126,13 +126,13 @@ public class PullRequestReviewRunnerTests
         request.PreviousReviews.Should().ContainSingle().Which.Sha.Should().Be(Head1);
 
         await runner.PassAsync(Ct);
-        gh.Posted.Single().Body.Should().Contain("round 2 of 3");
+        gh.Posted.Single().Body.Should().Contain("round 2 of 5");
     }
 
     [Fact]
     public async Task After_the_last_round_a_person_takes_over_and_nothing_starts()
     {
-        var (runner, gh, launcher) = Build();
+        var (runner, gh, launcher) = Build(o => o.MaxReviewsPerPullRequest = 3);
         gh.Open.Add(Pr(12, Head2));
         gh.Reviews[12] = [Posted(1, new string('1', 40), "request_changes", 1), Posted(2, new string('2', 40), "request_changes", 2), Posted(3, Head1, "request_changes", 3)];
 
@@ -227,11 +227,89 @@ public class PullRequestReviewRunnerTests
         callers.Should().BeEquivalentTo(["PullRequestReviewRunner.cs"]);
     }
 
+
+    // --- bigger rounds (v0.16.0-rc2) -------------------------------------------------------
+
+    private static GitHubPullRequestFiles Change(string patch) =>
+        new([new GitHubPullRequestFile("src/A.cs", "modified", null, patch)], Complete: true);
+
+    [Fact]
+    public void The_marker_carries_the_change_and_an_old_one_without_it_still_parses()
+    {
+        var diff = PullRequestReviewText.DiffHash(Change("@@ -1 +1 @@\n-a\n+b"))!;
+        diff.Should().MatchRegex("^[0-9a-f]{12}$");
+
+        var body = PullRequestReviewText.Body(Result("comment", "x"), Head1, 1, 5, diff: diff);
+        var parsed = PullRequestReviewText.Parse(new GitHubPullRequestReview(1, new GitHubAccount(Bot, 9), "COMMENTED", body, Head1, null, "u"), Bot)!;
+        parsed.Diff.Should().Be(diff);
+
+        var old = PullRequestReviewText.Parse(Posted(2, Head1, "comment", 1), Bot)!;
+        old.Diff.Should().BeNull("a review from before rc2 has no hash, and is read all the same");
+    }
+
+    [Fact]
+    public void The_hash_is_the_change_not_the_head_and_none_when_the_change_cannot_be_read_whole()
+    {
+        var a = Change("@@ -1 +1 @@\n-a\n+b");
+        PullRequestReviewText.DiffHash(a).Should().Be(PullRequestReviewText.DiffHash(Change("@@ -1 +1 @@\n-a\n+b")));
+        PullRequestReviewText.DiffHash(a).Should().NotBe(PullRequestReviewText.DiffHash(Change("@@ -1 +1 @@\n-a\n+c")));
+        PullRequestReviewText.DiffHash(a with { Complete = false }).Should().BeNull();
+        PullRequestReviewText.DiffHash(new GitHubPullRequestFiles([new GitHubPullRequestFile("logo.png", "added", null, null)], true)).Should().BeNull("a binary file has no patch to compare");
+    }
+
+    [Fact]
+    public async Task A_pull_request_that_is_still_moving_waits_until_it_is_quiet()
+    {
+        var clock = new TestClock(DateTimeOffset.UnixEpoch.AddMinutes(14));
+        var (runner, gh, launcher) = Build(clock: clock);
+        gh.Open.Add(Pr(12, Head1)); // updated at epoch + 12 minutes: two minutes ago
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty();
+        runner.Snapshot.Rows.Single().Note.Should().Contain("settling");
+
+        clock.Advance(TimeSpan.FromMinutes(4));
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_head_moved_by_a_merge_of_its_base_is_no_new_round()
+    {
+        var (runner, gh, launcher) = Build();
+        var change = Change("@@ -1 +1 @@\n-a\n+b");
+        var diff = PullRequestReviewText.DiffHash(change);
+        var reviewed = new GitHubPullRequestReview(1, new GitHubAccount(Bot, 9), "COMMENTED",
+            PullRequestReviewText.Body(Result("comment", "Fine."), Head1, 1, 5, diff: diff), Head1, null, "u");
+
+        gh.Open.Add(Pr(12, Head2)); // the base was merged in: a new head ...
+        gh.Reviews[12] = [reviewed];
+        gh.Files[12] = change;       // ... and the same change
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty();
+        var row = runner.Snapshot.Rows.Single();
+        row.State.Should().Be(PullRequestReviewState.Reviewed);
+        row.Note.Should().Contain("no new round");
+
+        gh.Files[12] = Change("@@ -1 +1 @@\n-a\n+c"); // the author changed it after all
+        gh.Open[0] = Pr(12, new string('d', 40));
+        await runner.PassAsync(Ct, listNow: true);
+
+        var request = launcher.Requests.Should().ContainSingle().Subject;
+        request.PreviousReviews.Should().ContainSingle();
+        await runner.PassAsync(Ct);
+        gh.Posted.Single().Body.Should().Contain($"diff={PullRequestReviewText.DiffHash(gh.Files[12])}");
+    }
+
     // --- doubles --------------------------------------------------------------------------------
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(Action<GitHubPullRequestReviewOptions>? configure = null)
+    private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(Action<GitHubPullRequestReviewOptions>? configure = null, TestClock? clock = null)
     {
         var gh = new FakeGitHub();
         var launcher = new FakeLauncher();
@@ -248,7 +326,7 @@ public class PullRequestReviewRunnerTests
             new Monitor<GitHubOptions>(o),
             new Monitor<CodeFixOptions>(codeFix),
             launcher,
-            new TestClock(),
+            clock ?? new TestClock(),
             NullLogger<PullRequestReviewRunner>.Instance);
 
         return (runner, gh, launcher);
@@ -350,6 +428,14 @@ public class PullRequestReviewRunnerTests
         public List<PostedReview> Posted { get; } = [];
 
         public bool RefuseComments { get; set; }
+
+        /// <summary>number -> its change; a number without an entry answers what the interface's default does.</summary>
+        public Dictionary<int, GitHubPullRequestFiles> Files { get; } = [];
+
+        public Task<GitHubResult<GitHubPullRequestFiles>> ListPullRequestFilesAsync(string repository, int number, CancellationToken ct) =>
+            Files.TryGetValue(number, out var f)
+                ? Ok(f)
+                : Task.FromResult(new GitHubResult<GitHubPullRequestFiles>(GitHubOutcome.Rejected, null, "no files"));
 
         public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListOpenPullRequestsAsync(string repository, CancellationToken ct) =>
             Ok<IReadOnlyList<GitHubOpenPullRequest>>([.. Open]);

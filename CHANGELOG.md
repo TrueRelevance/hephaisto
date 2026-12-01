@@ -32,6 +32,10 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   and comments held to lines of the diff. A new push is reviewed again with the earlier reviews
   in the request, up to `maxReviewsPerPullRequest`; then a person takes over. Nothing is stored:
   each review carries a marker. `/pullrequests` shows where each pull request stands.
+  A round is a whole burst of an author's answers: a pull request is reviewed once it has been quiet
+  for `settleFor` (five minutes), and a head moved only by a merge of its base - a stacked pull request
+  taking the fix of the one below - is no new round (each review carries a hash of the change it
+  reviewed). Up to five rounds (`maxReviewsPerPullRequest`).
 - **Coding agents on the developer machine** (`github.agents`; [Coding agents](https://docs.hephaisto.dev/operate/agents)).
   The planner's *hand to an agent* puts the label `agent` and In progress on an issue; a runner
   on the machine (`runner/`, Node, no dependencies) pulls `/api/runner/work`, starts an
