@@ -499,6 +499,8 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       }
     } catch (e) {
       report.note = `could not be followed: ${(e as Error).message.split('\n')[0]}`;
+      // in the log too: a note reaches only /agents, and a silent log hid a stalled hand-off once
+      log(`${s.title}: ${report.note}`);
     }
   }
 
