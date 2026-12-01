@@ -51,12 +51,13 @@
             <span class="hp-navgroup-name">implementing</span>
             @* Coding agents on the developer machine (v0.16.0), as their runner reports them. *@
             <NavLink href="agents" data-testid="nav-agents">agents</NavLink>
-            @* Pull request reviews (v0.16.0). The badge is the reviews running now. *@
+            @* Pull request reviews (v0.16.0). The badge is what is a person's to review now: ready
+               (nothing blocking on its head) or out of the reviewer's rounds. *@
             <NavLink href="pullrequests" data-testid="nav-pullrequests">
                 pull requests
-                @if (ReviewsRunning > 0)
+                @if (ReadyForYou > 0)
                 {
-                    <span class="hp-nav-badge" data-testid="nav-pullrequests-badge" title="@ReviewsRunning reviews running">@ReviewsRunning</span>
+                    <span class="hp-nav-badge" data-testid="nav-pullrequests-badge" title="@ReadyForYou pull requests ready for you to review">@ReadyForYou</span>
                 }
             </NavLink>
             @* The badge counts what needs somebody: a Job running now, or a plan waiting for a
@@ -123,7 +124,7 @@
     private string ProfileInitial =>
         _viewer.SignedInAs is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?";
 
-    private int ReviewsRunning => PullRequestReviews.Snapshot.Rows.Count(r => r.State == Hephaisto.Agent.Reviews.PullRequestReviewState.Reviewing);
+    private int ReadyForYou => PullRequestReviews.Snapshot.Rows.Count(r => r.State is Hephaisto.Agent.Reviews.PullRequestReviewState.Ready or Hephaisto.Agent.Reviews.PullRequestReviewState.HandedOver);
 
     private int CodeFixBadge => _codeFixes is { } c ? c.Running + c.AwaitingApproval : 0;
 

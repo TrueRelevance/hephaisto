@@ -129,6 +129,7 @@ public static class Display
         Reviews.PullRequestReviewState.HandedOver => "!",
         Reviews.PullRequestReviewState.Skipped => ".",
         Reviews.PullRequestReviewState.Failed => "x",
+        Reviews.PullRequestReviewState.Ready => "!",
         _ => "?",
     };
 
@@ -140,6 +141,7 @@ public static class Display
         Reviews.PullRequestReviewState.HandedOver => "st-awaiting",
         Reviews.PullRequestReviewState.Skipped => "st-expired",
         Reviews.PullRequestReviewState.Failed => "st-escalated",
+        Reviews.PullRequestReviewState.Ready => "st-resolved",
         _ => "st-detected",
     };
 
@@ -147,7 +149,8 @@ public static class Display
     {
         Reviews.PullRequestReviewState.Waiting => "waiting",
         Reviews.PullRequestReviewState.Reviewing => "reviewing",
-        Reviews.PullRequestReviewState.Reviewed => "reviewed",
+        Reviews.PullRequestReviewState.Reviewed => "author's turn",
+        Reviews.PullRequestReviewState.Ready => "ready for you",
         Reviews.PullRequestReviewState.HandedOver => "a person's turn",
         Reviews.PullRequestReviewState.Skipped => "skipped",
         Reviews.PullRequestReviewState.Failed => "failed",

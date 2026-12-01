@@ -34,6 +34,14 @@ Nothing about a pull request is stored. Each review ends in a marker
 (`<!-- hephaisto:pr-review sha=… verdict=… round=… -->`), and a review counts as Hephaisto's when
 its account wrote it and it carries one. A restart reads the reviews again.
 
+## What is yours to review
+
+A pull request is **ready for you** when Hephaisto's newest review is on its current head and found
+nothing blocking - or when the reviewer's rounds are used up. Hephaisto keeps the label
+`ready-for-review` (`readyLabel`) on exactly those and takes it off when a new head arrives, so
+`is:open label:ready-for-review` on GitHub, or a gh-dash section with that filter, is the list. On
+`/pullrequests` they come first, and the navigation's badge counts them.
+
 ## What the verdict does
 
 | Verdict | Posted as |
@@ -61,6 +69,7 @@ github:
     maxConcurrentJobs: 2
     maxReviewsPerPullRequest: 5
     settleFor: "00:05:00"     # quiet this long before a head is reviewed
+    readyLabel: ready-for-review
     includeDrafts: false
     skipAuthors: [renovate[bot]]
     approve: false

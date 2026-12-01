@@ -78,7 +78,10 @@ public sealed class GitHubClientTests
             .Select(f => Path.GetFileName(f))
             .ToList();
 
-        callers.Should().BeEquivalentTo("PlannerService.cs");
+        // The one exception (v0.16.0-rc3): the pull request reviewer keeps its own ready label
+        // (GitHub:PullRequestReview:ReadyLabel) on pull requests, the label only - owner's decision
+        // of 2026-12-01, so that what is ready for a person shows on GitHub and in gh-dash.
+        callers.Should().BeEquivalentTo("PlannerService.cs", "PullRequestReviewRunner.cs");
     }
 
     // --- pull request reviews (v0.16.0) ------------------------------------------------------

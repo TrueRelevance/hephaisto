@@ -986,6 +986,10 @@ github:
     # quiet this long, and a head that moved without changing the pull request's own diff (its
     # base merged in, as in a stack) is no new round.
     settleFor: "00:05:00"
+    # Kept on a pull request that is a person's to review now - its newest review is on the current
+    # head and found nothing blocking, or the rounds are used up - and taken off by a new push.
+    # Filter on it on GitHub (is:open label:ready-for-review) or in gh-dash. Empty: no label.
+    readyLabel: ready-for-review
     includeDrafts: false
     # e.g. renovate[bot]
     skipAuthors: []

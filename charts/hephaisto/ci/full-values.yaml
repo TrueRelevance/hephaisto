@@ -257,6 +257,7 @@ github:
     maxConcurrentJobs: 2
     maxReviewsPerPullRequest: 5
     settleFor: "00:05:00"
+    readyLabel: ready-for-review
     includeDrafts: false
     skipAuthors: ["renovate[bot]"]
     approve: false

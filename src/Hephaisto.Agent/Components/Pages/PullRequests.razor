@@ -66,7 +66,7 @@ else
                 </tr>
             </thead>
             <tbody>
-                @foreach (var r in snap.Rows)
+                @foreach (var r in snap.Rows.OrderBy(r => r.State is PullRequestReviewState.Ready or PullRequestReviewState.HandedOver ? 0 : 1).ThenByDescending(r => r.UpdatedAt))
                 {
                     <tr data-testid="pullrequest-row" data-state="@r.State.ToString().ToLowerInvariant()">
                         <td class="@Display.ReviewClass(r.State)"><span class="glyph">@Display.ReviewGlyph(r.State)</span> @Display.ReviewWord(r.State)</td>

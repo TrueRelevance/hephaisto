@@ -28,6 +28,9 @@ public enum PullRequestReviewState
 
     /// <summary>The newest Job for its head failed. Asked again after <see cref="PullRequestReviewRunner.RetryFailedAfter"/>.</summary>
     Failed = 5,
+
+    /// <summary>Its head has a review of Hephaisto's that found nothing blocking: a person's to review and merge.</summary>
+    Ready = 6,
 }
 
 /// <param name="Rounds">Hephaisto's reviews of it so far.</param>
@@ -226,7 +229,8 @@ public sealed class PullRequestReviewRunner(
             {
                 var key = Key(repository, pr.Number);
                 open.Add(key);
-                rows.Add(await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false));
+                var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
+                rows.Add(await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false));
             }
         }
 
@@ -239,6 +243,46 @@ public sealed class PullRequestReviewRunner(
 
         Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderByDescending(r => r.UpdatedAt)], problems, bot);
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// A reviewed head whose verdict was approve is <see cref="PullRequestReviewState.Ready"/>, and
+    /// the ready label is on exactly the pull requests that are a person's now - ready, or out of
+    /// rounds. Written only when it differs from what GitHub listed; a refused write is a note.
+    /// </summary>
+    private async Task<PullRequestReviewRow> KeepReadyLabelAsync(
+        IGitHubClient client, GitHubOpenPullRequest pr, PullRequestReviewRow row, GitHubPullRequestReviewOptions o, CancellationToken ct)
+    {
+        if (row.State == PullRequestReviewState.Reviewed && row.Last is { Verdict: "approve" })
+        {
+            row = row with { State = PullRequestReviewState.Ready };
+        }
+
+        if (string.IsNullOrWhiteSpace(o.ReadyLabel))
+        {
+            return row;
+        }
+
+        var label = o.ReadyLabel.Trim();
+        var wanted = row.State is PullRequestReviewState.Ready or PullRequestReviewState.HandedOver;
+        var has = (pr.Labels ?? []).Contains(label, StringComparer.OrdinalIgnoreCase);
+
+        if (wanted == has)
+        {
+            return row;
+        }
+
+        var written = wanted
+            ? await client.AddLabelAsync(row.Repository, row.Number, label, ct).ConfigureAwait(false)
+            : await client.RemoveLabelAsync(row.Repository, row.Number, label, ct).ConfigureAwait(false);
+
+        if (written.Ok || (!wanted && written.Outcome == GitHubOutcome.NotFound))
+        {
+            logger.LogInformation("{Change} {Label} on {PullRequest}.", wanted ? "Put" : "Took", label, row.Reference);
+            return row;
+        }
+
+        return row with { Note = $"the label {label} could not be {(wanted ? "put on" : "taken off")}: {written.Describe()}" };
     }
 
     private async Task<PullRequestReviewRow> DecideAsync(

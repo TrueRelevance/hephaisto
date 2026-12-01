@@ -1657,6 +1657,10 @@
               "type": "string",
               "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
               "description": "How long a pull request must be quiet before its head is reviewed: a burst of pushes, merges and replies is one round."
+            },
+            "readyLabel": {
+              "type": "string",
+              "description": "The label Hephaisto keeps on a pull request that is a person's to review now (nothing blocking on its head, or out of rounds). Empty: none."
             }
           }
         },

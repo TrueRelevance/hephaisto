@@ -42,6 +42,14 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// </summary>
     public TimeSpan SettleFor { get; set; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// The label Hephaisto keeps on a pull request that is a person's to review now: its newest
+    /// review is on the current head and found nothing blocking, or the reviewer's rounds are used
+    /// up. Taken off again when a new head arrives. Filter on it on GitHub
+    /// (<c>is:open label:ready-for-review</c>) or in gh-dash. Empty: no label is set.
+    /// </summary>
+    public string ReadyLabel { get; set; } = "ready-for-review";
+
     /// <summary>Draft pull requests are work in progress; reviewed only when this is set.</summary>
     public bool IncludeDrafts { get; set; }
 

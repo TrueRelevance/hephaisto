@@ -19,7 +19,8 @@ public sealed record GitHubOpenPullRequest(
     string HeadSha,
     string? HeadRepository,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    IReadOnlyList<string>? Labels = null);
 
 /// <summary>One review on a pull request.</summary>
 /// <param name="State"><c>APPROVED</c>, <c>CHANGES_REQUESTED</c>, <c>COMMENTED</c>, <c>DISMISSED</c> or <c>PENDING</c>.</param>
@@ -153,7 +154,10 @@ public sealed partial class GitHubClient
             Text(head, "sha") ?? string.Empty,
             head.TryGetProperty("repo", out var repo) && repo.ValueKind == JsonValueKind.Object ? Text(repo, "full_name") : null,
             Stamp(json, "created_at"),
-            Stamp(json, "updated_at"));
+            Stamp(json, "updated_at"),
+            json.TryGetProperty("labels", out var labels) && labels.ValueKind == JsonValueKind.Array
+                ? [.. labels.EnumerateArray().Select(l => Text(l, "name")).OfType<string>()]
+                : []);
     }
 
     private static GitHubPullRequestReview Review(JsonElement json) => new(

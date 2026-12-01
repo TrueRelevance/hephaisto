@@ -36,6 +36,9 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   for `settleFor` (five minutes), and a head moved only by a merge of its base - a stacked pull request
   taking the fix of the one below - is no new round (each review carries a hash of the change it
   reviewed). Up to five rounds (`maxReviewsPerPullRequest`).
+  What is a person's to review now - nothing blocking on its head, or out of rounds - carries the
+  label `ready-for-review` (`readyLabel`), kept by Hephaisto and taken off by a new push: one filter
+  on GitHub or in gh-dash. `/pullrequests` lists those first and its nav badge counts them.
 - **Coding agents on the developer machine** (`github.agents`; [Coding agents](https://docs.hephaisto.dev/operate/agents)).
   The planner's *hand to an agent* puts the label `agent` and In progress on an issue; a runner
   on the machine (`runner/`, Node, no dependencies) pulls `/api/runner/work`, starts an

@@ -774,6 +774,13 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   the last review's hash is marked reviewed without a Job. Found on the first real session
   (CaitMediaScraper#89): a stacked pull request spent a round on every merge of its base. A marker
   without `diff=` (before rc2) parses, and only never matches.
+- **The ready label is the reviewer's only other GitHub write** (rc3): `KeepReadyLabelAsync` puts
+  `ReadyLabel` on a pull request that is `Ready` (approve on its head) or `HandedOver`, and takes it
+  off otherwise - only when that differs from the labels GitHub listed. It is why
+  `PullRequestReviewRunner.cs` is the second allowed caller of `AddLabelAsync`/`RemoveLabelAsync` in
+  `GitHubClientTests.Nothing_but_the_planner_calls_what_closes_or_takes_away` (owner's decision,
+  2026-12-01). Approvals are still posted as comments (`approve: false`), so the label is the
+  only way GitHub shows what is ready.
 - **The `prepare` container clones the repository FULLY, never blobless**: the `coder` container
   has no GitHub token, so a blob it needs later cannot be fetched. Head and base are fetched by
   sha, then by `refs/pull/<n>/head`. Comments are held to the diff's new-side lines by the hunk

@@ -305,6 +305,69 @@ public class PullRequestReviewRunnerTests
         gh.Posted.Single().Body.Should().Contain($"diff={PullRequestReviewText.DiffHash(gh.Files[12])}");
     }
 
+
+    // --- ready for a person (v0.16.0-rc3) --------------------------------------------------
+
+    [Fact]
+    public async Task A_head_with_nothing_blocking_is_ready_and_gets_the_label_once()
+    {
+        var (runner, gh, launcher) = Build();
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty();
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready);
+        gh.LabelWrites.Should().Equal("+ready-for-review #12");
+
+        // GitHub now lists it: nothing is written again.
+        gh.Open[0] = Pr(12, Head1) with { Labels = ["ready-for-review"] };
+        await runner.PassAsync(Ct, listNow: true);
+        gh.LabelWrites.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_new_push_takes_the_label_off_and_a_remark_does_not_put_it_on()
+    {
+        var (runner, gh, _) = Build();
+        gh.Open.Add(Pr(12, Head2) with { Labels = ["ready-for-review"] });
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+        gh.Open.Add(Pr(13, Head1));
+        gh.Reviews[13] = [Posted(2, Head1, "comment", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        gh.LabelWrites.Should().Equal("-ready-for-review #12");
+        runner.Snapshot.Rows.Single(r => r.Number == 13).State.Should().Be(PullRequestReviewState.Reviewed);
+    }
+
+    [Fact]
+    public async Task Out_of_rounds_is_a_persons_turn_and_gets_the_label_too()
+    {
+        var (runner, gh, _) = Build(o => o.MaxReviewsPerPullRequest = 1);
+        gh.Open.Add(Pr(12, Head2));
+        gh.Reviews[12] = [Posted(1, Head1, "request_changes", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.HandedOver);
+        gh.LabelWrites.Should().Equal("+ready-for-review #12");
+    }
+
+    [Fact]
+    public async Task Without_a_ready_label_nothing_is_written()
+    {
+        var (runner, gh, _) = Build(o => o.ReadyLabel = "");
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready);
+        gh.LabelWrites.Should().BeEmpty();
+    }
+
     // --- doubles --------------------------------------------------------------------------------
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -493,9 +556,20 @@ public class PullRequestReviewRunnerTests
 
         public Task<GitHubResult<bool>> CloseIssueAsync(string issueId, bool notPlanned, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task<GitHubResult<bool>> AddLabelAsync(string repository, int number, string label, CancellationToken ct) => throw new NotSupportedException();
+        /// <summary>Every label write, as "+label #n" or "-label #n".</summary>
+        public List<string> LabelWrites { get; } = [];
 
-        public Task<GitHubResult<bool>> RemoveLabelAsync(string repository, int number, string label, CancellationToken ct) => throw new NotSupportedException();
+        public Task<GitHubResult<bool>> AddLabelAsync(string repository, int number, string label, CancellationToken ct)
+        {
+            LabelWrites.Add($"+{label} #{number}");
+            return Ok(true);
+        }
+
+        public Task<GitHubResult<bool>> RemoveLabelAsync(string repository, int number, string label, CancellationToken ct)
+        {
+            LabelWrites.Add($"-{label} #{number}");
+            return Ok(true);
+        }
 
         public Task<GitHubResult<bool>> AddAssigneeAsync(string repository, int number, string login, CancellationToken ct) => throw new NotSupportedException();
 
