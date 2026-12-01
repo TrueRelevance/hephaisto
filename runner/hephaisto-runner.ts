@@ -32,7 +32,12 @@ export interface Config {
   checkoutRoot: string;
   intervalSeconds: number;
   tool: string;
-  /** Claude's permission mode auto for the sessions it starts: the agent works without asking. */
+  /**
+   * Claude's permission mode auto for the sessions it starts: the agent works without asking.
+   * The checkout is always launched trusted (agent-deck -trust-folder): a checkout this machine
+   * never opened in Claude asks "trust this folder?", and the launch's first message answers the
+   * prompt's default, "No, exit" - the session dies at once (seen 2026-12-01).
+   */
   autoMode: boolean;
   /** Decide and log, start and send nothing. */
   dryRun: boolean;
@@ -374,7 +379,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       await withMessageFile(startPrompt(d.item, work.reviewer), (file) =>
         run(
           'agent-deck',
-          ['launch', '-t', ref, '-g', cfg.group, '-c', cfg.tool, '-no-parent', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
+          ['launch', '-t', ref, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
           { timeout: 180_000 },
         ),
       );
@@ -403,6 +408,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       note: null,
     };
     reports.push(report);
+    if (s.status === 'error') report.note = `the session ended in an error; agent-deck remove ${s.id} lets the runner start the issue again`;
     if (!issue) continue;
     try {
       if (!prsByRepo.has(issue.repository)) prsByRepo.set(issue.repository, await pullRequests(issue.repository));
