@@ -8,6 +8,7 @@ import {
   canTakeMessage,
   decideStarts,
   findPullRequest,
+  findPullRequests,
   nextHandOff,
   ourReviews,
   parseTitle,
@@ -21,7 +22,7 @@ const H1 = 'a'.repeat(40);
 const H2 = 'b'.repeat(40);
 const marker = (sha: string, verdict: string, round: number) => `text\n\n<!-- hephaisto:pr-review sha=${sha} verdict=${verdict} round=${round} -->`;
 const review = (id: number, login: string, body: string): Review => ({ id, user: { login }, body, state: 'COMMENTED', commit_id: H1, html_url: `https://github.com/r/pull/1#pullrequestreview-${id}`, submitted_at: '' });
-const pr = (number: number, state: string, body: string, createdAt = '2026-12-01T10:00:00Z'): PullRequest => ({ number, url: `https://github.com/acme/api/pull/${number}`, state, body, headRefName: `agent/${number}`, createdAt });
+const pr = (number: number, state: string, body: string, createdAt = '2026-12-01T10:00:00Z', repository = 'acme/api'): PullRequest => ({ repository, number, url: `https://github.com/${repository}/pull/${number}`, state, body, headRefName: `agent/${number}`, createdAt });
 const item = (repository: string, number: number, auto = false): WorkItem => ({ itemId: `I${number}`, repository, number, title: 't', url: `https://github.com/${repository}/issues/${number}`, body: null, auto });
 const session = (title: string, status: string, archived = false): DeckSession => ({ id: title, title, path: '/x', group: 'hephaisto-agents', status, archived });
 
@@ -92,4 +93,17 @@ test('the prompts name the issue, the closing keyword, the reviewer and what not
   assert.match(m, /changes requested/);
   assert.match(m, /pulls\/9\/comments/);
   assert.match(m, /a person takes over/);
+});
+
+test('an epic is followed through pull requests in other repositories, which must name it in full', () => {
+  const prs = [
+    pr(403, 'OPEN', 'Part of TrueRelevance/planning#187', '2026-12-01T09:00:00Z', 'TrueRelevance/Cait'),
+    pr(87, 'OPEN', 'Closes #81\n\nPart of TrueRelevance/planning#187', '2026-12-01T10:00:00Z', 'TrueRelevance/CaitMediaScraper'),
+    pr(88, 'OPEN', 'Part of #187', '2026-12-01T11:00:00Z', 'TrueRelevance/CaitMediaScraper'),
+    pr(87, 'OPEN', 'Closes #81\n\nPart of TrueRelevance/planning#187', '2026-12-01T10:00:00Z', 'TrueRelevance/CaitMediaScraper'),
+    pr(5, 'MERGED', 'Part of TrueRelevance/planning#187', '2026-11-01T00:00:00Z', 'TrueRelevance/CaitApiExport'),
+  ];
+  const found = findPullRequests(prs, 'TrueRelevance/planning', 187);
+  assert.deepEqual(found.map((p) => `${p.repository.split('/')[1]}#${p.number}`), ['CaitMediaScraper#87', 'Cait#403', 'CaitApiExport#5'], 'newest open first, each once, a bare #187 elsewhere is that repository\'s');
+  assert.equal(findPullRequest(prs, 'TrueRelevance/planning', 187)?.number, 87);
 });

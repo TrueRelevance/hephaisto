@@ -78,6 +78,8 @@ export interface DeckSession {
 }
 
 export interface PullRequest {
+  /** owner/repo the pull request is in: the issue's own, or another one that names the issue. */
+  repository: string;
   number: number;
   url: string;
   state: string;
@@ -133,13 +135,36 @@ export function parseTitle(title: string): { repository: string; number: number 
   return m ? { repository: m[1]!, number: Number(m[2]) } : null;
 }
 
-/** The pull request that closes the issue: an open one first, then the newest merged; null when none names it. */
-export function findPullRequest(prs: PullRequest[], repository: string, number: number): PullRequest | null {
+/**
+ * Whether a pull request names the issue with a closing keyword or "Part of". A bare #n counts only
+ * in the issue's own repository: in another one it is that repository's issue.
+ */
+export function namesIssue(pr: PullRequest, repository: string, number: number): boolean {
   const repo = repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const closes = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\s+(?:${repo})?#${number}\\b`, 'i');
-  const named = prs.filter((p) => closes.test(p.body ?? ''));
-  const byNewest = (a: PullRequest, b: PullRequest) => b.createdAt.localeCompare(a.createdAt);
-  return named.filter((p) => p.state === 'OPEN').sort(byNewest)[0] ?? named.filter((p) => p.state === 'MERGED').sort(byNewest)[0] ?? null;
+  const own = pr.repository.toLowerCase() === repository.toLowerCase();
+  const ref = own ? `(?:${repo})?#${number}` : `${repo}#${number}`;
+  return new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\s+${ref}\\b`, 'i').test(pr.body ?? '');
+}
+
+/**
+ * Every pull request that names the issue, the open ones first, newest first: one session can work
+ * an epic through pull requests in several repositories (Cait first, then the services).
+ */
+export function findPullRequests(prs: PullRequest[], repository: string, number: number): PullRequest[] {
+  const seen = new Set<string>();
+  const named = prs.filter((p) => {
+    const key = `${p.repository.toLowerCase()}#${p.number}`;
+    if (seen.has(key) || !namesIssue(p, repository, number)) return false;
+    seen.add(key);
+    return true;
+  });
+  const rank = (p: PullRequest) => (p.state === 'OPEN' ? 0 : p.state === 'MERGED' ? 1 : 2);
+  return named.sort((a, b) => rank(a) - rank(b) || b.createdAt.localeCompare(a.createdAt));
+}
+
+/** The one pull request to show for a session: the newest open one, else the newest merged one. */
+export function findPullRequest(prs: PullRequest[], repository: string, number: number): PullRequest | null {
+  return findPullRequests(prs, repository, number).find((p) => p.state === 'OPEN' || p.state === 'MERGED') ?? null;
 }
 
 const MARKER = /<!-- hephaisto:pr-review sha=([0-9a-f]{40,64}) verdict=(approve|comment|request_changes) round=([0-9]{1,3}) -->/;
@@ -326,7 +351,27 @@ async function pullRequests(repository: string): Promise<PullRequest[]> {
   const { stdout } = await run('gh', ['pr', 'list', '-R', repository, '--state', 'all', '--limit', '50', '--json', 'number,url,state,body,headRefName,createdAt'], {
     maxBuffer: 20 * 1024 * 1024,
   });
-  return JSON.parse(stdout) as PullRequest[];
+  return (JSON.parse(stdout) as Omit<PullRequest, 'repository'>[]).map((p) => ({ ...p, repository }));
+}
+
+/** Open pull requests anywhere in the issue's organisation that mention owner/repo#n: the cross-repository ones. */
+async function mentioning(repository: string, number: number): Promise<PullRequest[]> {
+  const owner = repository.split('/')[0]!;
+  const { stdout } = await run(
+    'gh',
+    ['search', 'prs', '--owner', owner, '--state', 'open', '--limit', '50', '--json', 'repository,number,url,state,body,createdAt', '--', `"${repository}#${number}"`],
+    { maxBuffer: 20 * 1024 * 1024 },
+  );
+  type Hit = { repository: { nameWithOwner: string }; number: number; url: string; state: string; body: string; createdAt: string };
+  return (JSON.parse(stdout) as Hit[]).map((h) => ({
+    repository: h.repository.nameWithOwner,
+    number: h.number,
+    url: h.url,
+    state: h.state.toUpperCase(),
+    body: h.body,
+    headRefName: '',
+    createdAt: h.createdAt,
+  }));
 }
 
 async function reviewsOf(repository: string, number: number): Promise<Review[]> {
@@ -412,28 +457,38 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     if (!issue) continue;
     try {
       if (!prsByRepo.has(issue.repository)) prsByRepo.set(issue.repository, await pullRequests(issue.repository));
-      const pr = findPullRequest(prsByRepo.get(issue.repository)!, issue.repository, issue.number);
-      if (!pr) {
+      const prs = findPullRequests([...prsByRepo.get(issue.repository)!, ...(await mentioning(issue.repository, issue.number))], issue.repository, issue.number);
+      const shown = prs.find((p) => p.state === 'OPEN' || p.state === 'MERGED');
+      if (!shown) {
         report.note = 'no pull request yet';
         continue;
       }
-      const ours = ourReviews(await reviewsOf(issue.repository, pr.number), work.reviewer);
-      report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };
-      if (pr.state !== 'OPEN') continue;
-      const next = nextHandOff(ours, state.handed[s.id] ?? []);
-      if (!next) continue;
-      if (!canTakeMessage(s.status)) {
-        report.note = `review round ${next.round} waits for the agent's turn to end (${s.status})`;
-        continue;
+      const open = prs.filter((p) => p.state === 'OPEN');
+      if (open.length > 1) report.note = `follows ${open.length} open pull requests: ${open.map((p) => `${p.repository.split('/')[1]}#${p.number}`).join(', ')}`;
+
+      // At most one review is handed on per pass: after it the agent works, and the next one waits for its turn to end.
+      let handed = false;
+      for (const pr of shown.state === 'OPEN' ? open : [shown]) {
+        const ours = ourReviews(await reviewsOf(pr.repository, pr.number), work.reviewer);
+        if (pr === shown) report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };
+        if (pr.state !== 'OPEN' || handed) continue;
+        const next = nextHandOff(ours, state.handed[s.id] ?? []);
+        if (!next) continue;
+        if (!canTakeMessage(s.status)) {
+          report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} waits for the agent's turn to end (${s.status})`;
+          handed = true;
+          continue;
+        }
+        log(`handing review ${next.id} (round ${next.round}, ${next.verdict}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+        handed = true;
+        if (cfg.dryRun) continue;
+        await withMessageFile(reviewMessage(pr, pr.repository, next, next.round >= 3), (file) =>
+          run('agent-deck', ['session', 'send', '-message-file', file, s.id], { timeout: 120_000 }),
+        );
+        state.handed[s.id] = [...(state.handed[s.id] ?? []), next.id];
+        report.reviewsHandedOn = state.handed[s.id]!.length;
+        saveState(state);
       }
-      log(`handing review ${next.id} (round ${next.round}, ${next.verdict}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
-      if (cfg.dryRun) continue;
-      await withMessageFile(reviewMessage(pr, issue.repository, next, next.round >= 3), (file) =>
-        run('agent-deck', ['session', 'send', '-message-file', file, s.id], { timeout: 120_000 }),
-      );
-      state.handed[s.id] = [...(state.handed[s.id] ?? []), next.id];
-      report.reviewsHandedOn = state.handed[s.id]!.length;
-      saveState(state);
     } catch (e) {
       report.note = `could not be followed: ${(e as Error).message.split('\n')[0]}`;
     }
