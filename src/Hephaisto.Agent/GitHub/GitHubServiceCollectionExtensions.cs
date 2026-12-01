@@ -55,6 +55,13 @@ public static class GitHubServiceCollectionExtensions
         // Pull request reviews (v0.16.0), registered always so its page and API say "off".
         services.TryAddSingleton<Reviews.PullRequestReviewRunner>();
 
+        // Coding agents on a developer machine (v0.16.0), registered always: the runner's door
+        // answers 404 and the page says "off" while they are off.
+        services.TryAddSingleton<Agents.AgentBoard>();
+        services.TryAddSingleton<Agents.RunnerIdentity>();
+        services.AddHttpClient(Agents.RunnerIdentity.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
+            .ConfigurePrimaryHttpMessageHandler(sp => PrimaryHandler(sp.GetRequiredService<IOptions<GitHubOptions>>().Value));
+
         var configured = configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
 
         if (!configured.Enabled)

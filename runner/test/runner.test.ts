@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  type DeckSession,
+  type PullRequest,
+  type Review,
+  type WorkItem,
+  canTakeMessage,
+  decideStarts,
+  findPullRequest,
+  nextHandOff,
+  ourReviews,
+  parseTitle,
+  reviewMessage,
+  startPrompt,
+} from '../hephaisto-runner.ts';
+
+// The runner's decisions, without gh, agent-deck or Hephaisto: every edge is a table.
+
+const H1 = 'a'.repeat(40);
+const H2 = 'b'.repeat(40);
+const marker = (sha: string, verdict: string, round: number) => `text\n\n<!-- hephaisto:pr-review sha=${sha} verdict=${verdict} round=${round} -->`;
+const review = (id: number, login: string, body: string): Review => ({ id, user: { login }, body, state: 'COMMENTED', commit_id: H1, html_url: `https://github.com/r/pull/1#pullrequestreview-${id}`, submitted_at: '' });
+const pr = (number: number, state: string, body: string, createdAt = '2026-12-01T10:00:00Z'): PullRequest => ({ number, url: `https://github.com/acme/api/pull/${number}`, state, body, headRefName: `agent/${number}`, createdAt });
+const item = (repository: string, number: number, auto = false): WorkItem => ({ itemId: `I${number}`, repository, number, title: 't', url: `https://github.com/${repository}/issues/${number}`, body: null, auto });
+const session = (title: string, status: string, archived = false): DeckSession => ({ id: title, title, path: '/x', group: 'hephaisto-agents', status, archived });
+
+test('a session of an issue is titled owner/repo#n', () => {
+  assert.deepEqual(parseTitle('TrueRelevance/hephaisto-agent-sandbox#3'), { repository: 'TrueRelevance/hephaisto-agent-sandbox', number: 3 });
+  assert.equal(parseTitle('Hephaisto'), null);
+  assert.equal(parseTitle('acme/api#0'), null);
+});
+
+test('the pull request is the one whose description closes the issue, an open one before a merged one', () => {
+  const prs = [pr(7, 'MERGED', 'Closes acme/api#3', '2026-11-01T00:00:00Z'), pr(9, 'OPEN', 'fixes #3'), pr(8, 'OPEN', 'Closes #33'), pr(10, 'CLOSED', 'Closes #3')];
+  assert.equal(findPullRequest(prs, 'acme/api', 3)?.number, 9);
+  assert.equal(findPullRequest(prs.filter((p) => p.number !== 9), 'acme/api', 3)?.number, 7);
+  assert.equal(findPullRequest([pr(8, 'OPEN', 'Closes #33')], 'acme/api', 3), null, '#33 is not #3');
+  assert.equal(findPullRequest([pr(11, 'OPEN', 'Part of TrueRelevance/x#3')], 'acme/api', 3), null, 'another repository\'s #3');
+});
+
+test('a review is the reviewer\'s when its account wrote it AND it carries the marker', () => {
+  const ours = ourReviews(
+    [review(1, 'tr-agent-dev', marker(H1, 'request_changes', 1)), review(2, 'mallory', marker(H2, 'approve', 2)), review(3, 'tr-agent-dev', 'no marker'), review(4, 'TR-AGENT-DEV', marker(H2, 'comment', 2))],
+    'tr-agent-dev',
+  );
+  assert.deepEqual(ours.map((r) => [r.id, r.verdict, r.round]), [[1, 'request_changes', 1], [4, 'comment', 2]]);
+  assert.deepEqual(ourReviews([review(1, 'tr-agent-dev', marker(H1, 'comment', 1))], null), []);
+});
+
+test('the newest review is handed on once, and an approval is not handed on at all', () => {
+  const ours = ourReviews([review(1, 'bot', marker(H1, 'request_changes', 1)), review(4, 'bot', marker(H2, 'request_changes', 2))], 'bot');
+  assert.equal(nextHandOff(ours, [])?.id, 4);
+  assert.equal(nextHandOff(ours, [4]), null);
+  assert.equal(nextHandOff(ourReviews([review(5, 'bot', marker(H2, 'approve', 2))], 'bot'), []), null);
+  assert.equal(nextHandOff([], []), null);
+});
+
+test('a message waits for the agent\'s turn to end', () => {
+  assert.equal(canTakeMessage('waiting'), true);
+  assert.equal(canTakeMessage('running'), false);
+  assert.equal(canTakeMessage('stopped'), false);
+});
+
+test('one agent per repository, none for an issue that has a session, none without a checkout', () => {
+  const paths: Record<string, string> = { 'acme/api': '/dev/api', 'acme/web': '/dev/web' };
+  const decisions = decideStarts(
+    [item('acme/api', 1), item('acme/api', 2), item('acme/web', 5), item('acme/none', 6), item('acme/web', 7)],
+    [session('acme/web#5', 'running')],
+    (r) => paths[r] ?? null,
+  );
+  assert.deepEqual(
+    decisions.map((d) => [`${d.item.repository}#${d.item.number}`, d.skip === null ? 'start' : d.skip.split(' ').slice(0, 3).join(' ')]),
+    [
+      ['acme/api#1', 'start'],
+      ['acme/api#2', 'an agent already'],
+      ['acme/none#6', 'no checkout of'],
+      ['acme/web#7', 'an agent already'],
+    ],
+  );
+  assert.equal(decideStarts([item('acme/web', 7)], [session('acme/web#5', 'stopped')], (r) => paths[r] ?? null)[0]!.skip, null, 'a stopped session frees its repository');
+  assert.equal(decideStarts([item('acme/web', 5)], [session('acme/web#5', 'stopped', true)], () => '/x').length, 0, 'an archived session was a person\'s decision');
+});
+
+test('the prompts name the issue, the closing keyword, the reviewer and what not to do', () => {
+  const p = startPrompt(item('acme/api', 3), 'tr-agent-dev');
+  assert.match(p, /Closes acme\/api#3/);
+  assert.match(p, /gh issue view 3 -R acme\/api --comments/);
+  assert.match(p, /tr-agent-dev/);
+  assert.match(p, /Never merge/);
+  const m = reviewMessage(pr(9, 'OPEN', ''), 'acme/api', { id: 4, sha: H2, verdict: 'request_changes', round: 3, url: 'https://x' }, true);
+  assert.match(m, /changes requested/);
+  assert.match(m, /pulls\/9\/comments/);
+  assert.match(m, /a person takes over/);
+});

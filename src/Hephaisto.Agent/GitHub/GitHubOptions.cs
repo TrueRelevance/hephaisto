@@ -62,6 +62,9 @@ public sealed partial class GitHubOptions
     /// <summary>Pull request reviews (v0.16.0): Claude reviews every open pull request of the listed repositories.</summary>
     public GitHubPullRequestReviewOptions PullRequestReview { get; set; } = new();
 
+    /// <summary>Coding agents on a developer machine (v0.16.0), started by a runner there.</summary>
+    public GitHubAgentOptions Agents { get; set; } = new();
+
     /// <summary>The approvers as numbers. Only meaningful once <see cref="Problems"/> is empty.</summary>
     public IReadOnlySet<long> ApproverIds() =>
         Approvers
@@ -100,6 +103,9 @@ public sealed partial class GitHubOptions
                 .Concat(PullRequestReview.Enabled
                     ? ["GitHub:PullRequestReview:Enabled needs GitHub:Enabled: a review is posted with the agent's GitHub token, and there is none."]
                     : [])
+                .Concat(Agents.Enabled
+                    ? ["GitHub:Agents:Enabled needs GitHub:Enabled and the planner: an issue is handed to an agent on the board."]
+                    : [])
                 .ToList();
         }
 
@@ -107,6 +113,12 @@ public sealed partial class GitHubOptions
 
         problems.AddRange(Planner.Problems());
         problems.AddRange(PullRequestReview.Problems());
+        problems.AddRange(Agents.Problems());
+
+        if (Agents.Enabled && !Planner.Enabled)
+        {
+            problems.Add("GitHub:Agents:Enabled needs GitHub:Planner:Enabled: an issue is handed to an agent on the planner's board.");
+        }
 
         if (string.IsNullOrWhiteSpace(Token))
         {

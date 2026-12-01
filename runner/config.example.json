@@ -1,0 +1,13 @@
+{
+  "hephaistoUrl": "https://hephaisto.example.com",
+  "runner": "macstudio",
+  "group": "hephaisto-agents",
+  "checkoutRoot": "~/dev",
+  "checkouts": {
+    "acme/hephaisto": "~/hephaisto"
+  },
+  "intervalSeconds": 30,
+  "tool": "claude",
+  "autoMode": true,
+  "dryRun": false
+}

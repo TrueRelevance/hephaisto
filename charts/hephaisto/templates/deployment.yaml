@@ -841,6 +841,31 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .agents }}
+            {{- if .enabled }}
+            # Coding agents on a developer machine (v0.16.0): a runner pulls the work and reports.
+            - name: GitHub__Agents__Enabled
+              value: "true"
+            {{- range $i, $l := .logins }}
+            - name: GitHub__Agents__Logins__{{ $i }}
+              value: {{ $l | quote }}
+            {{- end }}
+            - name: GitHub__Agents__Label
+              value: {{ .label | default "agent" | quote }}
+            - name: GitHub__Agents__StaleAfter
+              value: {{ .staleAfter | default "00:03:00" | quote }}
+            {{- with .autoStart }}
+            {{- if .enabled }}
+            - name: GitHub__Agents__AutoStart__Enabled
+              value: "true"
+            - name: GitHub__Agents__AutoStart__Label
+              value: {{ .label | default "agent-ready" | quote }}
+            - name: GitHub__Agents__AutoStart__MaxActive
+              value: {{ int64 (.maxActive | default 2) | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .pullRequestReview }}
             {{- if .enabled }}
             # Pull request reviews (v0.16.0): a read-only coder Job per new head, one review posted.

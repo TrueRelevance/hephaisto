@@ -147,6 +147,7 @@ public static class HephaistoWebExtensions
         WorkItems.WorkItemEndpoints.MapWorkItemEndpoints(console);
         Planner.PlannerEndpoints.MapPlannerEndpoints(console);
         Reviews.PullRequestReviewEndpoints.MapPullRequestReviewEndpoints(console);
+        Agents.AgentEndpoints.MapAgentEndpoints(console);
         Investigations.Jobs.InvestigationJobEndpoints.MapInvestigationJobEndpoints(console);
 
         // Authentication (#110). The webhook group is the ONE surface outside OIDC: Alertmanager
@@ -155,6 +156,13 @@ public static class HephaistoWebExtensions
         // requires a signed-in user.
         webhooks.AllowAnonymous();
         console.RequireAuthorization(AuthenticationExtensions.ReadPolicy);
+
+        // The coding agents' runner (v0.16.0): outside the console's sign-in, as the webhook is, and
+        // with a credential of its own - a GitHub token of an account in GitHub:Agents:Logins,
+        // checked with GitHub (Agents.RunnerIdentity). 404 while agents are off.
+        var runner = app.MapGroup("/api/runner");
+        Agents.AgentEndpoints.MapRunnerEndpoints(runner);
+        runner.AllowAnonymous().AddEndpointFilter(Agents.AgentEndpoints.RequireRunner());
 
         if (!string.IsNullOrEmpty(web.WebhookToken))
         {
@@ -187,6 +195,7 @@ public static class HephaistoWebExtensions
             // guarding one door with the wall missing beside it - anything allowed to deliver an
             // alert could also read every incident and approve an action.
             console.AddEndpointFilter(OnPort(web.MainPort));
+            runner.AddEndpointFilter(OnPort(web.MainPort));
         }
 
         // The one route Microsoft calls, when the Teams bot's buttons act (#124). On its own port

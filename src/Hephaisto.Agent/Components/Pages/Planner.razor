@@ -8,6 +8,7 @@
 @inject NavigationManager Nav
 @inject IJSRuntime Js
 @inject IAuthorizationService Authorization
+@inject Microsoft.Extensions.Options.IOptionsMonitor<Hephaisto.Agent.GitHub.GitHubOptions> GitHubOptions
 @implements IDisposable
 @preservewhitespace true
 
@@ -303,6 +304,17 @@ else
                             }
                             <button type="button" class="hp-submit" data-testid="planner-active-close" disabled="@RowLocked" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">close: done</button>
                             <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(item.ItemId, false)">stop working on it</button>
+                            @if (AgentsOn)
+                            {
+                                @if (WithAgent(item))
+                                {
+                                    <button type="button" data-testid="planner-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(item.ItemId, false)">take back from the agent</button>
+                                }
+                                else
+                                {
+                                    <button type="button" data-testid="planner-agent-start" disabled="@RowLocked" title="the runner on the developer machine starts a coding agent for it" @onclick="() => AgentAsync(item.ItemId, true)">hand to an agent</button>
+                                }
+                            }
                             <button type="button" data-testid="planner-active-away" disabled="@RowLocked" @onclick="() => DayAsync(item.ItemId, PlannerDay.NotToday, false)">not today</button>
                         </div>
                     </div>
@@ -395,6 +407,17 @@ else
                                     <td>@Pulls(item)</td>
                                     <td class="c-act">
                                         <button type="button" class="hp-submit" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(item.ItemId, true)">work on it</button>
+                                        @if (AgentsOn)
+                                        {
+                                            @if (WithAgent(item))
+                                            {
+                                                <button type="button" data-testid="planner-today-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(item.ItemId, false)">take back from the agent</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" data-testid="planner-today-agent" disabled="@RowLocked" title="the runner on the developer machine starts a coding agent for it" @onclick="() => AgentAsync(item.ItemId, true)">hand to an agent</button>
+                                            }
+                                        }
                                         <a class="hp-planner-details" href="@DetailHref(e)" data-testid="planner-today-detail" aria-current="@(Detail == item.ItemId ? "true" : null)">details</a>
                                         <button type="button" class="@(e.Reason is PlannerReason.MergedStillOpen or PlannerReason.SubIssuesDone ? "hp-submit" : null)"
                                                 data-testid="planner-today-close" disabled="@RowLocked" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">close: done</button>
@@ -1293,6 +1316,14 @@ else
 
     private Task ActiveAsync(string itemId, bool active) =>
         ActAsync(itemId, (actor, ct) => Service.SetActiveAsync(itemId, active, actor, ct), thenNext: false);
+
+    private bool AgentsOn => GitHubOptions.CurrentValue.Agents.Enabled;
+
+    private bool WithAgent(Hephaisto.Core.Planning.BoardItem item) =>
+        item.Labels.Any(l => string.Equals(l.Name, GitHubOptions.CurrentValue.Agents.Label, StringComparison.OrdinalIgnoreCase));
+
+    private Task AgentAsync(string itemId, bool on) =>
+        ActAsync(itemId, (actor, ct) => Service.SetAgentAsync(itemId, on, actor, ct), thenNext: false);
 
     private Task PlanLaterAsync(string itemId, PlannerSchedule when, bool thenNext) =>
         ActAsync(itemId, (actor, ct) => Service.ScheduleAsync(itemId, when, actor, ct), thenNext);

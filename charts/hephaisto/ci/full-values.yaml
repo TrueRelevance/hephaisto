@@ -238,6 +238,15 @@ mcp:
 github:
   enabled: true
   apiBaseUrl: https://api.github.com
+  agents:
+    enabled: true
+    logins: [Flou21]
+    label: agent
+    staleAfter: "00:03:00"
+    autoStart:
+      enabled: true
+      label: agent-ready
+      maxActive: 2
   pullRequestReview:
     enabled: true
     repositories: [acme/shop]

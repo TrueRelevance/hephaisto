@@ -143,6 +143,9 @@ public sealed class PlannerService(
     /// <summary>A move of the board's rules (<see cref="BoardFlow"/>): nobody's click, the agent's own.</summary>
     public const string AuditStatus = "planner.status";
 
+    /// <summary>An issue handed to a coding agent, or taken back (v0.16.0).</summary>
+    public const string AuditAgent = "planner.agent";
+
     /// <summary>The name the board's rules write under: on the issue's activity line and in the audit.</summary>
     public const string RulesActor = "Hephaisto (board rules)";
 
@@ -452,6 +455,77 @@ public sealed class PlannerService(
             return stageRefused is not null
                 ? (PlannerActionOutcome.Refused, $"worked on now, and the Status was not set: {stageRefused}", [.. changed, started])
                 : (PlannerActionOutcome.Done, "worked on now" + Moved(stageMoved), [.. changed, started]);
+        });
+
+    /// <summary>
+    /// Hands an item to a coding agent (v0.16.0), or takes it back: the agents' label
+    /// (<see cref="GitHubAgentOptions.Label"/>) on the issue and the Status forward to In progress,
+    /// or the label off and - only from In progress - back to Ready. The runner on the developer
+    /// machine reads the label and starts the agent; nothing here starts anything.
+    /// </summary>
+    public Task<PlannerActionResult> SetAgentAsync(string itemId, bool on, string actor, CancellationToken ct, AuditOrigin? origin = null) =>
+        ActAsync(itemId, actor, origin, ct, async (client, board, entry) =>
+        {
+            var agents = options.CurrentValue.Agents;
+
+            if (!agents.Enabled)
+            {
+                return (PlannerActionOutcome.NotFound, "coding agents are off on this install", null);
+            }
+
+            var item = entry.Item;
+            var name = agents.Label.Trim();
+            var label = item.Labels.FirstOrDefault(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
+
+            if (!on)
+            {
+                if (label is null)
+                {
+                    return (PlannerActionOutcome.Done, "it was not with an agent", null);
+                }
+
+                await AuditAsync(AuditAgent, actor, $"{item.Reference}: taken back from the agent", item, new { agent = false }, ct, origin).ConfigureAwait(false);
+
+                var removed = await client.RemoveLabelAsync(item.Repository, item.Number, label.Name, ct).ConfigureAwait(false);
+
+                if (!removed.Ok && removed.Outcome != GitHubOutcome.NotFound)
+                {
+                    return (PlannerActionOutcome.Refused, removed.Describe(), null);
+                }
+
+                var back = item with { Labels = [.. item.Labels.Where(l => !ReferenceEquals(l, label))] };
+
+                if (Statuses.Stage(back.Field(PlannerQueue.StatusField)) != BoardStage.InProgress)
+                {
+                    return (PlannerActionOutcome.Done, "taken back from the agent", back);
+                }
+
+                var (notMoved, ready, moved) = await StageAsync(client, board, back, BoardStage.Ready, forwardOnly: false, ct).ConfigureAwait(false);
+
+                return notMoved is not null
+                    ? (PlannerActionOutcome.Refused, $"taken back from the agent, and the Status was not set: {notMoved}", ready)
+                    : (PlannerActionOutcome.Done, "taken back from the agent" + Moved(moved), ready);
+            }
+
+            await AuditAsync(AuditAgent, actor, $"{item.Reference}: handed to an agent", item, new { agent = true }, ct, origin).ConfigureAwait(false);
+
+            if (label is null)
+            {
+                var added = await client.AddLabelAsync(item.Repository, item.Number, name, ct).ConfigureAwait(false);
+
+                if (!added.Ok)
+                {
+                    return (PlannerActionOutcome.Refused, added.Describe(), null);
+                }
+
+                item = item with { Labels = [.. item.Labels, new BoardLabel(name, clock.UtcNow)] };
+            }
+
+            var (refused, started, stageMoved) = await StageAsync(client, board, item, BoardStage.InProgress, forwardOnly: true, ct).ConfigureAwait(false);
+
+            return refused is not null
+                ? (PlannerActionOutcome.Refused, $"handed to an agent, and the Status was not set: {refused}", started)
+                : (PlannerActionOutcome.Done, "handed to an agent" + Moved(stageMoved), started);
         });
 
     public Task<PlannerActionResult> AssignAsync(string itemId, string login, bool assign, string actor, CancellationToken ct, AuditOrigin? origin = null) =>

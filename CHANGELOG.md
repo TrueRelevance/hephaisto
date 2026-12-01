@@ -19,8 +19,8 @@ plan what has to be done, implement and review it, and watch the system. Plannin
 Grafana; Hephaisto is the one screen in front of them, and stores only what none of them has.
 
 ### New
-- **Three areas in the navigation**: *planning* (planner, review), *implementing* (code fixes,
-  work items), *monitoring* (incidents, health, status). The words of every link are unchanged.
+- **Three areas in the navigation**: *planning* (planner, review), *implementing* (agents, pull
+  requests, code fixes, work items), *monitoring* (incidents, health, status). The words of every link are unchanged.
 - **`/health`: a few headline numbers**, each one PromQL instant query read through grafana-mcp's
   `query_prometheus`, with thresholds, a level in words and glyphs, and a link to the dashboard
   that explains it (`health.tiles`; [The health page](https://docs.hephaisto.dev/operate/health)).
@@ -32,6 +32,14 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   and comments held to lines of the diff. A new push is reviewed again with the earlier reviews
   in the request, up to `maxReviewsPerPullRequest`; then a person takes over. Nothing is stored:
   each review carries a marker. `/pullrequests` shows where each pull request stands.
+- **Coding agents on the developer machine** (`github.agents`; [Coding agents](https://docs.hephaisto.dev/operate/agents)).
+  The planner's *hand to an agent* puts the label `agent` and In progress on an issue; a runner
+  on the machine (`runner/`, Node, no dependencies) pulls `/api/runner/work`, starts an
+  agent-deck session per issue (one per repository), hands each agent the reviews of its pull
+  request when its turn is over, and reports the sessions for `/agents`. With `autoStart`, a
+  Ready issue labelled `agent-ready` is handed over unasked, up to `maxActive`. A runner is known
+  by its GitHub token, which Hephaisto checks with GitHub and never keeps; nothing in the
+  cluster reaches the machine.
 
 ## v0.15.0 — unreleased
 

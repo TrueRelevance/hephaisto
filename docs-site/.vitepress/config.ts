@@ -110,6 +110,7 @@ export default defineConfig({
                     { text: 'The planner', link: '/operate/planner' },
                     { text: 'The health page', link: '/operate/health' },
                     { text: 'Pull request reviews', link: '/operate/pull-request-reviews' },
+                    { text: 'Coding agents', link: '/operate/agents' },
                 ],
             },
             {

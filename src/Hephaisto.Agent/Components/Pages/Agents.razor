@@ -1,0 +1,165 @@
+@page "/agents"
+@using Hephaisto.Agent.Agents
+@inject AgentBoard Board
+@implements IDisposable
+
+@*
+    Coding agents (v0.16.0): the agent-deck sessions a runner on a developer machine started for
+    issues of the board, as it last reported them, and the issues that are for an agent now. The
+    sessions live on that machine; this page shows what the runner says, and links to the issue and
+    its pull request on GitHub.
+
+    A title, a note and a problem are the runner's text, rendered as text. A link is one only
+    through Display.HttpUrl.
+*@
+
+<PageTitle>hephaisto — agents</PageTitle>
+
+<h1>agents</h1>
+
+@if (!Board.Enabled)
+{
+    <p class="hp-empty" data-testid="agents-off">
+        Coding agents are off: <span class="mono">github.agents.enabled</span> is not set. With it on, an issue the planner
+        hands to an agent - its label <span class="mono">agent</span> - is picked up by the runner on the developer machine, which starts
+        an agent-deck session for it, reports the sessions here, and hands each agent the reviews of its pull request.
+    </p>
+}
+else
+{
+    var work = Board.Work();
+    var runners = Board.Runners;
+    var sessions = runners.SelectMany(r => r.Sessions.Select(s => (Runner: r, Session: s))).ToList();
+
+    @if (work.Problem is { } problem)
+    {
+        <p class="hp-error"><span class="glyph">!!</span> @problem</p>
+    }
+
+    <section class="hp-section">
+        <h2>runners</h2>
+        @if (runners.Count == 0)
+        {
+            <p class="hp-empty" data-testid="agents-no-runner">No runner has reported yet. It runs on the developer machine: <span class="mono">runner/README.md</span> says how to start it.</p>
+        }
+        else
+        {
+            <div class="hp-status-grid">
+                @foreach (var r in runners)
+                {
+                    <div class="hp-stat" data-testid="agents-runner" data-stale="@(r.Stale ? "true" : "false")">
+                        <span class="hp-stat-label">@r.Runner</span>
+                        <span class="@(r.Stale ? "conn-unreachable" : "conn-healthy")"><span class="glyph">@(r.Stale ? "!!" : "+")</span> @(r.Stale ? "not heard from" : "reporting")</span>
+                        <span class="hp-muted">as <span class="mono">@r.Login</span>, last @Display.TimeOnly(r.SeenAt), @r.Sessions.Count sessions</span>
+                        @foreach (var p in r.Problems)
+                        {
+                            <span class="hp-warn">@p</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="hp-section">
+        <h2>sessions</h2>
+        @if (sessions.Count == 0)
+        {
+            <p class="hp-empty" data-testid="agents-no-session">No agent is working.</p>
+        }
+        else
+        {
+            <table class="hp-table hp-codefixes" data-testid="agents-table">
+                <thead>
+                    <tr><th>status</th><th>session</th><th>issue</th><th>pull request</th><th>reviews</th><th>last activity</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var (runner, s) in sessions)
+                    {
+                        <tr data-testid="agent-row" data-status="@s.Status">
+                            <td class="@Display.AgentClass(s.Status)"><span class="glyph">@Display.AgentGlyph(s.Status)</span> @s.Status</td>
+                            <td><span class="mono">@s.Title</span>@if (s.Note is { } note){<div class="hp-muted">@note</div>}</td>
+                            <td>
+                                @if (s.Repository is { } repo && s.Number is { } n && Display.HttpUrl($"https://github.com/{repo}/issues/{n}") is { } issueHref)
+                                {
+                                    <a class="mono" href="@issueHref" target="_blank" rel="noopener noreferrer">@repo#@n</a>
+                                }
+                                else
+                                {
+                                    <span class="hp-faint">none</span>
+                                }
+                            </td>
+                            <td>
+                                @if (s.PullRequest is { } pr && Display.HttpUrl(pr.Url) is { } prHref)
+                                {
+                                    <a class="mono" href="@prHref" target="_blank" rel="noopener noreferrer">#@pr.Number</a> <span class="hp-muted">@pr.State</span>
+                                }
+                                else
+                                {
+                                    <span class="hp-faint">none yet</span>
+                                }
+                            </td>
+                            <td>
+                                @if (s.PullRequest is { } p2)
+                                {
+                                    <span class="mono">@p2.Reviews</span>
+                                    @if (p2.LastVerdict is { } v)
+                                    {
+                                        <span class="hp-muted"> · @Display.VerdictWord(v)</span>
+                                    }
+                                    <span class="hp-muted"> · @s.ReviewsHandedOn handed on</span>
+                                }
+                            </td>
+                            <td class="mono">@(s.LastActivityAt is { } at ? Display.Timestamp(at) : "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+
+    <section class="hp-section">
+        <h2>for an agent</h2>
+        @if (work.Issues.Count == 0)
+        {
+            <p class="hp-empty" data-testid="agents-no-work">No issue is handed to an agent. On the planner, <em>hand to an agent</em> puts the label <span class="mono">@work.Label</span> on an issue.</p>
+        }
+        else
+        {
+            <ul data-testid="agents-work">
+                @foreach (var i in work.Issues)
+                {
+                    var started = sessions.Any(x => string.Equals(x.Session.Repository, i.Repository, StringComparison.OrdinalIgnoreCase) && x.Session.Number == i.Number);
+                    <li data-testid="agents-work-item">
+                        @if (Display.HttpUrl(i.Url) is { } href)
+                        {
+                            <a class="mono" href="@href" target="_blank" rel="noopener noreferrer">@i.Repository#@i.Number</a>
+                        }
+                        @i.Title
+                        <span class="hp-muted">@(started ? "· a session works on it" : "· waiting for the runner")@(i.Auto ? " · taken unasked" : "")</span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+@code {
+    private Timer? _timer;
+
+    protected override void OnInitialized()
+    {
+        Board.Changed += OnChanged;
+
+        // Staleness is a matter of time passing, not of a report: the page looks again each half minute.
+        _timer = new Timer(_ => OnChanged(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Board.Changed -= OnChanged;
+        _timer?.Dispose();
+    }
+}

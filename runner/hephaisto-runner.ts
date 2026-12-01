@@ -1,0 +1,435 @@
+#!/usr/bin/env node
+// The Hephaisto runner (v0.16.0): lives on the developer machine that runs the coding agents and
+// the development cluster, and does three things on every pass, pulling from Hephaisto - nothing
+// on this machine is reachable from the cluster:
+//
+//   1. asks Hephaisto which issues an agent should work on (GET /api/runner/work), and starts an
+//      agent-deck session for each one that has none - one agent per repository at a time;
+//   2. finds each session's pull request and hands the agent every new review Hephaisto posted on
+//      it, when the agent's turn is over - the reply loop between author and reviewer;
+//   3. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
+//
+// It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
+// token`), which it checks with GitHub. Node 22.6+ runs this file as it is (type stripping); it has
+// no dependencies. runner/README.md says how to configure and start it.
+
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+export interface Config {
+  hephaistoUrl: string;
+  runner: string;
+  /** The agent-deck group the runner's sessions live in; only these are its own. */
+  group: string;
+  /** owner/repo -> local checkout. */
+  checkouts: Record<string, string>;
+  /** Where a repository without an entry is looked for: <root>/<repo name>. */
+  checkoutRoot: string;
+  intervalSeconds: number;
+  tool: string;
+  /** Claude's permission mode auto for the sessions it starts: the agent works without asking. */
+  autoMode: boolean;
+  /** Decide and log, start and send nothing. */
+  dryRun: boolean;
+}
+
+export interface WorkItem {
+  itemId: string;
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  body: string | null;
+  auto: boolean;
+}
+
+export interface Work {
+  enabled: boolean;
+  reviewer: string | null;
+  label: string;
+  issues: WorkItem[];
+  problem: string | null;
+}
+
+export interface DeckSession {
+  id: string;
+  title: string;
+  path: string;
+  group: string;
+  status: string;
+  archived?: boolean;
+  last_activity_at?: string;
+}
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: string;
+  body: string;
+  headRefName: string;
+  createdAt: string;
+}
+
+export interface Review {
+  id: number;
+  user: { login: string } | null;
+  body: string;
+  state: string;
+  commit_id: string;
+  html_url: string;
+  submitted_at: string;
+}
+
+export interface OurReview {
+  id: number;
+  sha: string;
+  verdict: string;
+  round: number;
+  url: string;
+}
+
+export interface SessionReport {
+  id: string;
+  title: string;
+  status: string;
+  repository: string | null;
+  number: number | null;
+  path: string | null;
+  pullRequest: { number: number; url: string; state: string; reviews: number; lastVerdict: string | null } | null;
+  reviewsHandedOn: number;
+  lastActivityAt: string | null;
+  note: string | null;
+}
+
+/** What the runner remembers between passes: which reviews each session was handed. */
+export interface State {
+  handed: Record<string, number[]>;
+}
+
+const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
+
+// ---------------------------------------------------------------------------------------------
+// Pure: the tests are tables (runner/test/runner.test.ts)
+
+/** `owner/repo#12` -> its parts; anything else is not a session of an issue. */
+export function parseTitle(title: string): { repository: string; number: number } | null {
+  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*)$/.exec(title.trim());
+  return m ? { repository: m[1]!, number: Number(m[2]) } : null;
+}
+
+/** The pull request that closes the issue: an open one first, then the newest merged; null when none names it. */
+export function findPullRequest(prs: PullRequest[], repository: string, number: number): PullRequest | null {
+  const repo = repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const closes = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\s+(?:${repo})?#${number}\\b`, 'i');
+  const named = prs.filter((p) => closes.test(p.body ?? ''));
+  const byNewest = (a: PullRequest, b: PullRequest) => b.createdAt.localeCompare(a.createdAt);
+  return named.filter((p) => p.state === 'OPEN').sort(byNewest)[0] ?? named.filter((p) => p.state === 'MERGED').sort(byNewest)[0] ?? null;
+}
+
+const MARKER = /<!-- hephaisto:pr-review sha=([0-9a-f]{40,64}) verdict=(approve|comment|request_changes) round=([0-9]{1,3}) -->/;
+
+/** The reviewer's reviews, known as Hephaisto knows them: its account AND its marker. Oldest first. */
+export function ourReviews(reviews: Review[], reviewer: string | null): OurReview[] {
+  if (!reviewer) return [];
+  return reviews
+    .filter((r) => r.user?.login.toLowerCase() === reviewer.toLowerCase())
+    .map((r) => ({ r, m: MARKER.exec(r.body ?? '') }))
+    .filter((x) => x.m !== null)
+    .map(({ r, m }) => ({ id: r.id, sha: m![1]!, verdict: m![2]!, round: Number(m![3]), url: r.html_url }))
+    .sort((a, b) => a.round - b.round || a.id - b.id);
+}
+
+/** The newest review the agent was not handed yet and has to act on; an approval needs nothing of it. */
+export function nextHandOff(ours: OurReview[], handed: number[]): OurReview | null {
+  const last = ours.at(-1);
+  if (!last || handed.includes(last.id) || last.verdict === 'approve') return null;
+  return last;
+}
+
+/** A session can take a message when its turn is over. */
+export const canTakeMessage = (status: string): boolean => status === 'waiting' || status === 'idle';
+
+/** A session still counts toward "one agent per repository" unless it stopped or broke. */
+export const isBusy = (status: string): boolean => status === 'running' || status === 'waiting' || status === 'idle' || status === 'starting';
+
+export interface StartDecision {
+  item: WorkItem;
+  path: string | null;
+  skip: string | null;
+}
+
+/**
+ * Which work items get a session now: none that has one already (by title, archived ones too -
+ * a person who archived it decided), one per repository at a time, and only where there is a
+ * checkout.
+ */
+export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null): StartDecision[] {
+  const has = new Set(sessions.map((s) => s.title.trim().toLowerCase()));
+  const busyRepos = new Set(
+    sessions
+      .filter((s) => !s.archived && isBusy(s.status))
+      .map((s) => parseTitle(s.title)?.repository.toLowerCase())
+      .filter((r): r is string => !!r),
+  );
+  const out: StartDecision[] = [];
+  for (const item of work) {
+    const title = `${item.repository}#${item.number}`.toLowerCase();
+    if (has.has(title)) continue;
+    const path = pathOf(item.repository);
+    if (!path) {
+      out.push({ item, path: null, skip: `no checkout of ${item.repository} on this machine` });
+      continue;
+    }
+    if (busyRepos.has(item.repository.toLowerCase())) {
+      out.push({ item, path, skip: `an agent already works in ${item.repository}; one at a time` });
+      continue;
+    }
+    busyRepos.add(item.repository.toLowerCase());
+    out.push({ item, path, skip: null });
+  }
+  return out;
+}
+
+/** What a new agent is told. The issue's own text it reads from GitHub itself. */
+export function startPrompt(item: WorkItem, reviewer: string | null): string {
+  const ref = `${item.repository}#${item.number}`;
+  return [
+    `Work on GitHub issue ${ref}: ${item.url}`,
+    '',
+    `Read it first, with its comments: gh issue view ${item.number} -R ${item.repository} --comments`,
+    '',
+    'Then, following this repository\'s CLAUDE.md (and the workspace\'s, if there is one above it):',
+    `1. Pull the default branch and branch from it: agent/${item.number}-<a few words>.`,
+    '2. Implement what the issue asks. Keep the change to what it asks.',
+    '3. Run the repository\'s tests and checks, and verify the change the way its CLAUDE.md says.',
+    `4. Commit, push, and open ONE pull request, ready for review (not a draft), assigned to you, whose description says "Closes ${ref}" and what you verified.`,
+    '',
+    `The pull request is reviewed independently by Hephaisto${reviewer ? ` (GitHub account ${reviewer})` : ''}. When its review arrives you will be told here; answer every comment then - fix and push, or reply on the thread why not.`,
+    'Never merge the pull request and never push to the default branch: a person merges.',
+    'If the issue is unclear, ask on the issue (gh issue comment) and say so here, instead of guessing.',
+  ].join('\n');
+}
+
+/** What an agent is told when a review of its pull request arrives. */
+export function reviewMessage(pr: PullRequest, repository: string, review: OurReview, maxNote: boolean): string {
+  const verdict = review.verdict === 'request_changes' ? 'changes requested' : 'remarks, none blocking';
+  return [
+    `Hephaisto reviewed your pull request ${pr.url} (round ${review.round}: ${verdict}): ${review.url}`,
+    '',
+    `Read the review and its line comments: gh pr view ${pr.number} -R ${repository} --comments, and gh api repos/${repository}/pulls/${pr.number}/comments`,
+    'For each comment: fix it, or reply on its thread why not',
+    `(gh api repos/${repository}/pulls/${pr.number}/comments/<comment id>/replies -f body='...').`,
+    'Run the tests again, then push. A new push is reviewed again.',
+    ...(maxNote ? ['', 'This was the reviewer\'s last round: after your answer a person takes over.'] : []),
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------
+// The edges: gh, agent-deck, Hephaisto
+
+function expand(p: string): string {
+  return p.startsWith('~/') ? join(homedir(), p.slice(2)) : p;
+}
+
+export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
+  const raw = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Partial<Config>) : {};
+  const cfg: Config = {
+    hephaistoUrl: process.env.HEPHAISTO_URL ?? raw.hephaistoUrl ?? '',
+    runner: raw.runner ?? hostname(),
+    group: raw.group ?? 'hephaisto-agents',
+    checkouts: raw.checkouts ?? {},
+    checkoutRoot: raw.checkoutRoot ?? '~/dev',
+    intervalSeconds: raw.intervalSeconds ?? 30,
+    tool: raw.tool ?? 'claude',
+    autoMode: raw.autoMode ?? true,
+    dryRun: process.env.HEPHAISTO_RUNNER_DRY_RUN === '1' || (raw.dryRun ?? false),
+  };
+  if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
+  return cfg;
+}
+
+function loadState(): State {
+  try {
+    return JSON.parse(readFileSync(join(CONFIG_DIR, 'state.json'), 'utf8')) as State;
+  } catch {
+    return { handed: {} };
+  }
+}
+
+function saveState(state: State): void {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(join(CONFIG_DIR, 'state.json'), JSON.stringify(state, null, 2));
+}
+
+/** HEPHAISTO_RUNNER_TOKEN is for a stand-in that answers any token; otherwise the account gh is signed in as. */
+async function ghToken(): Promise<string> {
+  if (process.env.HEPHAISTO_RUNNER_TOKEN) return process.env.HEPHAISTO_RUNNER_TOKEN;
+  const { stdout } = await run('gh', ['auth', 'token']);
+  return stdout.trim();
+}
+
+async function hephaisto<T>(cfg: Config, token: string, method: string, path: string, body?: unknown): Promise<T | null> {
+  const res = await fetch(new URL(path, cfg.hephaistoUrl), {
+    method,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 204) return null;
+  if (!res.ok) throw new Error(`Hephaisto ${method} ${path}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return (await res.json()) as T;
+}
+
+async function deckSessions(group: string): Promise<DeckSession[]> {
+  const { stdout } = await run('agent-deck', ['list', '--json'], { maxBuffer: 20 * 1024 * 1024 });
+  const all = JSON.parse(stdout) as DeckSession[] | { sessions: DeckSession[] };
+  const list = Array.isArray(all) ? all : all.sessions;
+  return list.filter((s) => s.group === group || s.group.endsWith(`/${group}`));
+}
+
+async function pullRequests(repository: string): Promise<PullRequest[]> {
+  const { stdout } = await run('gh', ['pr', 'list', '-R', repository, '--state', 'all', '--limit', '50', '--json', 'number,url,state,body,headRefName,createdAt'], {
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  return JSON.parse(stdout) as PullRequest[];
+}
+
+async function reviewsOf(repository: string, number: number): Promise<Review[]> {
+  const { stdout } = await run('gh', ['api', `repos/${repository}/pulls/${number}/reviews?per_page=100`], { maxBuffer: 20 * 1024 * 1024 });
+  return JSON.parse(stdout) as Review[];
+}
+
+async function withMessageFile<T>(text: string, use: (file: string) => Promise<T>): Promise<T> {
+  const file = join(tmpdir(), `hephaisto-runner-${process.pid}-${Date.now()}.txt`);
+  writeFileSync(file, text);
+  try {
+    return await use(file);
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+function log(msg: string): void {
+  process.stdout.write(`${new Date().toISOString()} ${msg}\n`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// One pass
+
+export async function pass(cfg: Config, state: State): Promise<void> {
+  const token = await ghToken();
+  const work = await hephaisto<Work>(cfg, token, 'GET', '/api/runner/work');
+  if (!work) throw new Error('Hephaisto answered no work document');
+  const problems: string[] = [];
+  if (work.problem) problems.push(`Hephaisto: ${work.problem}`);
+
+  const pathOf = (repository: string): string | null => {
+    const configured = cfg.checkouts[repository];
+    const p = expand(configured ?? join(cfg.checkoutRoot, repository.split('/')[1]!));
+    return existsSync(join(p, '.git')) ? p : null;
+  };
+
+  let sessions = await deckSessions(cfg.group);
+
+  // --- 1. start what has no session
+  for (const d of decideStarts(work.issues, sessions, pathOf)) {
+    const ref = `${d.item.repository}#${d.item.number}`;
+    if (d.skip) {
+      problems.push(`${ref}: ${d.skip}`);
+      continue;
+    }
+    log(`starting an agent for ${ref} in ${d.path}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await withMessageFile(startPrompt(d.item, work.reviewer), (file) =>
+        run(
+          'agent-deck',
+          ['launch', '-t', ref, '-g', cfg.group, '-c', cfg.tool, '-no-parent', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
+          { timeout: 180_000 },
+        ),
+      );
+      if (d.item.auto) await hephaisto(cfg, token, 'POST', '/api/runner/started', { itemId: d.item.itemId });
+    } catch (e) {
+      problems.push(`${ref}: the agent could not be started: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  sessions = await deckSessions(cfg.group);
+
+  // --- 2. each session's pull request, and the reviews it has not been handed
+  const prsByRepo = new Map<string, PullRequest[]>();
+  const reports: SessionReport[] = [];
+  for (const s of sessions.filter((x) => !x.archived)) {
+    const issue = parseTitle(s.title);
+    const report: SessionReport = {
+      id: s.id,
+      title: s.title,
+      status: s.status,
+      repository: issue?.repository ?? null,
+      number: issue?.number ?? null,
+      path: s.path,
+      pullRequest: null,
+      reviewsHandedOn: (state.handed[s.id] ?? []).length,
+      lastActivityAt: s.last_activity_at ?? null,
+      note: null,
+    };
+    reports.push(report);
+    if (!issue) continue;
+    try {
+      if (!prsByRepo.has(issue.repository)) prsByRepo.set(issue.repository, await pullRequests(issue.repository));
+      const pr = findPullRequest(prsByRepo.get(issue.repository)!, issue.repository, issue.number);
+      if (!pr) {
+        report.note = 'no pull request yet';
+        continue;
+      }
+      const ours = ourReviews(await reviewsOf(issue.repository, pr.number), work.reviewer);
+      report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };
+      if (pr.state !== 'OPEN') continue;
+      const next = nextHandOff(ours, state.handed[s.id] ?? []);
+      if (!next) continue;
+      if (!canTakeMessage(s.status)) {
+        report.note = `review round ${next.round} waits for the agent's turn to end (${s.status})`;
+        continue;
+      }
+      log(`handing review ${next.id} (round ${next.round}, ${next.verdict}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      await withMessageFile(reviewMessage(pr, issue.repository, next, next.round >= 3), (file) =>
+        run('agent-deck', ['session', 'send', '-message-file', file, s.id], { timeout: 120_000 }),
+      );
+      state.handed[s.id] = [...(state.handed[s.id] ?? []), next.id];
+      report.reviewsHandedOn = state.handed[s.id]!.length;
+      saveState(state);
+    } catch (e) {
+      report.note = `could not be followed: ${(e as Error).message.split('\n')[0]}`;
+    }
+  }
+
+  // --- 3. report
+  await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems });
+}
+
+export async function main(): Promise<void> {
+  const cfg = loadConfig();
+  const state = loadState();
+  const once = process.argv.includes('--once');
+  log(`runner ${cfg.runner} -> ${cfg.hephaistoUrl}, group ${cfg.group}, every ${cfg.intervalSeconds}s${cfg.dryRun ? ', dry run' : ''}`);
+  for (;;) {
+    try {
+      await pass(cfg, state);
+    } catch (e) {
+      // the next pass is the retry
+      log(`pass failed: ${(e as Error).message}`);
+      if (once) process.exitCode = 1;
+    }
+    if (once) return;
+    await new Promise((r) => setTimeout(r, cfg.intervalSeconds * 1000));
+  }
+}
+
+if (process.argv[1] && /hephaisto-runner\.ts$/.test(process.argv[1])) {
+  void main();
+}

@@ -154,6 +154,25 @@ public static class Display
         _ => "unknown",
     };
 
+    /// <summary>An agent-deck session's status (v0.16.0): running is work, waiting is a turn finished, the rest stopped or broke.</summary>
+    public static string AgentGlyph(string status) => status switch
+    {
+        "running" => "~",
+        "waiting" or "idle" => "!",
+        "stopped" => ".",
+        "error" => "x",
+        _ => "?",
+    };
+
+    public static string AgentClass(string status) => status switch
+    {
+        "running" => "st-investigating",
+        "waiting" or "idle" => "st-awaiting",
+        "stopped" => "st-expired",
+        "error" => "st-escalated",
+        _ => "st-detected",
+    };
+
     public static string VerdictWord(string verdict) => verdict switch
     {
         "request_changes" => "changes requested",

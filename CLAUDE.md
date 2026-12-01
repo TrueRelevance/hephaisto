@@ -772,6 +772,18 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   has no GitHub token, so a blob it needs later cannot be fetched. Head and base are fetched by
   sha, then by `refs/pull/<n>/head`. Comments are held to the diff's new-side lines by the hunk
   header's counts (`commentableLines`), and what does not fit moves into the summary.
+- **Coding agents are pulled, never pushed to** (`Agents/`, `runner/`). The runner on the Studio
+  asks `/api/runner/work`, starts agent-deck sessions titled `owner/repo#n` in group
+  `hephaisto-agents`, hands reviews on, and reports; Hephaisto stores the reports in memory and
+  the hand-off as a LABEL on the issue (`github.agents.label`). `/api/runner` is outside the
+  console's sign-in and checks a GitHub token with GitHub (`RunnerIdentity`, a login in
+  `github.agents.logins`, the token's hash cached ten minutes); it is 404 while agents are off.
+  `SetAgentAsync` is a planner write like any other, so it lives in `PlannerService`.
+- **The runner is one TypeScript file Node runs as it is** (type stripping: no enums, no
+  parameter properties, no dependencies). Its decisions are pure exports with a table test
+  (`node --test runner/test/runner.test.ts`). Against the stand-in, whose `/user` answers the bot for any
+  token, run it with `HEPHAISTO_RUNNER_TOKEN=<20+ characters>` and `HEPHAISTO_RUNNER_DRY_RUN=1` -
+  never send the owner's `gh` token to the dev cluster.
 - **A fake script can now put a NUMBER into a member**: `"{{#name}}"` as a whole string is
   `Number(vars[name])` (`fake-sdk.ts`). `default.pr-review.json` uses it for a comment's line.
 - **The dev stack's live tier cannot clone from github.com today**: the `GITHUB_TOKEN` in the dev

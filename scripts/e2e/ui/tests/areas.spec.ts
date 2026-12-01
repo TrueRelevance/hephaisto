@@ -17,6 +17,7 @@ test.describe('the three areas', () => {
     await expect(planning.getByTestId('nav-review')).toBeVisible();
 
     const implementing = page.getByTestId('nav-area-implementing');
+    await expect(implementing.getByTestId('nav-agents')).toBeVisible();
     await expect(implementing.getByTestId('nav-pullrequests')).toBeVisible();
     await expect(implementing.getByTestId('nav-codefixes')).toBeVisible();
     await expect(implementing.getByTestId('nav-workitems')).toBeVisible();

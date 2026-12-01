@@ -29,6 +29,11 @@ github:
   # the one login the stand-in answers 201 for and never assigns - the planner's suite reads the
   # refusal off it. scripts/e2e/ui/tests/planner.spec.ts is how a change to the planner is
   # accepted; `curl http://$H:8110/github/control/project` shows the board's side of it.
+  # Coding agents (v0.16.0) against the stand-in: its /user answers the bot for any token, so a
+  # runner started with HEPHAISTO_RUNNER_TOKEN=<anything of 20 characters> is that account here.
+  agents:
+    enabled: true
+    logins: [hephaisto-bot]
   planner:
     enabled: true
     owner: acme

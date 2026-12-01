@@ -990,6 +990,28 @@ github:
     approve: false
     cloneBaseUrl: https://github.com
 
+  # Coding agents on a developer machine (v0.16.0). A runner there (runner/ in this repository)
+  # asks /api/runner/work which issues are for an agent - the open board issues carrying `label`,
+  # put there by the planner's "hand to an agent" - starts an agent-deck session for each, hands
+  # each agent the reviews of its pull request (pullRequestReview above), and reports the
+  # sessions back for /agents. Nothing in the cluster reaches the machine: the runner pulls.
+  #
+  # A runner proves who it is with a GitHub token of its own account, which Hephaisto checks with
+  # GitHub (GET /user) and never keeps; `logins` are the accounts allowed. /api/runner is outside
+  # the console's sign-in for that reason, and answers 404 while this is off. Needs the planner.
+  #
+  # autoStart: a Ready issue that also carries autoStart.label is handed over unasked, while fewer
+  # than maxActive issues are with an agent.
+  agents:
+    enabled: false
+    logins: []
+    label: agent
+    staleAfter: "00:03:00"
+    autoStart:
+      enabled: false
+      label: agent-ready
+      maxActive: 2
+
   # The planner (v0.15.0) - OFF by default
   # ---------------------------------------------------------------------------------------
   # /planner in the console: the open issues of ONE project of an organisation, walked through

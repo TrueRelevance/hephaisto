@@ -308,6 +308,11 @@ jobs:
       - name: Test inside the image
         run: coder/scripts/test.sh --in-image hephaisto/coder:ci
 
+      # The runner on the developer machine (v0.16.0) is one TypeScript file Node runs as it is;
+      # its decisions are tables. The coder image's Node is new enough to strip the types.
+      - name: Runner tests
+        run: docker run --rm --entrypoint node -v "$PWD/runner:/runner:ro" -w /runner hephaisto/coder:ci --test test/runner.test.ts
+
   e2e-kind:
     runs-on: ubuntu-latest
     needs: [version, chart]

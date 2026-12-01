@@ -1,0 +1,47 @@
+# The Hephaisto runner
+
+Runs on the developer machine that holds the coding agents (agent-deck) and the development
+cluster. Hephaisto in the cluster never reaches this machine: the runner pulls.
+
+Every `intervalSeconds` it
+
+1. asks Hephaisto which issues an agent should work on (`GET /api/runner/work`): the open board
+   issues carrying the agents' label (`agent`), which the planner's **hand to an agent** puts on -
+   and, with `github.agents.autoStart`, Ready issues labelled `agent-ready`;
+2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto-agents` for each issue
+   that has none, in the repository's checkout - one agent per repository at a time;
+3. finds each session's pull request (the one whose description says `Closes owner/repo#n`) and,
+   when the agent's turn is over, hands it the newest review Hephaisto posted there - once;
+4. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
+
+It never merges, never pushes and never closes anything. Each agent is told the same: a person
+merges.
+
+## Setup
+
+Needs Node 22.6+ (it runs `hephaisto-runner.ts` as it is, with no dependencies), `gh` signed in
+as an account in `github.agents.logins`, `agent-deck`, and `tmux`.
+
+```sh
+mkdir -p ~/.config/hephaisto-runner
+cp runner/config.example.json ~/.config/hephaisto-runner/config.json   # then edit it
+node runner/hephaisto-runner.ts --once     # one pass, to see it work
+runner/start.sh                            # in tmux, for good
+```
+
+| Key | |
+|---|---|
+| `hephaistoUrl` | the console's address |
+| `runner` | the name `/agents` shows; the host name by default |
+| `group` | the agent-deck group its sessions live in; only those are its own |
+| `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
+| `autoMode` | start Claude with `--permission-mode auto` (default true) |
+| `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
+
+Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub
+whose it is and accepts the login only when it is in `github.agents.logins`; it keeps no token.
+
+What it remembers - which reviews each session was handed - is
+`~/.config/hephaisto-runner/state.json`. Delete it and every newest review is handed on again.
+
+Tests: `node --test runner/test/runner.test.ts`.

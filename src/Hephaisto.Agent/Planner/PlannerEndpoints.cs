@@ -72,6 +72,9 @@ public sealed record PlannerDayRequest(string? Day, string? DecidedBy);
 /// <param name="Active">True to work on the item now - and on no other - false to stop.</param>
 public sealed record PlannerActiveRequest(bool Active, string? DecidedBy);
 
+/// <param name="On">True to hand the item to a coding agent (its label, In progress), false to take it back.</param>
+public sealed record PlannerAgentRequest(bool On, string? DecidedBy);
+
 public sealed record PlannerAssigneeRequest(string? Login, bool Assign, string? DecidedBy);
 
 /// <param name="Item">The item as it is now. Null once it is closed: it is no longer among the open ones.</param>
@@ -163,6 +166,11 @@ public static class PlannerEndpoints
         item.MapPost("/active", (string itemId, PlannerActiveRequest body, HttpContext http, PlannerService planner, CancellationToken ct) =>
                 ActAsync(itemId, body.DecidedBy, http, actor => planner.SetActiveAsync(itemId, body.Active, actor, ct)))
             .WithName("SetPlannerActive")
+            .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
+
+        item.MapPost("/agent", (string itemId, PlannerAgentRequest body, HttpContext http, PlannerService planner, CancellationToken ct) =>
+                ActAsync(itemId, body.DecidedBy, http, actor => planner.SetAgentAsync(itemId, body.On, actor, ct)))
+            .WithName("SetPlannerAgent")
             .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
 
         app.MapGet("/api/planner/search", (string? q, string? state, PlannerService planner) =>
