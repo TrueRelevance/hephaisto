@@ -6,7 +6,9 @@
 //   1. asks Hephaisto which issues an agent should work on (GET /api/runner/work), and starts an
 //      agent-deck session for each one that has none - one agent per repository at a time;
 //   2. finds each session's pull request and hands the agent every new review Hephaisto posted on
-//      it, when the agent's turn is over - the reply loop between author and reviewer;
+//      it, when the agent's turn is over - the reply loop between author and reviewer - and every
+//      message a person sent it from the planner (a comment of Hephaisto's account with the
+//      agent-message marker), once;
 //   3. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
 //
 // It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
@@ -98,6 +100,24 @@ export interface Review {
   submitted_at: string;
 }
 
+/** An issue comment, as the REST API answers it. */
+export interface Comment {
+  id: number;
+  user: { login: string } | null;
+  body: string;
+  html_url: string;
+  created_at: string;
+}
+
+/** A message for the agent, sent from the planner: Hephaisto's comment with the agent-message marker. */
+export interface AgentMessage {
+  id: number;
+  from: string;
+  relayed: boolean;
+  text: string;
+  url: string;
+}
+
 export interface OurReview {
   id: number;
   sha: string;
@@ -119,9 +139,14 @@ export interface SessionReport {
   note: string | null;
 }
 
-/** What the runner remembers between passes: which reviews each session was handed. */
+/**
+ * What the runner remembers between passes: which reviews each session was handed (by session id),
+ * and which messages each issue's agent was handed (by owner/repo#n, lower case: a session started
+ * again for the issue is not handed them twice).
+ */
 export interface State {
   handed: Record<string, number[]>;
+  messages?: Record<string, number[]>;
 }
 
 const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
@@ -187,6 +212,52 @@ export function nextHandOff(ours: OurReview[], handed: number[]): OurReview | nu
   return last;
 }
 
+// PlannerComment.AgentMessage in src/Hephaisto.Agent/Planner/PlannerComment.cs writes it.
+const AGENT_MESSAGE = /^<!-- hephaisto:agent-message from=([^\n>]{1,64}?) relayed=(true|false) -->\n/;
+const AGENT_SIGNATURE = /\n*<sub>For the coding agent on this issue: [^<]{1,200}\.<\/sub>\s*$/;
+
+/** The messages for the agent: Hephaisto's account wrote them AND they carry the marker. Oldest first. */
+export function agentMessages(comments: Comment[], reviewer: string | null): AgentMessage[] {
+  if (!reviewer) return [];
+  return comments
+    .filter((c) => c.user?.login.toLowerCase() === reviewer.toLowerCase())
+    .map((c) => ({ c, m: AGENT_MESSAGE.exec(c.body ?? '') }))
+    .filter((x) => x.m !== null)
+    .map(({ c, m }) => ({
+      id: c.id,
+      from: m![1]!,
+      relayed: m![2] === 'true',
+      text: c.body.slice(m![0].length).replace(AGENT_SIGNATURE, '').trim(),
+      url: c.html_url,
+    }))
+    .sort((a, b) => a.id - b.id);
+}
+
+/** The messages the issue's agent was not handed yet. */
+export function pendingMessages(messages: AgentMessage[], handed: number[]): AgentMessage[] {
+  return messages.filter((m) => !handed.includes(m.id));
+}
+
+/** The words of the messages, as the agent reads them: who sent each, and a relay said to be one. */
+function quoteMessages(messages: AgentMessage[]): string[] {
+  return messages.flatMap((m) => [
+    m.relayed ? `From an agent, relayed through Hephaisto's MCP endpoint for ${m.from} (${m.url}):` : `From ${m.from}, in Hephaisto's planner (${m.url}):`,
+    '',
+    m.text,
+    '',
+  ]);
+}
+
+/** What an agent is told when messages from the planner arrive while it works on the issue. */
+export function messageText(ref: string, messages: AgentMessage[]): string {
+  return [
+    `${messages.length === 1 ? 'A message' : `${messages.length} messages`} for you about ${ref}, sent from Hephaisto's planner:`,
+    '',
+    ...quoteMessages(messages),
+    'Do what it asks as part of this issue, following the same rules as before; if it is unclear, ask on the issue instead of guessing.',
+  ].join('\n');
+}
+
 /** A session can take a message when its turn is over. */
 export const canTakeMessage = (status: string): boolean => status === 'waiting' || status === 'idle';
 
@@ -232,8 +303,9 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
 }
 
 /** What a new agent is told. The issue's own text it reads from GitHub itself. */
-export function startPrompt(item: WorkItem, reviewer: string | null): string {
+export function startPrompt(item: WorkItem, reviewer: string | null, messages: AgentMessage[] = []): string {
   const ref = `${item.repository}#${item.number}`;
+  const asked = messages.length === 0 ? [] : ['', 'What you are asked, from Hephaisto\'s planner - it comes before the issue\'s own text where they differ:', '', ...quoteMessages(messages)];
   return [
     `Work on GitHub issue ${ref}: ${item.url}`,
     '',
@@ -248,7 +320,8 @@ export function startPrompt(item: WorkItem, reviewer: string | null): string {
     `The pull request is reviewed independently by Hephaisto${reviewer ? ` (GitHub account ${reviewer})` : ''}. When its review arrives you will be told here; answer every comment then - fix and push, or reply on the thread why not.`,
     'Never merge the pull request and never push to the default branch: a person merges.',
     'If the issue is unclear, ask on the issue (gh issue comment) and say so here, instead of guessing.',
-  ].join('\n');
+    ...asked,
+  ].join('\n').trimEnd();
 }
 
 /** What an agent is told when a review of its pull request arrives. */
@@ -295,9 +368,10 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
 
 function loadState(): State {
   try {
-    return JSON.parse(readFileSync(join(CONFIG_DIR, 'state.json'), 'utf8')) as State;
+    const state = JSON.parse(readFileSync(join(CONFIG_DIR, 'state.json'), 'utf8')) as State;
+    return { handed: state.handed ?? {}, messages: state.messages ?? {} };
   } catch {
-    return { handed: {} };
+    return { handed: {}, messages: {} };
   }
 }
 
@@ -379,6 +453,19 @@ async function reviewsOf(repository: string, number: number): Promise<Review[]> 
   return JSON.parse(stdout) as Review[];
 }
 
+async function commentsOf(repository: string, number: number): Promise<Comment[]> {
+  const { stdout } = await run('gh', ['api', '--paginate', '--slurp', `repos/${repository}/issues/${number}/comments?per_page=100`], { maxBuffer: 50 * 1024 * 1024 });
+  return (JSON.parse(stdout) as Comment[][]).flat();
+}
+
+/** Records messages as handed to the issue's agent. */
+function markHanded(state: State, ref: string, messages: AgentMessage[]): void {
+  const key = ref.toLowerCase();
+  state.messages ??= {};
+  state.messages[key] = [...(state.messages[key] ?? []), ...messages.map((m) => m.id)];
+  saveState(state);
+}
+
 async function withMessageFile<T>(text: string, use: (file: string) => Promise<T>): Promise<T> {
   const file = join(tmpdir(), `hephaisto-runner-${process.pid}-${Date.now()}.txt`);
   writeFileSync(file, text);
@@ -418,16 +505,23 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       problems.push(`${ref}: ${d.skip}`);
       continue;
     }
-    log(`starting an agent for ${ref} in ${d.path}${cfg.dryRun ? ' (dry run)' : ''}`);
+    let asked: AgentMessage[] = [];
+    try {
+      asked = pendingMessages(agentMessages(await commentsOf(d.item.repository, d.item.number), work.reviewer), state.messages?.[ref.toLowerCase()] ?? []);
+    } catch (e) {
+      problems.push(`${ref}: its messages could not be read, so it starts without them: ${(e as Error).message.split('\n')[0]}`);
+    }
+    log(`starting an agent for ${ref} in ${d.path}${asked.length ? ` with ${asked.length} message(s)` : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;
     try {
-      await withMessageFile(startPrompt(d.item, work.reviewer), (file) =>
+      await withMessageFile(startPrompt(d.item, work.reviewer, asked), (file) =>
         run(
           'agent-deck',
           ['launch', '-t', ref, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
           { timeout: 180_000 },
         ),
       );
+      if (asked.length) markHanded(state, ref, asked);
       if (d.item.auto) await hephaisto(cfg, token, 'POST', '/api/runner/started', { itemId: d.item.itemId });
     } catch (e) {
       problems.push(`${ref}: the agent could not be started: ${(e as Error).message.split('\n')[0]}`);
@@ -455,6 +549,29 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     reports.push(report);
     if (s.status === 'error') report.note = `the session ended in an error; agent-deck remove ${s.id} lets the runner start the issue again`;
     if (!issue) continue;
+    // A message from the planner first: it is a person asking now, a review can wait a turn.
+    let handed = false;
+    const ref = `${issue.repository}#${issue.number}`;
+    try {
+      const pending = pendingMessages(agentMessages(await commentsOf(issue.repository, issue.number), work.reviewer), state.messages?.[ref.toLowerCase()] ?? []);
+      if (pending.length && !canTakeMessage(s.status)) {
+        report.note = `${pending.length} message(s) from the planner wait for the agent's turn to end (${s.status})`;
+        handed = true;
+      } else if (pending.length) {
+        log(`handing ${pending.length} message(s) from the planner to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+        handed = true;
+        if (!cfg.dryRun) {
+          // Recorded even when unconfirmed, as a review is: a retry would type into the pane again.
+          const sent = await withMessageFile(messageText(ref, pending), (file) =>
+            run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
+          );
+          if (sent.stderr.trim()) report.note = `a message from the planner was sent, but agent-deck could not confirm it arrived: look at the session`;
+          markHanded(state, ref, pending);
+        }
+      }
+    } catch (e) {
+      log(`${s.title}: its messages could not be read: ${(e as Error).message.split('\n')[0]}`);
+    }
     try {
       if (!prsByRepo.has(issue.repository)) prsByRepo.set(issue.repository, await pullRequests(issue.repository));
       const prs = findPullRequests([...prsByRepo.get(issue.repository)!, ...(await mentioning(issue.repository, issue.number))], issue.repository, issue.number);
@@ -466,8 +583,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       const open = prs.filter((p) => p.state === 'OPEN');
       if (open.length > 1) report.note = `follows ${open.length} open pull requests: ${open.map((p) => `${p.repository.split('/')[1]}#${p.number}`).join(', ')}`;
 
-      // At most one review is handed on per pass: after it the agent works, and the next one waits for its turn to end.
-      let handed = false;
+      // At most one hand-off per pass: after it the agent works, and the next one waits for its turn to end.
       for (const pr of shown.state === 'OPEN' ? open : [shown]) {
         const ours = ourReviews(await reviewsOf(pr.repository, pr.number), work.reviewer);
         if (pr === shown) report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };

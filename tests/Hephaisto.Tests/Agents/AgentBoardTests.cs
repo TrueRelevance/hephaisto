@@ -44,6 +44,41 @@ public class AgentBoardTests
     }
 
     [Fact]
+    public async Task A_message_for_the_agent_is_posted_before_the_label_and_on_an_issue_with_an_agent_it_is_all_that_happens()
+    {
+        var (planner, github, _, audit, _, options) = PlannerServiceTests.Parts(true, [], triage: false);
+        options.Agents.Enabled = true;
+        options.Agents.Logins.Add("Flou21");
+        await planner.ReadAsync(false, Ct);
+        github.Calls.Clear();
+
+        var handed = await planner.SetAgentAsync("PVTI_431", true, "flo", Ct, message: "  add a section with the last two days  ");
+
+        handed.Outcome.Should().Be(PlannerActionOutcome.Done, handed.Message);
+        handed.Message.Should().StartWith("handed to an agent with a message");
+        github.Calls.Should().StartWith(["comment acme/api#431", "label acme/api#431 agent"], "the runner must find the message when it sees the label");
+        github.Comments.Single().Comment.Body.Should().Be(
+            "<!-- hephaisto:agent-message from=flo relayed=false -->\nadd a section with the last two days\n\n<sub>For the coding agent on this issue: written by flo in Hephaisto's planner.</sub>");
+        PlannerComment.TryRead(github.Comments.Single().Comment.Body, out _, out _).Should().BeFalse("a replan never takes a message for the agent as a person's answer");
+
+        github.Calls.Clear();
+        var again = await planner.SetAgentAsync("PVTI_431", true, "flo", Ct, message: "and fix the review");
+
+        again.Message.Should().StartWith("a message for the agent posted");
+        github.Calls.Should().Equal("comment acme/api#431");
+        audit.Rows.Last().Type.Should().Be(PlannerService.AuditAgent);
+
+        github.Calls.Clear();
+        (await planner.SetAgentAsync("PVTI_431", true, "flo", Ct, message: new string('x', PlannerService.MaxComment + 1))).Outcome.Should().Be(PlannerActionOutcome.NotFound);
+        github.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_message_relayed_through_mcp_says_so_in_its_marker_and_signature() =>
+        PlannerComment.AgentMessage("fix it", "flo", relayed: true).Should().Be(
+            "<!-- hephaisto:agent-message from=flo relayed=true -->\nfix it\n\n<sub>For the coding agent on this issue: relayed by an agent through Hephaisto, for flo.</sub>");
+
+    [Fact]
     public async Task With_agents_off_nothing_is_handed_over_and_github_is_not_asked()
     {
         var (planner, github, _, _) = PlannerServiceTests.Build();

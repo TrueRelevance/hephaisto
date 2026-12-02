@@ -39,6 +39,8 @@ close the github issue as done	close_planner_issue
 comment on a github issue	comment_on_planner_issue
 ask claude to analyse the github issue again	analyse_planner_issue
 retry the analysis of an issue	analyse_planner_issue
+tell the coding agent on the issue to fix the review comments	message_planner_agent
+hand this github issue to an agent with a request	message_planner_agent
 fields and options for a new github issue	lookup_planner_fields
 read the github issue on the planning board	get_planner_issue
 verdicts of the weekly review	get_weekly_review

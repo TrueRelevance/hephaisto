@@ -1372,7 +1372,8 @@ else
                                          OnSchedule="when => PlanLaterAsync(detailId, when, thenNext: false)"
                                          IssueLink="Service.DetailHrefFor" />
                         <PlannerCommentsPanel Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number"
-                                              Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated" />
+                                              Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated"
+                                              ItemId="@detailShown.Item.ItemId" AgentsOn="AgentsOn" WithAgent="WithAgent(detailShown.Item)" />
                     </div>
                     <PlannerClaudePanel Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number"
                                         Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />

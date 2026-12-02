@@ -52,6 +52,10 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   Ready issue labelled `agent-ready` is handed over unasked, up to `maxActive`. A runner is known
   by its GitHub token, which Hephaisto checks with GitHub and never keeps; nothing in the
   cluster reaches the machine.
+  **A message for the agent** (rc4): in an issue's details, *send to the agent* (or *hand to an
+  agent with this*) posts what is written in the comment box as a comment with the agent-message
+  marker; the runner hands it to the issue's session once - in its first message, or when its
+  turn is over - before any review. MCP: `message_planner_agent`, approver role, marked as relayed.
 
 ## v0.15.0 — unreleased
 

@@ -60,6 +60,7 @@ public static class McpCatalogue
         ("close_planner_issue", Write),
         ("comment_on_planner_issue", Write),
         ("analyse_planner_issue", Approver),
+        ("message_planner_agent", Approver),
         ("get_weekly_review", Reader),
         ("get_status", Reader),
         ("lookup_incident_filters", Reader),

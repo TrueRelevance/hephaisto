@@ -73,7 +73,8 @@ public sealed record PlannerDayRequest(string? Day, string? DecidedBy);
 public sealed record PlannerActiveRequest(bool Active, string? DecidedBy);
 
 /// <param name="On">True to hand the item to a coding agent (its label, In progress), false to take it back.</param>
-public sealed record PlannerAgentRequest(bool On, string? DecidedBy);
+/// <param name="Message">With <c>On</c>: what the agent is asked, handed to its session by the runner (v0.16.0).</param>
+public sealed record PlannerAgentRequest(bool On, string? DecidedBy, string? Message = null);
 
 public sealed record PlannerAssigneeRequest(string? Login, bool Assign, string? DecidedBy);
 
@@ -169,7 +170,7 @@ public static class PlannerEndpoints
             .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
 
         item.MapPost("/agent", (string itemId, PlannerAgentRequest body, HttpContext http, PlannerService planner, CancellationToken ct) =>
-                ActAsync(itemId, body.DecidedBy, http, actor => planner.SetAgentAsync(itemId, body.On, actor, ct)))
+                ActAsync(itemId, body.DecidedBy, http, actor => planner.SetAgentAsync(itemId, body.On, actor, ct, message: body.Message)))
             .WithName("SetPlannerAgent")
             .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
 

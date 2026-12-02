@@ -463,7 +463,13 @@ public sealed class PlannerService(
     /// or the label off and - only from In progress - back to Ready. The runner on the developer
     /// machine reads the label and starts the agent; nothing here starts anything.
     /// </summary>
-    public Task<PlannerActionResult> SetAgentAsync(string itemId, bool on, string actor, CancellationToken ct, AuditOrigin? origin = null) =>
+    /// <param name="message">
+    /// What the agent is asked (on only): posted first, as a comment of the agent's account with
+    /// <see cref="PlannerComment.AgentMessage"/>'s marker, which the runner hands to the session
+    /// once - in its first message when it starts one, or when its turn is over when one runs. On
+    /// an issue that is with an agent already, sending the message is all this changes.
+    /// </param>
+    public Task<PlannerActionResult> SetAgentAsync(string itemId, bool on, string actor, CancellationToken ct, AuditOrigin? origin = null, string? message = null) =>
         ActAsync(itemId, actor, origin, ct, async (client, board, entry) =>
         {
             var agents = options.CurrentValue.Agents;
@@ -474,6 +480,30 @@ public sealed class PlannerService(
             }
 
             var item = entry.Item;
+            var text = on ? message?.Trim() : null;
+
+            if (text is { Length: > MaxComment })
+            {
+                return (PlannerActionOutcome.NotFound, $"a message holds at most {MaxComment} characters", null);
+            }
+
+            var sent = string.Empty;
+
+            if (!string.IsNullOrEmpty(text))
+            {
+                await AuditAsync(AuditAgent, actor, $"{item.Reference}: a message for the agent", item, new { agent = true, message = text.Length }, ct, origin).ConfigureAwait(false);
+
+                var posted = await client.CreateCommentAsync(item.Repository, item.Number, PlannerComment.AgentMessage(text, actor, relayed: origin is not null), ct).ConfigureAwait(false);
+
+                if (!posted.Ok)
+                {
+                    return (PlannerActionOutcome.Refused, $"the message could not be posted: {posted.Describe()}", null);
+                }
+
+                item = item with { Comments = item.Comments + 1 };
+                sent = " with a message";
+            }
+
             var name = agents.Label.Trim();
             var label = item.Labels.FirstOrDefault(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
 
@@ -507,10 +537,12 @@ public sealed class PlannerService(
                     : (PlannerActionOutcome.Done, "taken back from the agent" + Moved(moved), ready);
             }
 
-            await AuditAsync(AuditAgent, actor, $"{item.Reference}: handed to an agent", item, new { agent = true }, ct, origin).ConfigureAwait(false);
+            var already = label is not null;
 
-            if (label is null)
+            if (!already)
             {
+                await AuditAsync(AuditAgent, actor, $"{item.Reference}: handed to an agent", item, new { agent = true }, ct, origin).ConfigureAwait(false);
+
                 var added = await client.AddLabelAsync(item.Repository, item.Number, name, ct).ConfigureAwait(false);
 
                 if (!added.Ok)
@@ -521,11 +553,12 @@ public sealed class PlannerService(
                 item = item with { Labels = [.. item.Labels, new BoardLabel(name, clock.UtcNow)] };
             }
 
+            var what = already && sent.Length > 0 ? "a message for the agent posted" : "handed to an agent" + sent;
             var (refused, started, stageMoved) = await StageAsync(client, board, item, BoardStage.InProgress, forwardOnly: true, ct).ConfigureAwait(false);
 
             return refused is not null
-                ? (PlannerActionOutcome.Refused, $"handed to an agent, and the Status was not set: {refused}", started)
-                : (PlannerActionOutcome.Done, "handed to an agent" + Moved(stageMoved), started);
+                ? (PlannerActionOutcome.Refused, $"{what}, and the Status was not set: {refused}", started)
+                : (PlannerActionOutcome.Done, what + Moved(stageMoved), started);
         });
 
     public Task<PlannerActionResult> AssignAsync(string itemId, string login, bool assign, string actor, CancellationToken ct, AuditOrigin? origin = null) =>

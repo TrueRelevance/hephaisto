@@ -123,6 +123,17 @@ public sealed class McpPlannerTools(McpPlanner planner)
         CancellationToken cancellationToken = default) =>
         McpAnswer.Of(await planner.AnalyseAsync(Caller(user), issue, onBehalfOf, cancellationToken).ConfigureAwait(false));
 
+    [McpServerTool(Name = "message_planner_agent", Title = "Message the coding agent on a planner issue", Destructive = false, Idempotent = false, OpenWorld = true)]
+    [Authorize(Policy = McpExtensions.ApprovePolicy)]
+    [Description("Send a message to the coding agent working on a GitHub issue of the planning board, or hand the issue to a coding agent with it as the request: the planner's \"send to the agent\" / \"hand to an agent\". The runner on the developer machine delivers it to the issue's agent-deck session once, when the agent's turn is over, or starts a session with it. Use it to ask the agent for more work, a fix or a change on its issue. Needs the approver role. Posted on the issue by Hephaisto's GitHub account, marked as relayed by an agent; written to the audit trail as this token.")]
+    public async Task<string> MessagePlannerAgentAsync(
+        ClaimsPrincipal user,
+        [Description(IssueHelp)] string issue,
+        [Description("The message for the agent, markdown: what it should do.")] string text,
+        [Description(OnBehalfOfHelp)] string? onBehalfOf = null,
+        CancellationToken cancellationToken = default) =>
+        McpAnswer.Of(await planner.MessageAgentAsync(Caller(user), issue, text, onBehalfOf, cancellationToken).ConfigureAwait(false));
+
     private static McpCaller Caller(ClaimsPrincipal user) =>
         McpCaller.From(user) ?? throw new McpException("This request did not come through the MCP endpoint's authentication.");
 }

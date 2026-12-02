@@ -10,9 +10,12 @@ Every `intervalSeconds` it
    and, with `github.agents.autoStart`, Ready issues labelled `agent-ready`;
 2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto-agents` for each issue
    that has none, in the repository's checkout - one agent per repository at a time;
-3. finds each session's pull request (the one whose description says `Closes owner/repo#n`) and,
+3. hands each session the messages sent to its agent from the planner (comments of Hephaisto's
+   account with the agent-message marker) that it has not handed on yet - once, when the agent's
+   turn is over, or in the first message of a session it starts;
+4. finds each session's pull request (the one whose description says `Closes owner/repo#n`) and,
    when the agent's turn is over, hands it the newest review Hephaisto posted there - once;
-4. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
+5. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
 
 It never merges, never pushes and never closes anything. Each agent is told the same: a person
 merges.

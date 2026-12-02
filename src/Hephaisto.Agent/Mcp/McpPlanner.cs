@@ -464,6 +464,33 @@ public sealed partial class McpPlanner(
             "Posted by Hephaisto's GitHub account and signed as relayed by an agent. A replan does not take it as a person's answer: that is a comment in the console, or the person's own on GitHub.");
     }
 
+    /// <summary>
+    /// The planner's "send to the agent" (v0.16.0): a message for the coding agent on the
+    /// developer machine, handed to its session once by the runner; an issue not yet with an
+    /// agent is handed over with it. Approver role, as in the console: the agent works on its own.
+    /// </summary>
+    public async Task<PlannerWriteResult> MessageAgentAsync(McpCaller caller, string issue, string? text, string? onBehalfOf, CancellationToken ct)
+    {
+        var (actor, origin) = McpIncidentActions.Authorise(caller, onBehalfOf, approver: true, claimRequired: false, "Sending a message to a coding agent", http.HttpContext);
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new McpException("Give the message for the agent.");
+        }
+
+        var item = Resolve(await BoardAsync(refresh: false, ct).ConfigureAwait(false), issue, openOnly: true);
+        var result = await planner.SetAgentAsync(item.ItemId, true, actor, ct, origin, text).ConfigureAwait(false);
+
+        if (result.Outcome != PlannerActionOutcome.Done)
+        {
+            throw new McpException($"The message was not sent ({result.Outcome}): {result.Message}.");
+        }
+
+        return Answer([result.Message], null, actor, origin, item.ItemId,
+            "The runner on the developer machine hands it to the issue's agent session once, when the session's turn is over, or starts a session with it. "
+            + "The agent is told it was relayed by an agent. /agents in the console shows the session.");
+    }
+
     public async Task<PlannerWriteResult> AnalyseAsync(McpCaller caller, string issue, string? onBehalfOf, CancellationToken ct)
     {
         var (actor, origin) = McpIncidentActions.Authorise(caller, onBehalfOf, approver: true, claimRequired: false, "Asking Claude for an analysis", http.HttpContext);

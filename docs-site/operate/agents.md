@@ -23,6 +23,16 @@ and moves its Status to In progress; **take back from the agent** takes the labe
 In progress, moves it back to Ready. The label is the record: putting it on by hand on GitHub
 does the same.
 
+**A message for the agent** (rc4): in an issue's details, what is written in the comment box
+can go to the agent instead of being a comment - **send to the agent** on an issue that is with
+one, **hand to an agent with this** on one that is not (it is handed over as above). It is
+posted by Hephaisto's account as a comment that begins with
+`<!-- hephaisto:agent-message from=<name> relayed=false -->`; the runner believes such a comment
+only from that account, like a review, and hands it to the session once. The MCP tool
+`message_planner_agent` (approver role) does the same, marked `relayed=true`, and the agent is
+told an agent relayed it. A message is not a planner comment: a replan never takes it as a
+person's answer.
+
 With `autoStart`, a person can also say in advance that an agent may take an issue: a **Ready**
 issue that carries `agent-ready` is handed over unasked, while fewer than `maxActive` issues are
 with an agent, highest priority first. The runner reports the start, and Hephaisto puts the
@@ -34,12 +44,15 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    none - only where the repository is checked out on the machine, and one agent per repository
    at a time (`~/dev` holds one checkout per repository). The agent is told to branch, implement,
    verify, and open ONE pull request ready for review that says `Closes owner/repo#n` - and never
-   to merge.
+   to merge. Messages for the agent already on the issue are part of that first message.
 2. **Hands on reviews.** It finds the session's pull request by its closing keyword, reads
    Hephaisto's reviews of it (account and marker, as Hephaisto reads them), and when the agent's
    turn is over sends it the newest one it has not handed on - unless it is an approval. The
    agent answers on GitHub and pushes; the push is reviewed again, until the reviewer's last round.
-3. **Reports** every session of its group - status, pull request, reviews, what it waits for.
+3. **Hands on messages.** Before the reviews: every message for the agent on the issue it has
+   not handed on yet, all in one, when the agent's turn is over. What was handed on is kept per
+   issue in `~/.config/hephaisto-runner/state.json`, so a session started again is not told twice.
+4. **Reports** every session of its group - status, pull request, reviews, what it waits for.
 
 ## Configuration
 

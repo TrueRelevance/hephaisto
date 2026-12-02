@@ -21,6 +21,10 @@
     issue - /approve, /reject, /replan - are buttons here, through the same doors the console's
     code-fix page and the API use. A replan takes what was written in the box with it, as the
     answer: it is posted first, and passed on to the new plan as this person's.
+
+    With coding agents on (v0.16.0), what is written in the box can go to the agent instead: as
+    a comment with the agent-message marker, which the runner on the developer machine hands to
+    the issue's session once. On an issue that is not with an agent yet, that hands it over too.
 *@
 
 <section class="hp-planner-comments" data-testid="planner-comments" data-reference="@Reference">
@@ -76,6 +80,12 @@
         <div class="hp-planner-ids">
             <button type="button" class="hp-submit" data-testid="planner-comment-post" title="@LockedBecause"
                     disabled="@(_posting || Locked || string.IsNullOrWhiteSpace(_draft))" @onclick="PostAsync">post comment</button>
+            @if (AgentsOn && ItemId is not null)
+            {
+                <button type="button" data-testid="planner-agent-message"
+                        title="@(WithAgent ? "the runner hands it to the agent's session once its turn is over" : "hands the issue to a coding agent; the runner starts it with this as its request")"
+                        disabled="@(_posting || Locked || string.IsNullOrWhiteSpace(_draft))" @onclick="SendToAgentAsync">@(WithAgent ? "send to the agent" : "hand to an agent with this")</button>
+            }
             @if (_work is { Attempt: { } current } && _work.Item.State == WorkItemState.Taken)
             {
                 var waiting = current.State == CodeFixState.PlanReady;
@@ -118,6 +128,18 @@
     /// <summary>Signed in through OIDC: what deciding a plan in Pr mode asks for.</summary>
     [Parameter]
     public bool Authenticated { get; set; }
+
+    /// <summary>The board item, for handing the issue to a coding agent; null hides that button.</summary>
+    [Parameter]
+    public string? ItemId { get; set; }
+
+    /// <summary>Coding agents are on for this install.</summary>
+    [Parameter]
+    public bool AgentsOn { get; set; }
+
+    /// <summary>The issue carries the agents' label already.</summary>
+    [Parameter]
+    public bool WithAgent { get; set; }
 
     private WorkItemWithAttempt? _work;
 
@@ -183,6 +205,36 @@
                 _draft = string.Empty;
                 _comments = [.. _comments ?? [], comment];
             }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        _posting = false;
+    }
+
+    /// <summary>What is written in the box, for the coding agent: posted with the agent-message marker, the issue handed over if it was not.</summary>
+    private async Task SendToAgentAsync()
+    {
+        if (_posting || Locked || ItemId is null || string.IsNullOrWhiteSpace(_draft))
+        {
+            return;
+        }
+
+        _posting = true;
+
+        try
+        {
+            var result = await Service.SetAgentAsync(ItemId, true, Actor.Trim(), _cts.Token, message: _draft);
+
+            _message = (result.Outcome == PlannerActionOutcome.Done, result.Message);
+
+            if (result.Outcome == PlannerActionOutcome.Done)
+            {
+                _draft = string.Empty;
+            }
+
+            await LoadAsync();
         }
         catch (OperationCanceledException)
         {

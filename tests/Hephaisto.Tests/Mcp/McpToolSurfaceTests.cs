@@ -126,7 +126,7 @@ public sealed class McpToolSurfaceTests
         typeof(McpPlanner)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(m => m.Name)
-            .Should().BeEquivalentTo("ListAsync", "GetAsync", "FieldsAsync", "ReviewAsync", "CreateAsync", "UpdateAsync", "CloseAsync", "CommentAsync", "AnalyseAsync");
+            .Should().BeEquivalentTo("ListAsync", "GetAsync", "FieldsAsync", "ReviewAsync", "CreateAsync", "UpdateAsync", "CloseAsync", "CommentAsync", "AnalyseAsync", "MessageAgentAsync");
     }
 
     [Fact]

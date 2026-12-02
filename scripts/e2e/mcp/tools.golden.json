@@ -193,6 +193,12 @@
       "description": "Analyse a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Ask Claude button. A coder Job reads the issue and dev-context and answers with the repository's labels and one analysis comment on the issue, in a minute or two; get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token."
     },
     {
+      "name": "message_planner_agent",
+      "needs": "approver",
+      "readOnly": false,
+      "description": "Send a message to the coding agent working on a GitHub issue of the planning board, or hand the issue to a coding agent with it as the request: the planner's \"send to the agent\" / \"hand to an agent\". The runner on the developer machine delivers it to the issue's agent-deck session once, when the agent's turn is over, or starts a session with it. Use it to ask the agent for more work, a fix or a change on its issue. Needs the approver role. Posted on the issue by Hephaisto's GitHub account, marked as relayed by an agent; written to the audit trail as this token."
+    },
+    {
       "name": "get_weekly_review",
       "needs": "reader",
       "readOnly": true,

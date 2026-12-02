@@ -40,6 +40,24 @@ public static partial class PlannerComment
             ? $"{text}\n\n<sub>Relayed by an agent through Hephaisto.</sub>"
             : $"{text}\n\n<sub>Relayed by an agent through Hephaisto, for {Name(person)}.</sub>";
 
+    /// <summary>
+    /// A message for the coding agent working on the issue (v0.16.0): posted by the agent's
+    /// account with its own marker, which the runner on the developer machine looks for - in a
+    /// comment of that account only - and hands to the agent's session once. It is not a planner
+    /// comment: a replan never takes it as a person's answer. <paramref name="relayed"/> says it
+    /// came through the MCP endpoint, so the agent is told it is an agent's relay.
+    /// </summary>
+    public static string AgentMessage(string text, string person, bool relayed)
+    {
+        var name = Name(person);
+        var by = relayed ? $"relayed by an agent through Hephaisto, for {name}" : $"written by {name} in Hephaisto's planner";
+
+        return $"{AgentMessagePrefix}from={name} relayed={(relayed ? "true" : "false")} -->\n{text.TrimEnd()}\n\n<sub>For the coding agent on this issue: {by}.</sub>";
+    }
+
+    /// <summary>What begins a message for the coding agent; the runner (runner/hephaisto-runner.ts) reads the rest of the line.</summary>
+    public const string AgentMessagePrefix = "<!-- hephaisto:agent-message ";
+
     /// <summary>The person and their words, when <paramref name="body"/> is a planner comment.</summary>
     public static bool TryRead(string? body, out string person, out string text)
     {

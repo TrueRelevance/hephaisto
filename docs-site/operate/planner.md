@@ -322,7 +322,7 @@ The console's navigation shows how many verdicts wait for a person beside *revie
 ## Through the MCP endpoint
 
 With the MCP endpoint on (`mcp.enabled`, `/mcp` on port 8083), a coding agent reads and drives the planner
-with nine tools ([#307](https://github.com/TrueRelevance/hephaisto/issues/307)). An issue opened
+with ten tools ([#307](https://github.com/TrueRelevance/hephaisto/issues/307)). An issue opened
 this way is on the board, has its fields and is planned for its day when the call returns -
 one opened with `gh issue create` waits for the next board read, and for somebody to plan it.
 
@@ -336,6 +336,7 @@ one opened with `gh issue create` waits for the next board read, and for somebod
 | `close_planner_issue` | may write | close as done or not planned, after an optional comment |
 | `comment_on_planner_issue` | may write | a comment, open or closed |
 | `analyse_planner_issue` | approver | ask Claude: the planner's button, for an open issue - also to ask again after a Job failed |
+| `message_planner_agent` | approver | a message for the coding agent on an open issue, handed to its session once by the runner; hands the issue to an agent first when it is not with one |
 | `get_weekly_review` | any token | the weekly review ([#312](https://github.com/TrueRelevance/hephaisto/issues/312)): the newest run, the counts, and the verdicts - reason, evidence, confidence, suggested priority, a person's decision - by tab and repository |
 
 Each write is the planner's own click: the audit row first, written as the token (`mcp/litellm`
