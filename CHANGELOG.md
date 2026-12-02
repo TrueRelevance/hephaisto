@@ -83,6 +83,14 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   runner archives its sessions (analyses too), which frees the repository; a Done Status also
   ends the hand-over. A planning repository's issues (runner `sharedRepositories`, default
   `TrueRelevance/planning`) are not held to one agent per repository.
+  Why a hand-over looked stuck (planning#194): the planner page kept its own copy of the board
+  and replaced it only after its own row buttons. A hand-over with a message from the details
+  panel (11:34:39 UTC: label, message and Status In progress on GitHub at once) changed the
+  service's kept board, which the page never took again until a reload.
+- **The planner opens on today** (rc7): `/planner` and the navigation link show today; plan the
+  day is `/planner?view=plan` (an address with an item or a walk still opens the walk). The plan
+  walk goes **newest first** by default; the planner's own order is `every open item`
+  (`/planner?walk=all`).
 - **Analyse and plan** (rc6). The button (was *ask Claude*) now also asks for an
   **implementation plan**, its own section of the analysis comment: repositories in order (Cait
   first when a model changes), files and what changes in each, the smallest option, risks,

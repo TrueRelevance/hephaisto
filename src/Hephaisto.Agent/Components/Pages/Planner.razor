@@ -62,11 +62,11 @@ else
             <label>
                 walk through
                 <select value="@_walk" @onchange="OnWalkChanged" data-testid="planner-walk">
-                    <option value="@WalkAll">every open item</option>
-                    <option value="@WalkTop">needs a decision, then the top priorities</option>
-                    <option value="@WalkDecision">needs a decision only</option>
                     <option value="@WalkNewest">newest first</option>
                     <option value="@WalkNewestUnplanned">newest first, not planned yet</option>
+                    <option value="@WalkAll">every open item, in the planner's order</option>
+                    <option value="@WalkTop">needs a decision, then the top priorities</option>
+                    <option value="@WalkDecision">needs a decision only</option>
                 </select>
             </label>
         }
@@ -338,7 +338,7 @@ else
                 <div class="hp-stat" data-testid="planner-stat" data-stat="done"><span class="hp-stat-label">done today</span><span class="hp-stat-value">@_snapshot.ClosedToday.Count</span></div>
                 <div class="hp-stat" data-testid="planner-stat" data-stat="away"><span class="hp-stat-label">put away</span><span class="hp-stat-value">@PutAway.Count</span><span class="hp-muted">come back tomorrow</span></div>
                 <div class="hp-stat" data-testid="planner-stat" data-stat="later"><span class="hp-stat-label">later</span><span class="hp-stat-value">@Later.Count</span><span class="hp-muted">tomorrow and on</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="undecided"><span class="hp-stat-label">not decided</span><span class="hp-stat-value">@_snapshot.Entries.Count(e => e.Day == PlannerDay.Undecided)</span><span class="hp-muted"><a href="planner">go on planning</a></span></div>
+                <div class="hp-stat" data-testid="planner-stat" data-stat="undecided"><span class="hp-stat-label">not decided</span><span class="hp-stat-value">@_snapshot.Entries.Count(e => e.Day == PlannerDay.Undecided)</span><span class="hp-muted"><a href="planner?view=plan">go on planning</a></span></div>
             </div>
 
             @DetailSection(board, "planner?view=today")
@@ -382,7 +382,7 @@ else
                 <h2>for today <span class="hp-count">@PlannedToday.Count</span></h2>
                 @if (PlannedToday.Count == 0)
                 {
-                    <p class="hp-empty" data-testid="planner-today-empty">Nothing is planned for today yet. <a href="planner">Plan the day</a>, or pick items from <a href="planner?view=all">all open</a>.</p>
+                    <p class="hp-empty" data-testid="planner-today-empty">Nothing is planned for today yet. <a href="planner?view=plan">Plan the day</a>, or pick items from <a href="planner?view=all">all open</a>.</p>
                 }
                 else
                 {
@@ -973,7 +973,8 @@ else
     private (bool Ok, string Text)? _message;
     private DateTimeOffset _now = DateTimeOffset.UtcNow;
 
-    private string _walk = WalkAll;
+    // Newest first unless the address says otherwise (rc7): what came in since the last look.
+    private string _walk = WalkNewest;
 
     /// <summary>Shown unless the person put it away; the choice holds from issue to issue.</summary>
     private bool _showDescription = true;
@@ -1029,7 +1030,16 @@ else
             ? picked
             : _snapshot.NewIssueRepositories.FirstOrDefault();
 
-    private string ViewName => View is ViewToday or ViewAll or ViewNew or ViewSearch or ViewBoard ? View : ViewPlan;
+    /// <summary>
+    /// The view the address names. Without one it is today (rc7: the owner's first look is the
+    /// day's work); an address that names an item or a walk is the plan walk, as it always was.
+    /// </summary>
+    private string ViewName => View switch
+    {
+        ViewToday or ViewAll or ViewNew or ViewSearch or ViewBoard or ViewPlan => View,
+        _ when !string.IsNullOrEmpty(Item) || !string.IsNullOrEmpty(WalkParameter) => ViewPlan,
+        _ => ViewToday,
+    };
 
     /// <summary>A column of the board view: a Status option by its place, or the items with no Status (index -1).</summary>
     private sealed record Column(string Name, int Index, IReadOnlyList<BoardItem> Items, string? Note = null);
@@ -1303,7 +1313,7 @@ else
         _message = null;
     }
 
-    private void Go(string view) => Nav.NavigateTo(view == ViewPlan ? "planner" : $"planner?view={view}");
+    private void Go(string view) => Nav.NavigateTo(view == ViewToday ? "planner" : $"planner?view={view}");
 
     private void OnWalkChanged(ChangeEventArgs e)
     {
@@ -1319,7 +1329,7 @@ else
         }
     }
 
-    private static string WalkOf(string? value) => Walks.FirstOrDefault(w => w == value) ?? WalkAll;
+    private static string WalkOf(string? value) => Walks.FirstOrDefault(w => w == value) ?? WalkNewest;
 
     private static bool Newest(string walk) => walk is WalkNewest or WalkNewestUnplanned;
 

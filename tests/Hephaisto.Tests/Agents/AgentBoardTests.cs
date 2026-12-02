@@ -109,6 +109,30 @@ public class AgentBoardTests
     }
 
     [Fact]
+    public async Task A_hand_over_from_any_panel_is_in_the_kept_board_at_once_and_says_so_to_every_open_page()
+    {
+        // planning#194 (2026-12-02): handed over with a message from the details panel at 11:34,
+        // which changed the kept board but not the page's own copy of it - the card said "hand to
+        // an agent" until a reload. The page now listens for Changed and takes Kept.
+        var (planner, _, _, _, _, options) = PlannerServiceTests.Parts(true, [], triage: false);
+        options.Agents.Enabled = true;
+        options.Agents.Logins.Add("Flou21");
+        await planner.ReadAsync(false, Ct);
+        var told = 0;
+        planner.Changed += () => told++;
+
+        await planner.SetAgentAsync("PVTI_431", true, "flo", Ct, message: "start with the export");
+
+        told.Should().Be(1);
+        planner.Kept!.Entry("PVTI_431")!.Item.Labels.Select(l => l.Name).Should().Contain("agent");
+
+        await planner.SetAgentAsync("PVTI_431", false, "flo", Ct);
+
+        told.Should().Be(2);
+        planner.Kept!.Entry("PVTI_431")!.Item.Labels.Select(l => l.Name).Should().NotContain("agent");
+    }
+
+    [Fact]
     public async Task A_closed_issue_is_finished_work_whose_sessions_the_runner_archives()
     {
         var (planner, _, _, _, _, options) = PlannerServiceTests.Parts(true, [], triage: false);

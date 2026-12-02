@@ -16,6 +16,9 @@ it does by itself: every write is one click of a person who holds the console's 
 
 ## Three views of one board, and a new issue
 
+`/planner` opens on **today** (since v0.16.0-rc7); *plan the day* is `/planner?view=plan`, and an
+address that names an item or a walk opens the walk as before.
+
 **Plan the day.** One issue: why it is here, what its author wrote, the facts a person decides by,
 and a button for everything that can be done about it. *Today*, *not today* and closing go on to
 the next issue; a closed issue's card is one step back and says what was done. Beside it the day
@@ -107,11 +110,11 @@ walked by repository and number.
 
 | Walk | Holds | Order |
 |---|---|---|
-| every open item | all open issues | the planner's, as above |
+| newest first (the default since rc7) | all open issues | by when the issue was opened, the newest first |
+| newest first, not planned yet | those with neither `today` nor `not today` | the same |
+| every open item | all open issues | the planner's, as above (`/planner?walk=all`) |
 | needs a decision, then the top priorities | those with a reason, and the two highest priorities | the planner's |
 | needs a decision only | those with a reason | the planner's |
-| newest first | all open issues | by when the issue was opened, the newest first |
-| newest first, not planned yet | those with neither `today` nor `not today` | the same |
 
 A newest walk begins at the newest issue whenever it is chosen; the others stay on the issue in
 front of the person. `/planner?walk=newest` (or `newest-unplanned`) opens the page on it.

@@ -181,6 +181,10 @@ test.describe('planner', () => {
 
     if (off === 1) {
       await expect(page.getByTestId('planner-off')).toContainText('github.planner.enabled');
+    } else {
+      // Without a view the planner opens on today (rc7); planning the day is a click away.
+      await expect(page.getByTestId('planner-view-today')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('planner-view-plan')).toHaveAttribute('aria-pressed', 'false');
     }
   });
 
@@ -208,7 +212,8 @@ test.describe('planner', () => {
       const board = await planner(page.request, true);
       const walked = board.items.slice(0, 12);
 
-      await open(page, '/planner');
+      // The planner's own order is a walk to choose (rc7): newest first is the default.
+      await open(page, '/planner?walk=all');
       await expect(page.getByTestId('planner-refresh')).toBeEnabled();
       await page.getByTestId('planner-refresh').click();
 
@@ -235,9 +240,12 @@ test.describe('planner', () => {
       const unplanned = newest.filter(i => i.day === 'Undecided');
       expect(newest.length, 'a board to walk').toBeGreaterThan(2);
 
-      await open(page, '/planner');
+      // Planning the day walks newest first unless another walk is chosen (rc7).
+      await open(page, '/planner?view=plan');
       const card = page.getByTestId('planner-item');
       await expect(card.getByTestId('planner-day').first()).toBeEnabled();
+      await expect(page.getByTestId('planner-walk')).toHaveValue('newest');
+      await expect(card).toHaveAttribute('data-reference', ref(newest[0]));
 
       // Over the circuit: the choice is heard once the newest issue is in front of the person.
       await settle(async () => {
@@ -1202,7 +1210,7 @@ test.describe('planner', () => {
       const page = await context.newPage();
 
       try {
-        await open(page, '/planner');
+        await open(page, '/planner?view=plan');
 
         test.skip(await page.getByTestId('planner-actor').evaluate(e => e.tagName !== 'INPUT'), 'PRECONDITION: somebody is signed in, so there is no name to leave out');
 

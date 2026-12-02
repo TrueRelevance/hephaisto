@@ -686,7 +686,8 @@ minutes - so a red live run is read request by request before it is believed.
   `AgentWork.Finished` names issues closed or in Done in the last 14 days and not being
   verified; the runner archives their sessions (analyses too). A Done Status leaves an open
   labelled issue out of the work. Runner config `sharedRepositories` (default
-  TrueRelevance/planning) is exempt from one agent per repository.
+  TrueRelevance/planning) is exempt from one agent per repository. `/planner` without a view is
+  today (an `item` or `walk` parameter means the walk); the walk's default is `newest`.
 - **The analysis carries an implementation plan (rc6).** `RunnerAnalysis.Plan` -> `TriageNote.Plan`
   -> the comment's `#### Implementation plan` (a limited Job's says *None*). The button is
   *analyse and plan*. A coding agent starts from it: the runner's `startPrompt` says so, and a
