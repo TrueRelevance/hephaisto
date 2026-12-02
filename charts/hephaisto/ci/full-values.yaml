@@ -249,7 +249,7 @@ github:
       maxActive: 2
   pullRequestReview:
     enabled: true
-    repositories: [acme/shop]
+    repositories: [acme/shop, octo/*]
     pollInterval: "00:02:00"
     maxCostUsd: 3
     maxTurns: 60
@@ -257,6 +257,7 @@ github:
     maxConcurrentJobs: 2
     maxReviewsPerPullRequest: 5
     settleFor: "00:05:00"
+    quietFor: "14.00:00:00"
     readyLabel: ready-for-review
     includeDrafts: false
     skipAuthors: ["renovate[bot]"]

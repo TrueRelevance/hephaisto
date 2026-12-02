@@ -18,7 +18,11 @@ means it was reviewed already.
 
 1. Every `pollInterval` (two minutes) Hephaisto lists the open pull requests of each repository
    in `github.pullRequestReview.repositories`, and reads the reviews of each whose head it has not
-   seen reviewed.
+   seen reviewed. An entry `owner/*` stands for every repository of the owner that is not
+   archived: its open pull requests are ONE GraphQL search (a page per hundred), not a list per
+   repository - with a hundred repositories, a list each on every poll would be more than the
+   token's 5,000 requests an hour. A pull request nothing happened on for `quietFor` is skipped -
+   no review, no read, its labels left alone - until it moves again.
 2. A head without a review of Hephaisto's gets a **read-only coder Job** (phase `pr-review`): the
    `prepare` container clones the repository, fetches the pull request's head and base by commit,
    checks the head out and writes the diff against the merge base; the `coder` container runs
@@ -65,7 +69,7 @@ github:
   pullRequestReview:
     enabled: true
     repositories:
-      - TrueRelevance/CaitMatchingService
+      - TrueRelevance/*        # every repository that is not archived; or owner/repo, one by one
     pollInterval: "00:02:00"
     maxCostUsd: 3            # one review
     maxTurns: 60
@@ -73,6 +77,7 @@ github:
     maxConcurrentJobs: 2
     maxReviewsPerPullRequest: 5
     settleFor: "00:05:00"     # quiet this long before a head is reviewed
+    quietFor: "14.00:00:00"   # skipped when nothing happened for this long; "00:00:00" (default): off
     readyLabel: ready-for-review
     includeDrafts: false
     skipAuthors: [renovate[bot]]

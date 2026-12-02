@@ -781,6 +781,13 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   `GitHubClientTests.Nothing_but_the_planner_calls_what_closes_or_takes_away` (owner's decision,
   2026-12-01). Approvals are still posted as comments (`approve: false`), so the label is the
   only way GitHub shows what is ready.
+- **`owner/*` is a search, not a list** (rc4): `SearchOpenPullRequestsAsync` / `SearchFinishedPullRequestsAsync`
+  are GraphQL searches (`org:<owner> is:pr ... archived:false`), a point of the GraphQL budget per
+  hundred, because a REST list per repository on every poll does not fit 5,000 requests an hour
+  for an organisation. GraphQL names an app `slug`, REST `slug[bot]`: `FoundPullRequest` appends
+  `[bot]` so `SkipAuthors` and every login comparison stay REST's. An `owner/repo` beside its
+  `owner/*` is covered (`SingleRepositories`). `QuietFor` skips a pull request before its reviews
+  are read and leaves its labels alone - a ready pull request keeps its label while it waits.
 - **The `prepare` container clones the repository FULLY, never blobless**: the `coder` container
   has no GitHub token, so a blob it needs later cannot be fetched. Head and base are fetched by
   sha, then by `refs/pull/<n>/head`. Comments are held to the diff's new-side lines by the hunk

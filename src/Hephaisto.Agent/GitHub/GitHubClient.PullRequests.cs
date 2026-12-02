@@ -24,6 +24,9 @@ public sealed record GitHubOpenPullRequest(
     DateTimeOffset? ClosedAt = null,
     DateTimeOffset? MergedAt = null);
 
+/// <summary>An open or finished pull request found by a search over an owner's repositories (v0.16.0-rc4), with the repository it is in.</summary>
+public sealed record GitHubFoundPullRequest(string Repository, GitHubOpenPullRequest PullRequest);
+
 /// <summary>One review on a pull request.</summary>
 /// <param name="State"><c>APPROVED</c>, <c>CHANGES_REQUESTED</c>, <c>COMMENTED</c>, <c>DISMISSED</c> or <c>PENDING</c>.</param>
 /// <param name="CommitId">The head the review was given on.</param>
@@ -72,6 +75,132 @@ public sealed partial class GitHubClient
             null,
             (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
             ct);
+
+    /// <summary>Ten pages of a hundred: GitHub's search answers a thousand results at most.</summary>
+    public const int MaxSearchPages = 10;
+
+    private const string PullRequestSearchQuery = """
+        query($q: String!, $after: String) {
+          search(query: $q, type: ISSUE, first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              ... on PullRequest {
+                number id title body url isDraft createdAt updatedAt closedAt mergedAt
+                author { __typename login ... on User { databaseId } ... on Bot { databaseId } }
+                repository { nameWithOwner }
+                baseRefName baseRefOid headRefName headRefOid
+                headRepository { nameWithOwner }
+                labels(first: 20) { nodes { name } }
+              }
+            }
+          }
+        }
+        """;
+
+    public Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchOpenPullRequestsAsync(string owner, CancellationToken ct) =>
+        SearchPullRequestsAsync($"org:{owner} is:pr is:open archived:false sort:updated-desc", MaxSearchPages, ct);
+
+    public Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchFinishedPullRequestsAsync(string owner, DateTimeOffset since, CancellationToken ct) =>
+        SearchPullRequestsAsync(
+            $"org:{owner} is:pr is:closed archived:false closed:>={since.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} sort:updated-desc", 1, ct);
+
+    /// <summary>
+    /// One GraphQL search per page of a hundred - a point of the GraphQL budget each - where the
+    /// REST list costs a request per repository. GraphQL answers what a list of a repository's
+    /// pull requests does: the head and base commits included, so nothing is read again.
+    /// </summary>
+    private async Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchPullRequestsAsync(string q, int maxPages, CancellationToken ct)
+    {
+        var found = new List<GitHubFoundPullRequest>();
+        string? after = null;
+
+        for (var page = 0; page < maxPages; page++)
+        {
+            var answer = await GraphQlAsync(PullRequestSearchQuery, new { q, after }, SearchPage, strict: false, ct).ConfigureAwait(false);
+
+            if (!answer.Ok)
+            {
+                return new(answer.Outcome, null, answer.Detail, RetryAt: answer.RetryAt);
+            }
+
+            found.AddRange(answer.Value!.Found);
+
+            if (answer.Value.Next is null)
+            {
+                break;
+            }
+
+            after = answer.Value.Next;
+        }
+
+        return new(GitHubOutcome.Ok, found);
+    }
+
+    private sealed record SearchAnswer(IReadOnlyList<GitHubFoundPullRequest> Found, string? Next);
+
+    private static SearchAnswer? SearchPage(JsonElement data)
+    {
+        if (!data.TryGetProperty("search", out var search) || search.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var found = new List<GitHubFoundPullRequest>();
+
+        if (search.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array)
+        {
+            // An issue in the answer is an empty object: the fragment asks for pull requests only.
+            foreach (var node in nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object && n.TryGetProperty("number", out _)))
+            {
+                var repository = node.TryGetProperty("repository", out var repo) && repo.ValueKind == JsonValueKind.Object ? Text(repo, "nameWithOwner") : null;
+
+                if (repository is not null)
+                {
+                    found.Add(new GitHubFoundPullRequest(repository, FoundPullRequest(node)));
+                }
+            }
+        }
+
+        var next = search.TryGetProperty("pageInfo", out var info) && info.ValueKind == JsonValueKind.Object
+            && info.TryGetProperty("hasNextPage", out var more) && more.ValueKind == JsonValueKind.True
+                ? Text(info, "endCursor")
+                : null;
+
+        return new SearchAnswer(found, next);
+    }
+
+    private static GitHubOpenPullRequest FoundPullRequest(JsonElement json)
+    {
+        // GraphQL names an app by its slug; REST, and so SkipAuthors and every login Hephaisto
+        // compares, by "slug[bot]".
+        var author = json.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object
+            ? new GitHubAccount(
+                Text(a, "login") is { } login && Text(a, "__typename") == "Bot" ? $"{login}[bot]" : Text(a, "login") ?? "ghost",
+                a.TryGetProperty("databaseId", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt64() : 0)
+            : new GitHubAccount("ghost", 0);
+
+        return new(
+            json.GetProperty("number").GetInt32(),
+            Text(json, "id") ?? string.Empty,
+            Text(json, "title") ?? string.Empty,
+            Text(json, "body") is { Length: > 0 } body ? body : null,
+            Text(json, "url") ?? string.Empty,
+            author,
+            json.TryGetProperty("isDraft", out var draft) && draft.ValueKind == JsonValueKind.True,
+            Text(json, "baseRefName") ?? string.Empty,
+            Text(json, "baseRefOid") ?? string.Empty,
+            Text(json, "headRefName") ?? string.Empty,
+            Text(json, "headRefOid") ?? string.Empty,
+            json.TryGetProperty("headRepository", out var head) && head.ValueKind == JsonValueKind.Object ? Text(head, "nameWithOwner") : null,
+            Stamp(json, "createdAt"),
+            Stamp(json, "updatedAt"),
+            json.TryGetProperty("labels", out var labels) && labels.ValueKind == JsonValueKind.Object
+                && labels.TryGetProperty("nodes", out var names) && names.ValueKind == JsonValueKind.Array
+                ? [.. names.EnumerateArray().Select(l => Text(l, "name")).OfType<string>()]
+                : [],
+            Text(json, "closedAt") is { } closed && DateTimeOffset.TryParse(closed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c) ? c : null,
+            Text(json, "mergedAt") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null);
+    }
 
     public Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
         SendAsync<IReadOnlyList<GitHubPullRequestReview>>(

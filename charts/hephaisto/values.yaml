@@ -973,6 +973,11 @@ github:
   # The agent's token needs Pull requests: read and write on each repository (classic: repo).
   # GitHub refuses changes-requested and approval on a pull request the account opened itself;
   # there the review is a comment.
+  #
+  # `repositories` takes owner/repo, or owner/* for every repository of the owner that is not
+  # archived. An owner/* is one GraphQL search per poll (a point of the GraphQL budget per
+  # hundred open pull requests) where a list costs a REST request per repository: with many
+  # repositories, owner/* is what keeps the agent's token under its 5,000 requests an hour.
   pullRequestReview:
     enabled: false
     repositories: []
@@ -986,6 +991,11 @@ github:
     # quiet this long, and a head that moved without changing the pull request's own diff (its
     # base merged in, as in a stack) is no new round.
     settleFor: "00:05:00"
+    # A pull request nothing happened on for this long (d.hh:mm:ss) is skipped - no review, no
+    # read of its reviews, its labels left as they are - until it moves again. With owner/* the
+    # old open pull requests of every repository come along; this keeps them from all being
+    # reviewed at once. "00:00:00": off.
+    quietFor: "00:00:00"
     # Kept on a pull request that is a person's to review now - its newest review is on the current
     # head and found nothing blocking, or the rounds are used up - and taken off by a new push.
     # Filter on it on GitHub (is:open label:ready-for-review) or in gh-dash. Empty: no label.

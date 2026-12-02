@@ -40,6 +40,10 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   label `ready-for-review` (`readyLabel`), kept by Hephaisto and taken off by a new push: one filter
   on GitHub or in gh-dash. `/pullrequests` is grouped: ready for you, in review, author's turn,
   skipped, and what merged or closed in the past seven days last; its nav badge counts the first.
+  `repositories` takes `owner/*` for every repository of an owner that is not archived: one
+  GraphQL search per poll instead of a list per repository, so a whole organisation fits in the
+  token's hourly budget. `quietFor` skips a pull request nothing happened on for that long, so the
+  old open ones are not all reviewed at once (rc4).
 - **Coding agents on the developer machine** (`github.agents`; [Coding agents](https://docs.hephaisto.dev/operate/agents)).
   The planner's *hand to an agent* puts the label `agent` and In progress on an issue; a runner
   on the machine (`runner/`, Node, no dependencies) pulls `/api/runner/work`, starts an

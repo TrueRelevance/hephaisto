@@ -889,6 +889,8 @@ spec:
               value: {{ int64 (.maxReviewsPerPullRequest | default 5) | quote }}
             - name: GitHub__PullRequestReview__SettleFor
               value: {{ .settleFor | default "00:05:00" | quote }}
+            - name: GitHub__PullRequestReview__QuietFor
+              value: {{ .quietFor | default "00:00:00" | quote }}
             - name: GitHub__PullRequestReview__ReadyLabel
               value: {{ (hasKey . "readyLabel") | ternary .readyLabel "ready-for-review" | quote }}
             - name: GitHub__PullRequestReview__IncludeDrafts

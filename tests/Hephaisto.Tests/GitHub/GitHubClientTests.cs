@@ -110,6 +110,72 @@ public sealed class GitHubClientTests
     }
 
     [Fact]
+    public async Task An_owners_open_pull_requests_are_one_graphql_search_per_hundred_with_their_commits()
+    {
+        var pages = 0;
+        var (client, handler, _) = Build(_ => ++pages == 1
+            ? Json(HttpStatusCode.OK, """
+                {"data":{"search":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[
+                  {"number":12,"id":"PR_1","title":"Round half-up","body":"","url":"https://github.com/octo/shop/pull/12","isDraft":false,
+                   "createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T10:00:00Z","closedAt":null,"mergedAt":null,
+                   "author":{"__typename":"User","login":"Flou21","databaseId":40125985},"repository":{"nameWithOwner":"octo/shop"},
+                   "baseRefName":"main","baseRefOid":"cccccccccccccccccccccccccccccccccccccccc","headRefName":"fix/round",
+                   "headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRepository":{"nameWithOwner":"octo/shop"},
+                   "labels":{"nodes":[{"name":"ready-for-review"}]}},
+                  {}]}}}
+                """)
+            : Json(HttpStatusCode.OK, """
+                {"data":{"search":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
+                  {"number":3,"id":"PR_2","title":"Bump x","body":"b","url":"https://github.com/octo/web/pull/3","isDraft":true,
+                   "createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:30:00Z","closedAt":null,"mergedAt":null,
+                   "author":{"__typename":"Bot","login":"dependabot","databaseId":49699333},"repository":{"nameWithOwner":"octo/web"},
+                   "baseRefName":"main","baseRefOid":"dddddddddddddddddddddddddddddddddddddddd","headRefName":"dependabot/x",
+                   "headRefOid":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","headRepository":null,"labels":{"nodes":[]}}]}}}
+                """));
+
+        var found = (await client.SearchOpenPullRequestsAsync("octo", Ct)).Value!;
+
+        handler.Requests.Should().HaveCount(2);
+        handler.Requests.Should().OnlyContain(r => r.Uri == "https://github.example/api/graphql");
+        using (var first = System.Text.Json.JsonDocument.Parse(handler.Requests[0].Body))
+        {
+            first.RootElement.GetProperty("variables").GetProperty("q").GetString().Should().Be("org:octo is:pr is:open archived:false sort:updated-desc");
+        }
+
+        using (var second = System.Text.Json.JsonDocument.Parse(handler.Requests[1].Body))
+        {
+            second.RootElement.GetProperty("variables").GetProperty("after").GetString().Should().Be("c1");
+        }
+
+        found.Select(f => f.Repository).Should().Equal("octo/shop", "octo/web");
+        var shop = found[0].PullRequest;
+        shop.Number.Should().Be(12);
+        shop.HeadSha.Should().Be(new string('a', 40));
+        shop.BaseSha.Should().Be(new string('c', 40));
+        shop.BaseRef.Should().Be("main");
+        shop.Body.Should().BeNull("GraphQL's empty description is REST's null");
+        shop.Labels.Should().Equal("ready-for-review");
+        shop.Author.Should().Be(new GitHubAccount("Flou21", 40125985));
+
+        var bump = found[1].PullRequest;
+        bump.Author.Login.Should().Be("dependabot[bot]", "the login REST and SkipAuthors use");
+        bump.Draft.Should().BeTrue();
+        bump.HeadRepository.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_owners_finished_pull_requests_are_one_search_since_a_day()
+    {
+        var (client, handler, _) = Build(_ => Json(HttpStatusCode.OK, """{"data":{"search":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[]}}}"""));
+
+        var found = await client.SearchFinishedPullRequestsAsync("octo", new DateTimeOffset(2026, 11, 25, 13, 0, 0, TimeSpan.Zero), Ct);
+
+        found.Ok.Should().BeTrue();
+        using var body = System.Text.Json.JsonDocument.Parse(handler.Requests.Single().Body);
+        body.RootElement.GetProperty("variables").GetProperty("q").GetString().Should().Be("org:octo is:pr is:closed archived:false closed:>=2026-11-25 sort:updated-desc");
+    }
+
+    [Fact]
     public async Task A_review_is_one_post_on_its_commit_with_its_comments_on_the_new_side()
     {
         var (client, handler, _) = Build(_ => Json(HttpStatusCode.OK, """

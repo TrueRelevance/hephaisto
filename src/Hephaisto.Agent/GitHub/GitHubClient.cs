@@ -285,6 +285,18 @@ public interface IGitHubClient
     Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListFinishedPullRequestsAsync(string repository, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "this client does not list closed pull requests"));
 
+    /// <summary>
+    /// The open pull requests of every repository of <paramref name="owner"/> that is not
+    /// archived, newest update first: one GraphQL search per hundred, up to
+    /// <see cref="GitHubClient.MaxSearchPages"/>. For <c>owner/*</c> in the reviewer's list.
+    /// </summary>
+    Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchOpenPullRequestsAsync(string owner, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>(GitHubOutcome.Rejected, null, "this client does not search pull requests"));
+
+    /// <summary>The hundred most recently updated pull requests of <paramref name="owner"/> merged or closed since <paramref name="since"/>, for the page's last section.</summary>
+    Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchFinishedPullRequestsAsync(string owner, DateTimeOffset since, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>(GitHubOutcome.Rejected, null, "this client does not search closed pull requests"));
+
     /// <summary>The reviews of one pull request, oldest first, one page of <see cref="GitHubClient.PageSize"/>.</summary>
     Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReview>>(GitHubOutcome.Rejected, null, "this client does not read reviews"));

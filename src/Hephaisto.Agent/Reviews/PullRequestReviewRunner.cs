@@ -242,25 +242,99 @@ public sealed class PullRequestReviewRunner(
         var now = clock.UtcNow;
         var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var repository in o.Repositories)
+        async Task TakeOpenAsync(string repository, GitHubOpenPullRequest pr)
+        {
+            var key = Key(repository, pr.Number);
+            open.Add(key);
+
+            // A quiet pull request leaves its labels as they are: one that waits for a person
+            // keeps its ready label while it waits.
+            if (Quiet(pr, o, now) is { } quiet && !running.ContainsKey(key))
+            {
+                var known = seen.TryGetValue(key, out var k) ? k : default;
+                rows.Add(new PullRequestReviewRow(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
+                    PullRequestReviewState.Skipped, known.Rounds, known.Last, quiet));
+                return;
+            }
+
+            var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
+            rows.Add(await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false));
+        }
+
+        void TakeFinished(string repository, GitHubOpenPullRequest pr)
+        {
+            if (pr.ClosedAt is not { } at || now - at > ShowClosedFor)
+            {
+                return;
+            }
+
+            var known = seen.TryGetValue(Key(repository, pr.Number), out var k) ? k : default;
+            rows.Add(new PullRequestReviewRow(
+                repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
+                pr.MergedAt is null ? PullRequestReviewState.Closed : PullRequestReviewState.Merged,
+                known.Rounds, known.Last, null, pr.ClosedAt));
+        }
+
+        // A failed read is not every pull request closing: the rows it had stay as they were, and
+        // so does what this process knows of them.
+        void KeepAsWas(Func<string, bool> covers)
+        {
+            foreach (var row in Snapshot.Rows.Where(r => covers(r.Repository)))
+            {
+                rows.Add(row);
+
+                if (row.ClosedAt is null)
+                {
+                    open.Add(Key(row.Repository, row.Number));
+                }
+            }
+        }
+
+        // owner/*: one search for what is open and one for what finished, whatever the number of
+        // repositories - a list per repository would be a request per repository on every pass.
+        foreach (var owner in o.WholeOwners())
+        {
+            bool Owned(string repository) => repository.StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase);
+
+            var found = await client.SearchOpenPullRequestsAsync(owner, ct).ConfigureAwait(false);
+
+            if (!found.Ok)
+            {
+                problems.Add($"{owner}/*: {found.Describe()}");
+                KeepAsWas(Owned);
+                continue;
+            }
+
+            foreach (var f in found.Value!.Where(f => Owned(f.Repository)))
+            {
+                await TakeOpenAsync(f.Repository, f.PullRequest).ConfigureAwait(false);
+            }
+
+            var finished = await client.SearchFinishedPullRequestsAsync(owner, now - ShowClosedFor, ct).ConfigureAwait(false);
+
+            if (finished.Ok)
+            {
+                foreach (var f in finished.Value!.Where(f => Owned(f.Repository)))
+                {
+                    TakeFinished(f.Repository, f.PullRequest);
+                }
+            }
+        }
+
+        foreach (var repository in o.SingleRepositories())
         {
             var list = await client.ListOpenPullRequestsAsync(repository, ct).ConfigureAwait(false);
 
             if (!list.Ok)
             {
                 problems.Add($"{repository}: {list.Describe()}");
-
-                // The rows it had stay as they were: a failed read is not every pull request closing.
-                rows.AddRange(Snapshot.Rows.Where(r => string.Equals(r.Repository, repository, StringComparison.OrdinalIgnoreCase)));
+                KeepAsWas(r => string.Equals(r, repository, StringComparison.OrdinalIgnoreCase));
                 continue;
             }
 
             foreach (var pr in list.Value!)
             {
-                var key = Key(repository, pr.Number);
-                open.Add(key);
-                var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
-                rows.Add(await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false));
+                await TakeOpenAsync(repository, pr).ConfigureAwait(false);
             }
 
             // What is done, for the page's last section: no review is read for it, and a failed
@@ -269,13 +343,9 @@ public sealed class PullRequestReviewRunner(
 
             if (closed.Ok)
             {
-                foreach (var pr in closed.Value!.Where(p => p.ClosedAt is { } at && now - at <= ShowClosedFor))
+                foreach (var pr in closed.Value!)
                 {
-                    var known = seen.TryGetValue(Key(repository, pr.Number), out var k) ? k : default;
-                    rows.Add(new PullRequestReviewRow(
-                        repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
-                        pr.MergedAt is null ? PullRequestReviewState.Closed : PullRequestReviewState.Merged,
-                        known.Rounds, known.Last, null, pr.ClosedAt));
+                    TakeFinished(repository, pr);
                 }
             }
         }
@@ -330,6 +400,12 @@ public sealed class PullRequestReviewRunner(
 
         return row with { Note = $"the label {label} could not be {(wanted ? "put on" : "taken off")}: {written.Describe()}" };
     }
+
+    /// <summary>Why a pull request is left alone for being quiet, or null when it is not.</summary>
+    internal static string? Quiet(GitHubOpenPullRequest pr, GitHubPullRequestReviewOptions o, DateTimeOffset now) =>
+        o.QuietFor > TimeSpan.Zero && now - pr.UpdatedAt >= o.QuietFor
+            ? $"quiet since {pr.UpdatedAt:yyyy-MM-dd}: reviewed once something happens on it"
+            : null;
 
     private async Task<PullRequestReviewRow> DecideAsync(
         IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct)

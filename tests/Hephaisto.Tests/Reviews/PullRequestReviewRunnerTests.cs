@@ -406,6 +406,95 @@ public class PullRequestReviewRunnerTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // --- owner/* and quiet pull requests (v0.16.0-rc4) ---------------------------------------------
+
+    [Fact]
+    public async Task An_owner_wildcard_is_one_search_and_its_listed_repositories_are_not_listed_again()
+    {
+        var (runner, gh, launcher) = Build(o =>
+        {
+            o.Repositories.Clear();
+            o.Repositories.AddRange(["acme/*", Repo, "other/tool"]);
+        });
+        gh.Found.Add(new GitHubFoundPullRequest(Repo, Pr(12, Head1)));
+        gh.Found.Add(new GitHubFoundPullRequest("acme/web", Pr(7, Head2) with { Url = "https://github.com/acme/web/pull/7" }));
+        gh.Found.Add(new GitHubFoundPullRequest("elsewhere/x", Pr(9, Head2)));
+        gh.FinishedFound = [new GitHubFoundPullRequest("acme/web", Pr(5, Head1) with { ClosedAt = new DateTimeOffset(2025, 12, 30, 0, 0, 0, TimeSpan.Zero), MergedAt = new DateTimeOffset(2025, 12, 30, 0, 0, 0, TimeSpan.Zero) })];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        gh.Searched.Should().Equal("open acme", "finished acme");
+        gh.Listed.Should().Equal(["other/tool"], "acme/api is covered by acme/*");
+        launcher.Requests.Select(r => r.Repository.Repository).Should().BeEquivalentTo(Repo, "acme/web");
+        launcher.Requests.Single(r => r.Repository.Repository == "acme/web").Repository.Url.Should().Be("https://github.com/acme/web");
+        runner.Snapshot.Rows.Should().NotContain(r => r.Repository == "elsewhere/x", "a search answers what it was asked; anything else is not the owner's");
+        runner.Snapshot.Rows.Should().ContainSingle(r => r.State == PullRequestReviewState.Merged).Which.Reference.Should().Be("acme/web#5");
+    }
+
+    [Fact]
+    public async Task A_failed_search_keeps_the_rows_it_had()
+    {
+        var (runner, gh, _) = Build(o =>
+        {
+            o.Repositories.Clear();
+            o.Repositories.Add("acme/*");
+        });
+        gh.Found.Add(new GitHubFoundPullRequest(Repo, Pr(12, Head1)));
+        await runner.PassAsync(Ct, listNow: true);
+
+        gh.RefuseSearch = true;
+        await runner.PassAsync(Ct, listNow: true);
+
+        runner.Snapshot.Problems.Should().ContainSingle().Which.Should().StartWith("acme/*:");
+        runner.Snapshot.Rows.Should().ContainSingle().Which.Reference.Should().Be("acme/api#12");
+    }
+
+    [Fact]
+    public async Task A_quiet_pull_request_is_skipped_without_a_read_and_keeps_its_labels()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 2, 8, 0, 0, TimeSpan.Zero));
+        var (runner, gh, launcher) = Build(o => o.QuietFor = TimeSpan.FromDays(14), clock);
+        gh.Open.Add(Pr(12, Head1) with { UpdatedAt = clock.UtcNow.AddDays(-15), Labels = ["ready-for-review"] });
+        gh.Open.Add(Pr(13, Head2) with { UpdatedAt = clock.UtcNow.AddDays(-1) });
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        var quiet = runner.Snapshot.Rows.Single(r => r.Number == 12);
+        quiet.State.Should().Be(PullRequestReviewState.Skipped);
+        quiet.Note.Should().Be("quiet since 2026-11-17: reviewed once something happens on it");
+        gh.ReviewReads.Should().Equal(13);
+        gh.LabelWrites.Should().BeEmpty("a pull request that waits for a person keeps its ready label while it waits");
+        launcher.Requests.Should().ContainSingle().Which.PullRequest.Number.Should().Be(13);
+
+        // It moves: it is reviewed.
+        gh.Open[0] = gh.Open[0] with { UpdatedAt = clock.UtcNow.AddMinutes(-10) };
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single(r => r.Number == 12).State.Should().NotBe(PullRequestReviewState.Skipped);
+    }
+
+    [Theory]
+    [InlineData("acme/*", true)]
+    [InlineData("acme/api", true)]
+    [InlineData("acme/*x", false)]
+    [InlineData("*/*", false)]
+    [InlineData("acme", false)]
+    public void An_entry_is_owner_repo_or_owner_wildcard(string entry, bool valid)
+    {
+        var o = new GitHubPullRequestReviewOptions { Enabled = true, Repositories = [entry] };
+        o.Problems().Any(p => p.Contains("Repositories entry", StringComparison.Ordinal)).Should().Be(!valid);
+    }
+
+    [Fact]
+    public void Listed_repositories_of_a_wildcard_owner_are_covered_by_it()
+    {
+        var o = new GitHubPullRequestReviewOptions { Repositories = ["acme/*", "Acme/api", "other/tool", "other/tool", "acme/*"] };
+
+        o.WholeOwners().Should().Equal("acme");
+        o.SingleRepositories().Should().Equal("other/tool");
+        new GitHubPullRequestReviewOptions { Enabled = true, Repositories = ["acme/*"], QuietFor = TimeSpan.FromDays(-1) }.Problems()
+            .Should().Contain(p => p.Contains("QuietFor", StringComparison.Ordinal));
+    }
+
     private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(Action<GitHubPullRequestReviewOptions>? configure = null, TestClock? clock = null)
     {
         var gh = new FakeGitHub();
@@ -534,11 +623,47 @@ public class PullRequestReviewRunnerTests
                 ? Ok(f)
                 : Task.FromResult(new GitHubResult<GitHubPullRequestFiles>(GitHubOutcome.Rejected, null, "no files"));
 
-        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListOpenPullRequestsAsync(string repository, CancellationToken ct) =>
-            Ok<IReadOnlyList<GitHubOpenPullRequest>>([.. Open]);
+        /// <summary>Every repository whose open pull requests were listed one by one.</summary>
+        public List<string> Listed { get; } = [];
 
-        public Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
-            Ok<IReadOnlyList<GitHubPullRequestReview>>(Reviews.TryGetValue(number, out var r) ? [.. r] : []);
+        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListOpenPullRequestsAsync(string repository, CancellationToken ct)
+        {
+            Listed.Add(repository);
+            return Ok<IReadOnlyList<GitHubOpenPullRequest>>([.. Open]);
+        }
+
+        /// <summary>What an owner's search answers.</summary>
+        public List<GitHubFoundPullRequest> Found { get; } = [];
+
+        public List<GitHubFoundPullRequest> FinishedFound { get; set; } = [];
+
+        /// <summary>Every search, as "open owner" or "finished owner".</summary>
+        public List<string> Searched { get; } = [];
+
+        public bool RefuseSearch { get; set; }
+
+        public Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchOpenPullRequestsAsync(string owner, CancellationToken ct)
+        {
+            Searched.Add($"open {owner}");
+            return RefuseSearch
+                ? Task.FromResult(new GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>(GitHubOutcome.RateLimited, null, "rate limited"))
+                : Ok<IReadOnlyList<GitHubFoundPullRequest>>([.. Found]);
+        }
+
+        public Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchFinishedPullRequestsAsync(string owner, DateTimeOffset since, CancellationToken ct)
+        {
+            Searched.Add($"finished {owner}");
+            return Ok<IReadOnlyList<GitHubFoundPullRequest>>([.. FinishedFound]);
+        }
+
+        /// <summary>Every pull request whose reviews were read, by number.</summary>
+        public List<int> ReviewReads { get; } = [];
+
+        public Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct)
+        {
+            ReviewReads.Add(number);
+            return Ok<IReadOnlyList<GitHubPullRequestReview>>(Reviews.TryGetValue(number, out var r) ? [.. r] : []);
+        }
 
         public Task<GitHubResult<GitHubPullRequestReview>> CreatePullRequestReviewAsync(
             string repository, int number, string commitId, GitHubReviewEvent reviewEvent, string body, IReadOnlyList<GitHubReviewComment> comments, CancellationToken ct)

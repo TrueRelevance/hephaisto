@@ -13,12 +13,17 @@ public sealed partial class GitHubPullRequestReviewOptions
     public bool Enabled { get; set; }
 
     /// <summary>
-    /// <c>owner/repo</c>, each reviewed. Its own list, not the issues' authorization list: a
-    /// repository can be reviewed without its issues being taken.
+    /// <c>owner/repo</c>, each reviewed, or <c>owner/*</c> for every repository of the owner that
+    /// is not archived. Its own list, not the issues' authorization list: a repository can be
+    /// reviewed without its issues being taken. An <c>owner/repo</c> beside its <c>owner/*</c>
+    /// is covered by it and not listed twice.
     /// </summary>
     public List<string> Repositories { get; set; } = [];
 
-    /// <summary>How often the open pull requests are listed. One request per repository, plus one per pull request whose head is new.</summary>
+    /// <summary>
+    /// How often the open pull requests are listed. One request per repository - or one GraphQL
+    /// search per hundred for an <c>owner/*</c> - plus one per pull request whose head is new.
+    /// </summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMinutes(2);
 
     public decimal MaxCostUsd { get; set; } = 3m;
@@ -50,6 +55,13 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// </summary>
     public string ReadyLabel { get; set; } = "ready-for-review";
 
+    /// <summary>
+    /// A pull request nothing happened on for this long is skipped, and costs no read of its
+    /// reviews, until it moves again. With <c>owner/*</c> the old open pull requests of every
+    /// repository come along; this keeps them from all being reviewed at once. Zero: off.
+    /// </summary>
+    public TimeSpan QuietFor { get; set; } = TimeSpan.Zero;
+
     /// <summary>Draft pull requests are work in progress; reviewed only when this is set.</summary>
     public bool IncludeDrafts { get; set; }
 
@@ -79,9 +91,14 @@ public sealed partial class GitHubPullRequestReviewOptions
             problems.Add("GitHub:PullRequestReview:Enabled needs at least one entry in GitHub:PullRequestReview:Repositories (owner/repo).");
         }
 
-        foreach (var repository in Repositories.Where(r => !RepositoryName().IsMatch(r)))
+        foreach (var repository in Repositories.Where(r => !RepositoryName().IsMatch(r) && WholeOwner(r) is null))
         {
-            problems.Add($"GitHub:PullRequestReview:Repositories entry '{repository}' is not owner/repo.");
+            problems.Add($"GitHub:PullRequestReview:Repositories entry '{repository}' is not owner/repo or owner/*.");
+        }
+
+        if (QuietFor < TimeSpan.Zero)
+        {
+            problems.Add("GitHub:PullRequestReview:QuietFor must be 0 (off) or more.");
         }
 
         if (!Uri.TryCreate(CloneBaseUrl, UriKind.Absolute, out var clone) || clone.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(clone.UserInfo))
@@ -127,6 +144,27 @@ public sealed partial class GitHubPullRequestReviewOptions
         return problems;
     }
 
+    /// <summary>The owner of an <c>owner/*</c> entry; null for anything else.</summary>
+    public static string? WholeOwner(string entry) =>
+        OwnerWildcard().Match(entry) is { Success: true } m ? m.Groups[1].Value : null;
+
+    /// <summary>The owners whose every repository is reviewed.</summary>
+    public IReadOnlyList<string> WholeOwners() =>
+        [.. Repositories.Select(WholeOwner).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>The <c>owner/repo</c> entries an <c>owner/*</c> does not cover.</summary>
+    public IReadOnlyList<string> SingleRepositories()
+    {
+        var owners = WholeOwners();
+
+        return [.. Repositories
+            .Where(r => WholeOwner(r) is null && !owners.Contains(r.Split('/')[0], StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?$)[A-Za-z0-9._-]+$")]
     private static partial Regex RepositoryName();
+
+    [GeneratedRegex(@"^([A-Za-z0-9][A-Za-z0-9-]*)/\*$")]
+    private static partial Regex OwnerWildcard();
 }
