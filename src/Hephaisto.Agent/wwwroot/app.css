@@ -2897,3 +2897,346 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 .hp-planner-ids > .hp-deploy-timeline {
     flex-basis: 100%;
 }
+
+/* ---------------------------------------------------------------- v0.17.0: tabs, rows, the panel */
+
+/* Four tabs and a "more" menu (v0.17.0). The tabs are the pills above, without area labels. */
+.hp-tabs {
+    flex-wrap: wrap;
+}
+
+.hp-navmore {
+    position: relative;
+    margin-left: auto;
+}
+
+.hp-nav-alarm + .hp-navmore {
+    margin-left: 0.6rem;
+}
+
+.hp-navmore + .hp-profile {
+    margin-left: 0.6rem;
+}
+
+.hp-navmore > summary {
+    list-style: none;
+    cursor: pointer;
+    color: var(--fg-dim);
+    font-weight: 500;
+    padding: 0.32rem 0.85rem;
+    border-radius: var(--radius-pill);
+}
+
+.hp-navmore > summary::-webkit-details-marker {
+    display: none;
+}
+
+.hp-navmore > summary::first-letter {
+    text-transform: uppercase;
+}
+
+.hp-navmore > summary::after {
+    content: " ▾";
+    color: var(--fg-faint);
+}
+
+.hp-navmore[open] > summary,
+.hp-navmore > summary:hover {
+    color: var(--fg);
+    background: var(--bg-hover);
+}
+
+.hp-navmore-list {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.4rem);
+    z-index: var(--z-overlay);
+    min-width: 12rem;
+    margin: 0;
+    padding: 0.4rem;
+    list-style: none;
+    background: var(--bg-raised);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+}
+
+.hp-navmore-list a {
+    display: block;
+    color: var(--fg-dim);
+    padding: 0.4rem 0.8rem;
+    border-radius: var(--radius);
+}
+
+.hp-navmore-list a::first-letter {
+    text-transform: uppercase;
+}
+
+.hp-navmore-list a:hover,
+.hp-navmore-list a.active {
+    color: var(--fg);
+    background: var(--wash-blue);
+    text-decoration: none;
+}
+
+/* A link that does what a button does - review on GitHub, open the panel - drawn as the
+   secondary capsule; with hp-submit, as the primary. */
+.hp-linkbutton {
+    display: inline-block;
+    background: var(--bg-raised);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    padding: 0.36rem 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.hp-linkbutton:hover {
+    background: var(--bg-hover);
+    text-decoration: none;
+}
+
+.hp-linkbutton.hp-submit {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--bg-raised);
+}
+
+/* The today view's head: the day, the four counts as links to their parts, the name, live. */
+.hp-today-bar {
+    gap: 0.4rem 1rem;
+}
+
+.hp-today-count {
+    font-weight: 600;
+    color: var(--fg);
+}
+
+.hp-today-count .hp-count {
+    margin-left: 0.25rem;
+}
+
+.hp-today-live {
+    color: var(--fg-faint);
+    font-size: var(--text-sm);
+}
+
+.hp-today-section h2 {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.hp-today-section h2 .hp-muted {
+    font-size: var(--text-md);
+    font-weight: 400;
+}
+
+.hp-today-active {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.8rem;
+    padding: 0.6rem 0.9rem;
+    margin: 0 0 1.6rem;
+    border-radius: var(--radius-lg);
+    background: var(--wash-blue);
+}
+
+/* A row (v0.17.0): state and whose turn, what it is, since when, the one next step. A card
+   on a wide screen read as one line; on a narrow one the four parts stack. */
+.hp-tlist {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.hp-trow {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr) 9rem auto;
+    gap: 0.4rem 1rem;
+    align-items: start;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-card);
+}
+
+.hp-trow.is-open {
+    border-color: var(--accent);
+}
+
+.hp-trow.is-done {
+    box-shadow: none;
+    background: var(--bg-sunken);
+}
+
+.hp-trow-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3rem;
+}
+
+.hp-trow-main {
+    display: grid;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.hp-trow-title {
+    font-weight: 600;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+}
+
+.hp-trow-ref,
+.hp-trow-detail,
+.hp-trow-since {
+    font-size: var(--text-sm);
+}
+
+.hp-trow-detail {
+    overflow-wrap: anywhere;
+}
+
+.hp-trow-since {
+    color: var(--fg-dim);
+    padding-top: 0.15rem;
+}
+
+.hp-trow-act {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.hp-trow-act button,
+.hp-trow-act .hp-linkbutton {
+    font-size: var(--text-md);
+    padding: 0.28rem 0.85rem;
+}
+
+/* The state: a pill washed in the colour of whose turn it is. The word carries the meaning;
+   the wash only says at a glance which rows are the owner's. */
+.hp-tstate {
+    display: inline-block;
+    font-weight: 600;
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    padding: 0.1rem 0.65rem;
+    border-radius: var(--radius-pill);
+    background: var(--bg-sunken);
+    color: var(--fg);
+}
+
+.hp-tstate.turn-you { background: var(--wash-yellow); }
+.hp-tstate.turn-agent { background: var(--wash-blue); }
+.hp-tstate.turn-claude { background: var(--wash-pink); }
+.hp-tstate.turn-hephaisto { background: var(--wash-lime); }
+.hp-tstate.turn-ci { background: var(--wash-blue); }
+.hp-tstate.turn-author,
+.hp-tstate.turn-nobody { color: var(--fg-dim); }
+
+/* Whose turn: a glyph and a word beneath the state. */
+.hp-turn {
+    font-size: var(--text-xs);
+    color: var(--fg-dim);
+    white-space: nowrap;
+}
+
+.hp-turn .glyph {
+    font-family: var(--mono);
+    margin-right: 0.15rem;
+}
+
+/* The issue's panel (v0.17.0): beside the list on a wide screen, over it on a narrow one.
+   Opened by an address (?detail=), so a panel can be linked and the back button closes it. */
+.hp-drawer {
+    position: fixed;
+    top: 3.6rem;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-overlay);
+    width: min(52rem, 100vw);
+    overflow-y: auto;
+    padding: 1rem 1.4rem 3rem;
+    background: var(--bg);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-modal);
+}
+
+.hp-drawer-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.8rem;
+    margin-bottom: 0.8rem;
+}
+
+.hp-drawer-head h2 {
+    margin: 0;
+    flex: 1 1 auto;
+    /* A reference is owner/repo#n as GitHub writes it: never a capital the heading style adds. */
+    font-family: var(--mono);
+    text-transform: none;
+}
+.hp-drawer-head h2::first-letter {
+    text-transform: none;
+}
+
+.hp-drawer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+}
+
+.hp-drawer .hp-planner {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 720px) {
+    .hp-nav {
+        flex-wrap: wrap;
+        gap: 0.4rem 0.8rem;
+        padding: 0.5rem 1rem;
+    }
+
+    .hp-main {
+        padding: 1rem 0.9rem 3rem;
+    }
+
+    .hp-navlinks a {
+        padding: 0.3rem 0.6rem;
+    }
+
+    .hp-trow {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .hp-trow-state {
+        flex-direction: row;
+        align-items: baseline;
+        grid-column: 1 / -1;
+    }
+
+    .hp-trow-main {
+        grid-column: 1 / -1;
+    }
+
+    .hp-trow-act {
+        justify-content: flex-start;
+    }
+
+    .hp-drawer {
+        top: 0;
+        width: 100vw;
+        padding: 0.8rem 0.9rem 3rem;
+    }
+}

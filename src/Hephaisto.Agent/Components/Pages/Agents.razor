@@ -1,46 +1,313 @@
 @page "/agents"
+@page "/pullrequests"
 @using Hephaisto.Agent.Agents
+@using Hephaisto.Agent.Deployments
+@using Hephaisto.Agent.Planner
+@using Hephaisto.Agent.Reviews
 @inject AgentBoard Board
+@inject PullRequestReviewRunner Reviews
+@inject DeploymentTracker Deployments
+@inject PlannerService Planner
+@inject Microsoft.Extensions.Options.IOptionsMonitor<Hephaisto.Agent.GitHub.GitHubOptions> GitHubOptions
 @implements IDisposable
 
 @*
-    Coding agents (v0.16.0): the agent-deck sessions a runner on a developer machine started for
-    issues of the board, as it last reported them, and the issues that are for an agent now. The
-    sessions live on that machine; this page shows what the runner says, and links to the issue and
-    its pull request on GitHub.
+    Agents and pull requests (v0.17.0): one page for everything that is being built and
+    reviewed. Every session and every pull request says in one word where it stands, whose
+    turn it is (you, the agent, Claude, Hephaisto's reviewer, the author, CI) and why - the words
+    come from WorkStates, the same function the today view asks.
 
-    A title, a note and a problem are the runner's text, rendered as text. A link is one only
-    through Display.HttpUrl.
+    A title, a note and a problem are the runner's or GitHub's text, rendered as text. A link is
+    one only through Display.HttpUrl.
 *@
 
-<PageTitle>hephaisto — agents</PageTitle>
+<PageTitle>hephaisto — agents &amp; pull requests</PageTitle>
 
-<h1>agents</h1>
+<h1>agents &amp; pull requests</h1>
 
-@if (!Board.Enabled)
-{
-    <p class="hp-empty" data-testid="agents-off">
-        Coding agents are off: <span class="mono">github.agents.enabled</span> is not set. With it on, an issue the planner
-        hands to an agent - its label <span class="mono">agent</span> - is picked up by the runner on the developer machine, which starts
-        an agent-deck session for it, reports the sessions here, and hands each agent the reviews of its pull request.
-    </p>
-}
-else
-{
-    var work = Board.Work();
+@{
+    var max = GitHubOptions.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest;
+    var snap = Reviews.Snapshot;
     var runners = Board.Runners;
-    var sessions = runners.SelectMany(r => r.Sessions.Select(s => (Runner: r, Session: s))).ToList();
+    var sessions = runners.Where(r => !r.Stale).SelectMany(r => r.Sessions.Select(s => (Runner: r, Session: s)))
+        .Concat(runners.Where(r => r.Stale).SelectMany(r => r.Sessions.Select(s => (Runner: r, Session: s))))
+        .DistinctBy(x => x.Session.Title.Trim(), StringComparer.OrdinalIgnoreCase)
+        .Select(x => (x.Runner, x.Session, State: SessionState(x.Session, max)))
+        .OrderBy(x => x.State.Done)
+        .ThenBy(x => x.State.Turn)
+        .ThenByDescending(x => x.Session.LastActivityAt)
+        .ToList();
+    var queued = runners.Where(r => !r.Stale).SelectMany(r => (r.Queued ?? []).Select(q => (Runner: r, Queued: q))).ToList();
+}
 
-    @if (work.Problem is { } problem)
+<div class="hp-filters">
+    <span class="hp-filter-status">
+        <span class="hp-muted" data-testid="work-summary">
+            @sessions.Count(s => !s.State.Done) sessions &middot; @sessions.Count(s => s.State.Turn == Hephaisto.Agent.Planner.TodayTurn.You) waiting for you
+            &middot; @snap.Rows.Count(r => r.Group == PullRequestReviewGroup.ReadyForYou) pull requests ready for you
+        </span>
+    </span>
+</div>
+
+<section class="hp-section" id="sessions" data-testid="agents-sessions">
+    <h2>agent sessions <span class="hp-count">@sessions.Count</span></h2>
+    @if (!Board.Enabled)
     {
-        <p class="hp-error"><span class="glyph">!!</span> @problem</p>
+        <p class="hp-empty" data-testid="agents-off">
+            Coding agents are off: <span class="mono">github.agents.enabled</span> is not set. With it on, an issue handed to an
+            agent - its label <span class="mono">agent</span> - is picked up by the runner on the developer machine, which starts an
+            agent-deck session for it, reports the sessions here, and hands each agent the reviews of its pull request.
+        </p>
     }
+    else if (sessions.Count == 0 && queued.Count == 0)
+    {
+        <p class="hp-empty" data-testid="agents-no-session">
+            No agent is working.
+            @if (runners.Count == 0)
+            {
+                <span data-testid="agents-no-runner">No runner has reported yet: it runs on the developer machine, <span class="mono">runner/README.md</span> says how to start it.</span>
+            }
+        </p>
+    }
+    else
+    {
+        <div class="hp-tlist" data-testid="agents-table">
+            @foreach (var (runner, s, state) in sessions)
+            {
+                var issue = s.Repository is { } repo && s.Number is { } n ? $"{repo}#{n}" : null;
+                var panel = issue is null ? null : Planner.DetailHrefFor(s.Repository!, s.Number!.Value);
+                var title = TodayBoard.SessionTitle(s.Title, issue, issue is null ? null : Planner.ItemFor(s.Repository!, s.Number!.Value));
 
-    <section class="hp-section">
+                <article class="hp-trow @(state.Done ? "is-done" : null)" @key="runner.Runner + s.Id" data-testid="agent-row" data-status="@s.Status" data-state="@state.State" data-turn="@state.Turn.ToString().ToLowerInvariant()">
+                    <div class="hp-trow-state">
+                        <span class="hp-tstate @WorkStates.Css(state.Turn)" data-testid="work-state">@state.State</span>
+                        <span class="hp-turn" data-testid="work-turn" title="whose turn it is"><span class="glyph">@WorkStates.Glyph(state.Turn)</span> @WorkStates.Word(state.Turn)</span>
+                    </div>
+                    <div class="hp-trow-main">
+                        @if (panel is not null)
+                        {
+                            <a class="hp-trow-title" href="@panel" data-testid="work-title">@title</a>
+                        }
+                        else
+                        {
+                            <span class="hp-trow-title" data-testid="work-title">@title</span>
+                        }
+                        <span class="hp-trow-ref hp-planner-ids">
+                            @if (issue is not null && Display.HttpUrl($"https://github.com/{s.Repository}/issues/{s.Number}") is { } issueHref)
+                            {
+                                <a class="mono" href="@issueHref" target="_blank" rel="noopener noreferrer">@issue</a>
+                            }
+                            @if (s.PullRequest is { } pr && Display.HttpUrl(pr.Url) is { } prHref)
+                            {
+                                <a class="mono" href="@prHref" target="_blank" rel="noopener noreferrer" data-testid="work-pull">#@pr.Number @pr.State</a>
+                            }
+                            <span class="hp-faint">agent-deck: @s.Status &middot; on @runner.Runner@(runner.Stale ? " (not heard from)" : null)</span>
+                        </span>
+                        @if (state.Why is { } why)
+                        {
+                            <span class="hp-trow-detail hp-muted" data-testid="work-why">@why</span>
+                        }
+                    </div>
+                    <div class="hp-trow-since" data-testid="work-since">
+                        @if (s.LastActivityAt is { } at)
+                        {
+                            <text>active </text><When At="at" Now="_now" />
+                        }
+                        else
+                        {
+                            <span class="hp-faint">—</span>
+                        }
+                    </div>
+                    <div class="hp-trow-act">
+                        @if (panel is not null)
+                        {
+                            <a class="hp-planner-details" href="@panel">details</a>
+                        }
+                    </div>
+                </article>
+            }
+            @foreach (var (runner, q) in queued)
+            {
+                <article class="hp-trow" @key="@('q' + q.Repository + q.Number)" data-testid="agent-row" data-status="queued" data-state="queued" data-turn="agent">
+                    <div class="hp-trow-state">
+                        <span class="hp-tstate turn-agent" data-testid="work-state">queued</span>
+                        <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(Hephaisto.Agent.Planner.TodayTurn.Agent)</span> runner</span>
+                    </div>
+                    <div class="hp-trow-main">
+                        <span class="hp-trow-title mono">@q.Repository#@q.Number</span>
+                        <span class="hp-trow-detail hp-muted" data-testid="work-why">queued: @q.Reason</span>
+                    </div>
+                    <div class="hp-trow-since"><text>reported </text><When At="runner.SeenAt" Now="_now" /></div>
+                    <div class="hp-trow-act">
+                        @if (Planner.DetailHrefFor(q.Repository, q.Number) is { } qp)
+                        {
+                            <a class="hp-planner-details" href="@qp">details</a>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+<section class="hp-section" id="pull-requests" data-testid="pullrequests">
+    <h2>pull requests <span class="hp-count">@snap.Rows.Count</span></h2>
+    @if (!Reviews.Enabled)
+    {
+        <p class="hp-empty" data-testid="pullrequests-off">
+            Pull request reviews are off: <span class="mono">github.pullRequestReview.enabled</span> is not set. With it on,
+            every open pull request of the listed repositories is reviewed by Claude in a read-only Job, independently of
+            whoever wrote it, and the review is posted on GitHub from Hephaisto's account. A new push is reviewed again,
+            up to @max rounds; then a person takes over.
+        </p>
+    }
+    else
+    {
+        <p class="hp-muted">
+            @if (snap.ReadAt is { } at)
+            {
+                <span data-testid="pullrequests-read-at">read @Display.TimeOnly(at) &middot; reviews by <span class="mono">@snap.BotLogin</span> &middot; at most @max rounds each</span>
+            }
+            else
+            {
+                <span>not read yet: the first pass runs shortly after startup</span>
+            }
+        </p>
+
+        @foreach (var p in snap.Problems)
+        {
+            <p class="hp-error" data-testid="pullrequests-problem"><span class="glyph">!!</span> @p</p>
+        }
+
+        @if (snap.ReadAt is not null && snap.Rows.Count == 0)
+        {
+            <p class="hp-empty" data-testid="pullrequests-empty">No pull request is open in the listed repositories.</p>
+        }
+        else
+        {
+            <div class="hp-tlist" data-testid="pullrequests-table">
+                @foreach (var (r, state) in snap.Rows.Select(r => (Row: r, State: WorkStates.OfPull(r, DeploymentOf(r), max)))
+                    .OrderBy(x => x.State.Done).ThenBy(x => x.State.Turn).ThenByDescending(x => x.Row.Last?.At ?? x.Row.UpdatedAt))
+                {
+                    var since = r.ClosedAt ?? r.Last?.At ?? r.UpdatedAt;
+
+                    <article class="hp-trow @(state.Done ? "is-done" : null)" @key="r.Reference" data-testid="pullrequest-row" data-state="@r.State.ToString().ToLowerInvariant()" data-turn="@state.Turn.ToString().ToLowerInvariant()">
+                        <div class="hp-trow-state">
+                            <span class="hp-tstate @WorkStates.Css(state.Turn)" data-testid="work-state">@state.State</span>
+                            <span class="hp-turn" data-testid="work-turn" title="whose turn it is"><span class="glyph">@WorkStates.Glyph(state.Turn)</span> @WorkStates.Word(state.Turn)</span>
+                        </div>
+                        <div class="hp-trow-main">
+                            @if (Display.HttpUrl(r.Url) is { } href)
+                            {
+                                <a class="hp-trow-title" href="@href" target="_blank" rel="noopener noreferrer" data-testid="work-title">@r.Title</a>
+                            }
+                            else
+                            {
+                                <span class="hp-trow-title" data-testid="work-title">@r.Title</span>
+                            }
+                            <span class="hp-trow-ref hp-planner-ids">
+                                <span class="mono">@r.Reference</span>
+                                <span class="hp-faint">by <span class="mono">@r.Author</span></span>
+                                <span class="hp-faint" data-testid="work-rounds">@r.Rounds of @max rounds</span>
+                                @if (r.Last is { } last)
+                                {
+                                    @if (Display.HttpUrl(last.Url) is { } review)
+                                    {
+                                        <a href="@review" target="_blank" rel="noopener noreferrer">last review: @Display.VerdictWord(last.Verdict)</a>
+                                    }
+                                    else
+                                    {
+                                        <span>last review: @Display.VerdictWord(last.Verdict)</span>
+                                    }
+                                }
+                            </span>
+                            @if (state.Why is { } why)
+                            {
+                                <span class="hp-trow-detail hp-muted" data-testid="work-why">@why</span>
+                            }
+                            @if (DeploymentOf(r) is { } d)
+                            {
+                                <DeploymentTimelineLine Timeline="DeploymentTimeline.Of(d, d.Issues.Count == 1 ? Planner.NotesOf(d.Issues[0]) : null, _now)" Now="_now" />
+                            }
+                        </div>
+                        <div class="hp-trow-since" data-testid="work-since"><text>since </text><When At="since" Now="_now" /></div>
+                        <div class="hp-trow-act">
+                            @if (state.Turn == Hephaisto.Agent.Planner.TodayTurn.You && Display.HttpUrl(r.Url) is { } reviewHref)
+                            {
+                                <a class="hp-planner-details hp-submit" href="@reviewHref" target="_blank" rel="noopener noreferrer" data-testid="work-review">review #@r.Number</a>
+                            }
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    }
+</section>
+
+@if (Deployments.Enabled)
+{
+    @* Following a merge into production (#322): every commit the CI told Hephaisto about, newest first. *@
+    <section class="hp-section" id="deployments" data-testid="pullrequests-deployments">
+        <h2>deployments <span class="hp-count">@Deployments.Recent.Count</span></h2>
+        @if (Deployments.Recent.Count == 0)
+        {
+            <p class="hp-muted">No CI has said anything since the agent started. The CI posts to /webhooks/deployments.</p>
+        }
+        else
+        {
+            <div class="hp-tlist">
+                @foreach (var d in Deployments.Recent)
+                {
+                    var state = WorkStates.Deployment(d);
+
+                    <article class="hp-trow @(state.Done ? "is-done" : null)" @key="d.Repository + d.Sha" data-testid="pullrequests-deployment" data-state="@d.State" data-turn="@state.Turn.ToString().ToLowerInvariant()">
+                        <div class="hp-trow-state">
+                            <span class="hp-tstate @WorkStates.Css(state.Turn)" data-testid="work-state">@state.State</span>
+                            <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(state.Turn)</span> @WorkStates.Word(state.Turn)</span>
+                        </div>
+                        <div class="hp-trow-main">
+                            <span class="hp-trow-title mono">@($"{d.Repository}@{d.Short}")</span>
+                            <span class="hp-trow-ref hp-planner-ids">
+                                @foreach (var pr in d.PullRequests)
+                                {
+                                    if (Display.HttpUrl(pr.Url) is { } prUrl)
+                                    {
+                                        <a class="mono" href="@prUrl" target="_blank" rel="noopener noreferrer">@pr.Reference</a>
+                                    }
+                                    else
+                                    {
+                                        <span class="mono">@pr.Reference</span>
+                                    }
+                                }
+                                <span class="hp-faint">for @(d.Issues.Count == 0 ? "no issue" : string.Join(", ", d.Issues)) &middot; pods @(d.Pods ?? "—")</span>
+                            </span>
+                            @if (state.Why is { } why)
+                            {
+                                <span class="hp-trow-detail hp-muted">@why</span>
+                            }
+                            <DeploymentTimelineLine Timeline="DeploymentTimeline.Of(d, d.Issues.Count == 1 ? Planner.NotesOf(d.Issues[0]) : null, _now)" Now="_now" />
+                        </div>
+                        <div class="hp-trow-since">
+                            @if (d.Steps.Count > 0)
+                            {
+                                <text>last </text><When At="d.Steps[^1].At" Now="_now" />
+                            }
+                        </div>
+                        <div class="hp-trow-act"></div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+
+@if (Board.Enabled)
+{
+    <section class="hp-section" id="runners" data-testid="agents-runners">
         <h2>runners</h2>
         @if (runners.Count == 0)
         {
-            <p class="hp-empty" data-testid="agents-no-runner">No runner has reported yet. It runs on the developer machine: <span class="mono">runner/README.md</span> says how to start it.</p>
+            <p class="hp-muted">No runner has reported yet.</p>
         }
         else
         {
@@ -50,7 +317,7 @@ else
                     <div class="hp-stat" data-testid="agents-runner" data-stale="@(r.Stale ? "true" : "false")">
                         <span class="hp-stat-label">@r.Runner</span>
                         <span class="@(r.Stale ? "conn-unreachable" : "conn-healthy")"><span class="glyph">@(r.Stale ? "!!" : "+")</span> @(r.Stale ? "not heard from" : "reporting")</span>
-                        <span class="hp-muted">as <span class="mono">@r.Login</span>, last @Display.TimeOnly(r.SeenAt), @r.Sessions.Count sessions</span>
+                        <span class="hp-muted">as <span class="mono">@r.Login</span>, last <When At="r.SeenAt" Now="_now" />, @r.Sessions.Count sessions</span>
                         @foreach (var p in r.Problems)
                         {
                             <span class="hp-warn">@p</span>
@@ -60,106 +327,48 @@ else
             </div>
         }
     </section>
-
-    <section class="hp-section">
-        <h2>sessions</h2>
-        @if (sessions.Count == 0)
-        {
-            <p class="hp-empty" data-testid="agents-no-session">No agent is working.</p>
-        }
-        else
-        {
-            <table class="hp-table hp-codefixes" data-testid="agents-table">
-                <thead>
-                    <tr><th>status</th><th>session</th><th>issue</th><th>pull request</th><th>reviews</th><th>last activity</th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var (runner, s) in sessions)
-                    {
-                        <tr data-testid="agent-row" data-status="@s.Status">
-                            <td class="@Display.AgentClass(s.Status)"><span class="glyph">@Display.AgentGlyph(s.Status)</span> @s.Status</td>
-                            <td><span class="mono">@s.Title</span>@if (s.Note is { } note){<div class="hp-muted">@note</div>}</td>
-                            <td>
-                                @if (s.Repository is { } repo && s.Number is { } n && Display.HttpUrl($"https://github.com/{repo}/issues/{n}") is { } issueHref)
-                                {
-                                    <a class="mono" href="@issueHref" target="_blank" rel="noopener noreferrer">@repo#@n</a>
-                                }
-                                else
-                                {
-                                    <span class="hp-faint">none</span>
-                                }
-                            </td>
-                            <td>
-                                @if (s.PullRequest is { } pr && Display.HttpUrl(pr.Url) is { } prHref)
-                                {
-                                    <a class="mono" href="@prHref" target="_blank" rel="noopener noreferrer">#@pr.Number</a> <span class="hp-muted">@pr.State</span>
-                                }
-                                else
-                                {
-                                    <span class="hp-faint">none yet</span>
-                                }
-                            </td>
-                            <td>
-                                @if (s.PullRequest is { } p2)
-                                {
-                                    <span class="mono">@p2.Reviews</span>
-                                    @if (p2.LastVerdict is { } v)
-                                    {
-                                        <span class="hp-muted"> · @Display.VerdictWord(v)</span>
-                                    }
-                                    <span class="hp-muted"> · @s.ReviewsHandedOn handed on</span>
-                                }
-                            </td>
-                            <td class="mono">@(s.LastActivityAt is { } at ? Display.Timestamp(at) : "—")</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        }
-    </section>
-
-    <section class="hp-section">
-        <h2>for an agent</h2>
-        @if (work.Issues.Count == 0)
-        {
-            <p class="hp-empty" data-testid="agents-no-work">No issue is handed to an agent. On the planner, <em>hand to an agent</em> puts the label <span class="mono">@work.Label</span> on an issue.</p>
-        }
-        else
-        {
-            <ul data-testid="agents-work">
-                @foreach (var i in work.Issues)
-                {
-                    var started = sessions.Any(x => string.Equals(x.Session.Repository, i.Repository, StringComparison.OrdinalIgnoreCase) && x.Session.Number == i.Number);
-                    <li data-testid="agents-work-item">
-                        @if (Display.HttpUrl(i.Url) is { } href)
-                        {
-                            <a class="mono" href="@href" target="_blank" rel="noopener noreferrer">@i.Repository#@i.Number</a>
-                        }
-                        @i.Title
-                        <span class="hp-muted">@(started ? "· a session works on it" : "· waiting for the runner")@(i.Auto ? " · taken unasked" : "")</span>
-                    </li>
-                }
-            </ul>
-        }
-    </section>
 }
 
 @code {
-    private Timer? _timer;
+    /// <summary>The page's clock, moved every 30 seconds: staleness and "due in N min" are time passing, not a report.</summary>
+    private DateTimeOffset _now = DateTimeOffset.UtcNow;
+    private Timer? _clock;
+
+    private WorkState SessionState(AgentSessionReport s, int max)
+    {
+        var reference = s.Repository is { } repo && s.Number is { } n ? $"{repo}#{n}" : null;
+        var pull = reference is not null && s.PullRequest is { } pr
+            ? Reviews.Snapshot.Rows.FirstOrDefault(r => string.Equals(r.Reference, $"{s.Repository}#{pr.Number}", StringComparison.OrdinalIgnoreCase))
+            : null;
+        var deployment = reference is null ? null : Deployments.ForIssue(reference).FirstOrDefault();
+
+        return WorkStates.OfSession(s, pull, deployment, max);
+    }
+
+    private DeploymentView? DeploymentOf(PullRequestReviewRow r) =>
+        r.State == PullRequestReviewState.Merged
+            ? Deployments.Recent.FirstOrDefault(d => d.PullRequests.Any(p => string.Equals(p.Reference, r.Reference, StringComparison.OrdinalIgnoreCase)))
+            : null;
 
     protected override void OnInitialized()
     {
         Board.Changed += OnChanged;
-
-        // Staleness is a matter of time passing, not of a report: the page looks again each half minute.
-        _timer = new Timer(_ => OnChanged(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        Reviews.Changed += OnChanged;
+        Deployments.Changed += OnChanged;
+        _clock = new Timer(_ => OnChanged(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        _now = DateTimeOffset.UtcNow;
+        StateHasChanged();
+    });
 
     public void Dispose()
     {
         Board.Changed -= OnChanged;
-        _timer?.Dispose();
+        Reviews.Changed -= OnChanged;
+        Deployments.Changed -= OnChanged;
+        _clock?.Dispose();
     }
 }

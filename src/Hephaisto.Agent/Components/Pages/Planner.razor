@@ -1,6 +1,9 @@
+@page "/"
+@page "/today"
 @page "/planner"
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
+@using Hephaisto.Agent.Agents
 @using Hephaisto.Agent.Deployments
 @using Hephaisto.Agent.Planner
 @using Hephaisto.Core.Planning
@@ -13,6 +16,9 @@
 @inject IJSRuntime Js
 @inject IAuthorizationService Authorization
 @inject Microsoft.Extensions.Options.IOptionsMonitor<Hephaisto.Agent.GitHub.GitHubOptions> GitHubOptions
+@inject IncidentQueries Incidents
+@inject IIncidentNotifier Notifier
+@inject ViewerZone Viewer
 @implements IDisposable
 @preservewhitespace true
 
@@ -29,9 +35,80 @@
     text. An address is a link only when it is an absolute http(s) address.
 *@
 
-<PageTitle>hephaisto — planner</PageTitle>
+@if (IsToday)
+{
+    var rows = TodayRows;
 
-<h1>planner <span class="hp-count" data-testid="planner-count">@HeadCount</span></h1>
+    <PageTitle>hephaisto — today</PageTitle>
+
+    <h1>today <span class="hp-count" data-testid="today-date">@Day</span></h1>
+
+    <div class="hp-filters hp-today-bar" data-testid="today-bar">
+        @foreach (var section in Sections)
+        {
+            var count = rows.Count(r => r.Section == section);
+            <a class="hp-today-count" href="#@SectionSlug(section)" data-testid="today-count" data-section="@SectionSlug(section)">@TodayBoard.Heading(section)<span class="hp-count">@count</span></a>
+        }
+
+        <span class="hp-filter-status">
+            <ActorField Viewer="_viewer" @bind-Name="_actor" TestId="planner-actor" />
+            <span class="hp-today-live" data-testid="today-live" title="The view follows the board, the agents, the reviewer and the deployments as they change; nothing needs a reload.">
+                live &middot; @(_snapshot.ReadAt is { } readAt ? $"board read {Display.TimeOnly(readAt)}" : _loading ? "reading the board…" : "no board")
+            </span>
+            <button type="button" data-testid="planner-refresh" disabled="@(_loading || _busy)" @onclick="() => LoadAsync(refresh: true)">refresh</button>
+        </span>
+    </div>
+
+    @if (_message is { } todayMessage)
+    {
+        <p class="@(todayMessage.Ok ? "hp-yes" : "hp-error")" data-testid="planner-message" data-ok="@(todayMessage.Ok ? "true" : "false")">
+            <span class="glyph">@(todayMessage.Ok ? "+" : "!!")</span> @todayMessage.Text
+        </p>
+    }
+
+    @if (_snapshot.State == PlannerState.Off)
+    {
+        <p class="hp-muted" data-testid="planner-off">
+            The planner is off (<span class="mono">github.planner.enabled</span>), so no issue of the board is planned here; sessions, pull
+            requests, deployments and incidents still are.
+        </p>
+    }
+    else if (_snapshot.State == PlannerState.Unreadable)
+    {
+        <p class="hp-error" data-testid="planner-unreadable"><span class="glyph">!!</span> The board could not be read: @_snapshot.Problem</p>
+    }
+
+    @ActiveLine(showNone: false)
+
+    @foreach (var section in Sections)
+    {
+        var part = rows.Where(r => r.Section == section).ToList();
+
+        <section class="hp-section hp-today-section" id="@SectionSlug(section)" data-testid="today-section" data-section="@SectionSlug(section)" data-count="@part.Count">
+            <h2>@TodayBoard.Heading(section) <span class="hp-count">@part.Count</span> <span class="hp-muted">@SectionHint(section)</span></h2>
+            @if (part.Count == 0)
+            {
+                <p class="hp-muted" data-testid="today-empty">@SectionEmpty(section)</p>
+            }
+            else
+            {
+                <div class="hp-tlist">
+                    @foreach (var row in part)
+                    {
+                        @TodayRowView(row)
+                    }
+                </div>
+            }
+        </section>
+    }
+
+    @DetailSection(_snapshot.Board, "")
+}
+else
+{
+<PageTitle>hephaisto — planning</PageTitle>
+
+<h1>planning <span class="hp-count" data-testid="planner-count">@HeadCount</span></h1>
 
 @if (_snapshot.State == PlannerState.Off)
 {
@@ -45,20 +122,30 @@
 else
 {
     <div class="hp-filters">
+        @* Planning (v0.17.0) is four parts: the walk that plans the day, the backlog (grouped under
+           its top-level issue, or by Status), a new issue, and the search - and the weekly review,
+           a page of its own. What happens today is the today view's. *@
         <span class="hp-seg" data-testid="planner-views">
             <button type="button" class="@Seg(ViewPlan)" aria-pressed="@Pressed(ViewName == ViewPlan)" data-testid="planner-view-plan"
                     @onclick="() => Go(ViewPlan)">plan the day</button>
-            <button type="button" class="@Seg(ViewBoard)" aria-pressed="@Pressed(ViewName == ViewBoard)" data-testid="planner-view-board"
-                    @onclick="() => Go(ViewBoard)">board</button>
-            <button type="button" class="@Seg(ViewToday)" aria-pressed="@Pressed(ViewName == ViewToday)" data-testid="planner-view-today"
-                    @onclick="() => Go(ViewToday)">today @ForToday.Count</button>
-            <button type="button" class="@Seg(ViewAll)" aria-pressed="@Pressed(ViewName == ViewAll)" data-testid="planner-view-all"
-                    @onclick="() => Go(ViewAll)">all open @_snapshot.Entries.Count</button>
+            <button type="button" class="@(ViewName is ViewAll or ViewBoard ? "on" : null)" aria-pressed="@Pressed(ViewName is ViewAll or ViewBoard)" data-testid="planner-view-backlog"
+                    @onclick="() => Go(ViewAll)">backlog @_snapshot.Entries.Count</button>
             <button type="button" class="@Seg(ViewNew)" aria-pressed="@Pressed(ViewName == ViewNew)" data-testid="planner-view-new"
                     @onclick="() => Go(ViewNew)">new issue</button>
             <button type="button" class="@Seg(ViewSearch)" aria-pressed="@Pressed(ViewName == ViewSearch)" data-testid="planner-view-search"
                     @onclick="() => Go(ViewSearch)">search</button>
         </span>
+        <a class="hp-linkbutton" href="planner/review" data-testid="nav-review">weekly review</a>
+
+        @if (ViewName is ViewAll or ViewBoard)
+        {
+            <span class="hp-seg small" data-testid="planner-backlog-layout">
+                <button type="button" class="@Seg(ViewAll)" aria-pressed="@Pressed(ViewName == ViewAll)" data-testid="planner-view-all"
+                        @onclick="() => Go(ViewAll)">grouped</button>
+                <button type="button" class="@Seg(ViewBoard)" aria-pressed="@Pressed(ViewName == ViewBoard)" data-testid="planner-view-board"
+                        @onclick="() => Go(ViewBoard)">by status</button>
+            </span>
+        }
 
         @if (ViewName == ViewPlan)
         {
@@ -274,107 +361,40 @@ else
                     </aside>
                 </div>
             }
-        }
-        else if (ViewName == ViewToday)
-        {
-            @if (ReadyForYou is { Count: > 0 } ready)
-            {
-                <section class="hp-section hp-planner-ready" data-testid="planner-ready">
-                    <h2>ready for you <span class="hp-count">@ready.Count</span></h2>
-                    <p class="hp-muted">Pull requests Hephaisto's reviewer passed on to a person, for no issue of today: review and merge them.</p>
+            @* The day, below the walk (v0.17.0): what is planned, left over, put away and later -
+               the lists planning the day decides about. Where each issue stands is the today view's. *@
+            @ActiveLine(showNone: true)
+
+            <section class="hp-section" data-testid="planner-today">
+                <h2>planned for today <span class="hp-count" data-testid="planner-today-count">@PlannedToday.Count</span> <span class="hp-muted">what is on today's list; <a href="">today</a> shows where each stands</span></h2>
+                @if (PlannedToday.Count == 0)
+                {
+                    <p class="hp-empty" data-testid="planner-today-empty">Nothing is planned for today yet: walk the board above and press <em>today</em>.</p>
+                }
+                else
+                {
                     <table class="hp-table">
                         <tbody>
-                            @foreach (var pull in ready)
+                            @foreach (var e in PlannedToday)
                             {
-                                <tr @key="pull.Reference" data-testid="planner-ready-row" data-reference="@pull.Reference">
-                                    <td>
-                                        <a class="hp-planner-row-title" href="@Display.HttpUrl(pull.Url)" target="_blank" rel="noopener">@pull.Title</a>
-                                        <span class="hp-planner-row-ref mono">@pull.Reference</span>
-                                    </td>
-                                    <td class="hp-muted">by <span class="mono">@pull.Author</span></td>
-                                    <td class="c-time">
-                                        @(pull.State == Hephaisto.Agent.Reviews.PullRequestReviewState.HandedOver ? $"{pull.Rounds} review rounds used up" : "nothing blocking")
-                                        @if (pull.Last?.At is { } reviewedAt)
-                                        {
-                                            <span class="hp-faint"> &middot; <When At="reviewedAt" /></span>
-                                        }
+                                var item = e.Item;
+
+                                <tr @key="item.ItemId" data-testid="planner-today-row" data-item="@item.ItemId" data-reference="@item.Reference" data-stage="@TodayStages.Slug(Stage(item).Stage)">
+                                    <td class="c-prio"><span class="mono @PriorityClass(board, e)">@(item.Field(PlannerQueue.PriorityField) ?? "--")</span></td>
+                                    <td>@IssueCell(e)</td>
+                                    <td class="c-time"><span class="hp-tstate @WorkStates.Css(Stage(item).Up)" data-testid="planner-stage-words">@Stage(item).Word</span></td>
+                                    <td class="c-act">
+                                        <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(item.ItemId, true)">work on it</button>
+                                        <a class="hp-planner-details" href="@DetailHref(e)" data-testid="planner-today-detail">details</a>
+                                        <button type="button" data-testid="planner-today-close" disabled="@RowLocked" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">close: done</button>
+                                        <button type="button" data-testid="planner-today-away" disabled="@RowLocked" @onclick="() => DayAsync(item.ItemId, PlannerDay.NotToday, false)">not today</button>
                                     </td>
                                 </tr>
                             }
                         </tbody>
                     </table>
-                </section>
-            }
-
-            <section class="hp-section hp-planner-active" data-testid="planner-active" data-item="@(Active?.Item.ItemId)">
-                <h2>active</h2>
-                @if (Active is { } a)
-                {
-                    var item = a.Item;
-
-                    <div class="hp-planner-active-item" data-testid="planner-active-item" data-reference="@item.Reference">
-                        <div class="hp-planner-active-main">
-                            @IssueCell(a)
-                            <div class="hp-planner-ids hp-muted">
-                                <span>prio <span class="mono @PriorityClass(board, a)">@(item.Field(PlannerQueue.PriorityField) ?? "--")</span></span>
-                                <span>status @(item.Field(PlannerQueue.StatusField) ?? "--")</span>
-                                @if (item.ParentUrl is { } parentUrl)
-                                {
-                                    <span>parent <span class="mono">@Display.ShortIssue(parentUrl)</span></span>
-                                }
-                                <span>@Pulls(item)</span>
-                                @if (a.CarriedOver)
-                                {
-                                    <span class="hp-warn" data-testid="planner-active-leftover">planned @PlannedWhen(a), still open</span>
-                                }
-                                @if (AgentsOn && WithAgent(item))
-                                {
-                                    <PlannerAgentState Repository="@item.Repository" Number="item.Number" />
-                                }
-                            </div>
-                            <div data-testid="planner-active-stage">@StageCell(Stage(item), item)</div>
-                        </div>
-                        <div class="c-act">
-                            <a class="hp-planner-details" href="@DetailHref(a)" data-testid="planner-active-detail" aria-current="@(Detail == item.ItemId ? "true" : null)">details</a>
-                            @if (a.CarriedOver)
-                            {
-                                <button type="button" data-testid="planner-active-today" disabled="@RowLocked" @onclick="() => DayAsync(item.ItemId, PlannerDay.Today, false)">today</button>
-                            }
-                            <button type="button" class="hp-submit" data-testid="planner-active-close" disabled="@RowLocked" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">close: done</button>
-                            <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(item.ItemId, false)">stop working on it</button>
-                            @if (AgentsOn)
-                            {
-                                @if (WithAgent(item))
-                                {
-                                    <button type="button" data-testid="planner-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(item.ItemId, false)">take back from the agent</button>
-                                }
-                                else
-                                {
-                                    <button type="button" data-testid="planner-agent-start" disabled="@RowLocked" title="the runner on the developer machine starts a coding agent for it" @onclick="() => AgentAsync(item.ItemId, true)">hand to an agent</button>
-                                }
-                            }
-                            <button type="button" data-testid="planner-active-away" disabled="@RowLocked" @onclick="() => DayAsync(item.ItemId, PlannerDay.NotToday, false)">not today</button>
-                        </div>
-                    </div>
-                }
-                else
-                {
-                    <p class="hp-muted" data-testid="planner-active-none">
-                        Nothing is being worked on right now. Pick one of today's issues with <em>work on it</em>; there is only ever one.
-                    </p>
                 }
             </section>
-
-            <div class="hp-status-grid">
-                <div class="hp-stat" data-testid="planner-stat" data-stat="today"><span class="hp-stat-label">for today</span><span class="hp-stat-value">@ForToday.Count(e => !e.CarriedOver)</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="leftover"><span class="hp-stat-label">left over</span><span class="hp-stat-value">@ForToday.Count(e => e.CarriedOver)</span><span class="hp-muted">from an earlier day</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="done"><span class="hp-stat-label">done today</span><span class="hp-stat-value">@_snapshot.ClosedToday.Count</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="away"><span class="hp-stat-label">put away</span><span class="hp-stat-value">@PutAway.Count</span><span class="hp-muted">come back tomorrow</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="later"><span class="hp-stat-label">later</span><span class="hp-stat-value">@Later.Count</span><span class="hp-muted">tomorrow and on</span></div>
-                <div class="hp-stat" data-testid="planner-stat" data-stat="undecided"><span class="hp-stat-label">not decided</span><span class="hp-stat-value">@_snapshot.Entries.Count(e => e.Day == PlannerDay.Undecided)</span><span class="hp-muted"><a href="planner?view=plan">go on planning</a></span></div>
-            </div>
-
-            @DetailSection(board, "planner?view=today")
 
             @if (LeftOver.Count > 0)
             {
@@ -410,122 +430,6 @@ else
                     </table>
                 </section>
             }
-
-            <section class="hp-section" data-testid="planner-today">
-                <h2>for today <span class="hp-count">@PlannedToday.Count</span></h2>
-                @if (PlannedToday.Count == 0)
-                {
-                    <p class="hp-empty" data-testid="planner-today-empty">Nothing is planned for today yet. <a href="planner?view=plan">Plan the day</a>, or pick items from <a href="planner?view=all">all open</a>.</p>
-                }
-                @{ var staged = Staged; }
-                @foreach (var (group, heading, hint) in StageGroups)
-                {
-                    var rows = staged.Where(r => r.Card.Group == group).ToList();
-
-                    @if (rows.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    <h3 class="hp-planner-stage-group" data-testid="planner-stage-group" data-group="@group">@heading <span class="hp-count">@rows.Count</span> <span class="hp-muted">@hint</span></h3>
-                    <table class="hp-table">
-                        <thead>
-                            <tr><th class="c-prio">prio</th><th>issue</th><th>where it stands</th><th>pull requests</th><th class="c-act">this day</th></tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var row in rows)
-                            {
-                                var item = row.Item;
-                                var card = row.Card;
-
-                                <tr @key="item.ItemId" data-testid="planner-today-row" data-item="@item.ItemId" data-reference="@item.Reference" data-stage="@TodayStages.Slug(card.Stage)">
-                                    <td class="c-prio"><span class="mono @(row.Entry is { } pe ? PriorityClass(board, pe) : null)">@(item.Field(PlannerQueue.PriorityField) ?? "--")</span></td>
-                                    <td>
-                                        @if (row.Entry is { } entry)
-                                        {
-                                            @IssueCell(entry)
-                                        }
-                                        else
-                                        {
-                                            <a class="hp-planner-row-title" href="@Display.HttpUrl(item.Url)" target="_blank" rel="noopener" data-testid="planner-row-title">@item.Title</a>
-                                            <span class="hp-planner-row-ref mono">@item.Reference <span class="hp-faint">closed</span></span>
-                                        }
-                                    </td>
-                                    <td class="c-time">
-                                        @StageCell(card, item)
-                                        <br /><span class="hp-faint">status @(item.Field(PlannerQueue.StatusField) ?? "--")</span>
-                                    </td>
-                                    <td>@Pulls(item)</td>
-                                    <td class="c-act">
-                                        @if (row.Entry is { } e)
-                                        {
-                                            @if (card.Stage == TodayStage.CanBeDone)
-                                            {
-                                                <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" title="close it as done; its Status goes to Done" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">mark done</button>
-                                            }
-                                            @if (card.Stage is TodayStage.Open or TodayStage.PlanToReview && Triage.Enabled)
-                                            {
-                                                <button type="button" class="@(card.Stage == TodayStage.Open ? "hp-submit" : null)" data-testid="planner-stage-analyse" disabled="@RowLocked"
-                                                        title="Claude reads the code and writes an analysis with an implementation plan on the issue" @onclick="() => AnalyseAsync(item)">@(card.Stage == TodayStage.Open ? "analyse and plan" : "analyse and plan again")</button>
-                                            }
-                                            @if (AgentsOn)
-                                            {
-                                                @if (WithAgent(item))
-                                                {
-                                                    <button type="button" data-testid="planner-today-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(item.ItemId, false)">take back from the agent</button>
-                                                }
-                                                else if (card.Stage is TodayStage.Open or TodayStage.PlanToReview or TodayStage.NeedsReview)
-                                                {
-                                                    <button type="button" class="@(card.Stage == TodayStage.PlanToReview ? "hp-submit" : null)" data-testid="planner-today-agent" disabled="@RowLocked" title="the runner on the developer machine starts a coding agent for it, from Claude's plan when there is one" @onclick="() => AgentAsync(item.ItemId, true)">hand to an agent</button>
-                                                    @if (card.Stage == TodayStage.PlanToReview)
-                                                    {
-                                                        <a class="hp-planner-details" href="@DetailHref(e)" data-testid="planner-stage-message" title="the details have the box for what the agent should do differently">with a message</a>
-                                                    }
-                                                }
-                                            }
-                                            <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(item.ItemId, true)">work on it</button>
-                                            <a class="hp-planner-details" href="@DetailHref(e)" data-testid="planner-today-detail" aria-current="@(Detail == item.ItemId ? "true" : null)">details</a>
-                                            @if (card.Stage != TodayStage.CanBeDone)
-                                            {
-                                                <button type="button" class="@(e.Reason is PlannerReason.MergedStillOpen or PlannerReason.SubIssuesDone ? "hp-submit" : null)"
-                                                        data-testid="planner-today-close" disabled="@RowLocked" @onclick="() => CloseAsync(item.ItemId, false, thenNext: false)">close: done</button>
-                                            }
-                                            <button type="button" data-testid="planner-today-away" disabled="@RowLocked" @onclick="() => DayAsync(item.ItemId, PlannerDay.NotToday, false)">not today</button>
-                                        }
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                }
-            </section>
-
-            <section class="hp-section">
-                <h2>done today <span class="hp-count">@_snapshot.ClosedToday.Count</span></h2>
-                @if (DoneToday.Count == 0)
-                {
-                    <p class="hp-muted">Nothing on the board was closed today.</p>
-                }
-                else
-                {
-                    <table class="hp-table">
-                        <tbody>
-                            @foreach (var item in DoneToday)
-                            {
-                                <tr @key="item.ItemId" class="is-done" data-testid="planner-done-row" data-item="@item.ItemId" data-reference="@item.Reference">
-                                    <td class="c-prio"><span class="hp-yes"><span class="glyph">+</span></span></td>
-                                    <td>
-                                        <span class="hp-planner-row-title" data-testid="planner-row-title">@item.Title</span>
-                                        <span class="hp-planner-row-ref mono">@item.Reference</span>
-                                    </td>
-                                    <td class="c-act">closed at <span class="mono">@(item.ClosedAt is { } at ? Display.TimeOnly(at) : "--")</span></td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                }
-            </section>
-
             <section class="hp-section">
                 <h2>put away for today <span class="hp-count">@PutAway.Count</span></h2>
                 @if (PutAway.Count == 0)
@@ -548,7 +452,6 @@ else
                     </table>
                 }
             </section>
-
             @if (Later.Count > 0)
             {
                 <section class="hp-section" data-testid="planner-later">
@@ -584,7 +487,6 @@ else
                 <span class="hp-muted" data-testid="planner-search-count">@SearchHits.Count found</span>
             </div>
 
-            @DetailSection(board, SearchHref(null))
 
             @if (SearchHits.Count == 0)
             {
@@ -835,7 +737,7 @@ else
                     <p class="hp-yes" data-testid="planner-new-opened" data-reference="@opened.Reference" data-item="@opened.ItemId">
                         <span class="glyph">+</span>
                         <span class="mono">@opened.Reference</span> is open.
-                        <a href="@($"planner?view=today&detail={Uri.EscapeDataString(opened.ItemId)}")" data-testid="planner-new-details">see its details</a>
+                        <a href="@PanelHref(opened.ItemId)" data-testid="planner-new-details">see its details</a>
                         @if (Display.HttpUrl(opened.Url) is { } openedUrl)
                         {
                             <text> &middot; </text><a href="@openedUrl" target="_blank" rel="noopener">open on GitHub</a>
@@ -974,9 +876,11 @@ else
     }
 }
 
+@DetailSection(_snapshot.Board, CloseHref)
+}
+
 @code {
     private const string ViewPlan = "plan";
-    private const string ViewToday = "today";
     private const string ViewAll = "all";
     private const string ViewNew = "new";
     private const string ViewSearch = "search";
@@ -1095,9 +999,8 @@ else
     /// </summary>
     private string ViewName => View switch
     {
-        ViewToday or ViewAll or ViewNew or ViewSearch or ViewBoard or ViewPlan => View,
-        _ when !string.IsNullOrEmpty(Item) || !string.IsNullOrEmpty(WalkParameter) => ViewPlan,
-        _ => ViewToday,
+        ViewAll or ViewNew or ViewSearch or ViewBoard or ViewPlan => View,
+        _ => ViewPlan,
     };
 
     /// <summary>A column of the board view: a Status option by its place, or the items with no Status (index -1).</summary>
@@ -1179,20 +1082,11 @@ else
     /// <summary>Planned today.</summary>
     private IReadOnlyList<PlannerEntry> PlannedToday => [.. ForToday.Where(e => !e.CarriedOver && !e.Active)];
 
-    /// <summary>The today view's three parts (rc8), in order: what needs the person, what agents do, what nobody does yet.</summary>
-    private static readonly (string Group, string Heading, string Hint)[] StageGroups =
-    [
-        ("you", "needs you", "a review, a plan, a finding, or one to mark done"),
-        ("agents", "agents at it", "Claude, a coding agent, Hephaisto's reviewer, or the deployment"),
-        ("open", "open", "nobody works on it yet"),
-    ];
-
     private IReadOnlyList<PlannerEntry> PutAway => [.. _snapshot.Entries.Where(e => e.Day == PlannerDay.NotToday)];
 
     private string HeadCount => ViewName switch
     {
         _ when _snapshot.State != PlannerState.Read => string.Empty,
-        ViewToday => Day,
         ViewAll => $"{_snapshot.Entries.Count} open",
         ViewNew => "new issue",
         ViewSearch => "search",
@@ -1219,7 +1113,16 @@ else
         _state = StateParameter is SearchClosed or SearchAll ? StateParameter : SearchOpen;
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
 
+        // The today view was /planner's (rc7-rc9); it is the console's own page now (v0.17.0).
+        if (!IsToday && View == "today")
+        {
+            Nav.NavigateTo(string.IsNullOrEmpty(Detail) ? string.Empty : $"?detail={Uri.EscapeDataString(Detail)}", replace: true);
+            return;
+        }
+
         await LoadAsync(refresh: false);
+        await ReadIncidentsAsync();
+        _ = ListenIncidentsAsync(_cts.Token);
 
         // What changes the kept board while the page is open - a click in a panel of this page or
         // on another, the warm read seeing a pull request, the runner handing an issue over -
@@ -1232,7 +1135,7 @@ else
         Reviews.Changed += OnStagesChanged;
         DeploymentTracker.Changed += OnStagesChanged;
         Triage.Ended += OnTriageEnded;
-        _tick = new Timer(_ => OnStagesChanged(), null, StageTick, StageTick);
+        _tick = new Timer(_ => _ = InvokeAsync(TickAsync), null, StageTick, StageTick);
         _ = ReadNotesAsync();
     }
 
@@ -1243,7 +1146,7 @@ else
 
     private void OnStagesChanged() => _ = InvokeAsync(() =>
     {
-        if (_busy || _loading || ViewName != ViewToday)
+        if (_busy || _loading)
         {
             return;
         }
@@ -1252,6 +1155,17 @@ else
         _now = DateTimeOffset.UtcNow;
         StateHasChanged();
     });
+
+    /// <summary>The half-minute tick: also the incidents, which have events of their own but no harm in a look.</summary>
+    private async Task TickAsync()
+    {
+        if (IsToday)
+        {
+            await ReadIncidentsAsync();
+        }
+
+        OnStagesChanged();
+    }
 
     /// <summary>Claude answered: its analysis is a new comment, so the issue's notes are read again.</summary>
     private void OnTriageEnded(TriageRun run)
@@ -1446,7 +1360,7 @@ else
         _message = null;
     }
 
-    private void Go(string view) => Nav.NavigateTo(view == ViewToday ? "planner" : $"planner?view={view}");
+    private void Go(string view) => Nav.NavigateTo(view == ViewPlan ? "planner" : $"planner?view={view}");
 
     private void OnWalkChanged(ChangeEventArgs e)
     {
@@ -1522,42 +1436,6 @@ else
             DateTimeOffset.UtcNow));
     }
 
-    /// <summary>The day's issues by stage: what needs the person, what agents do, what nobody does yet; by priority within a stage.</summary>
-    private IReadOnlyList<StagedRow> Staged
-    {
-        get
-        {
-            var rows = PlannedToday.Select(e => new StagedRow(e.Item, e, Stage(e.Item))).ToList();
-
-            foreach (var item in _snapshot.ClosedToday)
-            {
-                if (rows.All(r => r.Item.ItemId != item.ItemId) && Stage(item) is { Stage: TodayStage.Deploying or TodayStage.CheckFailed } card)
-                {
-                    rows.Add(new StagedRow(item, null, card));
-                }
-            }
-
-            return [.. rows.OrderBy(r => r.Card.Stage)];
-        }
-    }
-
-    /// <summary>Closed today and past its deployment, or never deployed: the done list. The ones still followed are in the stages above.</summary>
-    private IReadOnlyList<BoardItem> DoneToday =>
-        [.. _snapshot.ClosedToday.Where(i => Stage(i).Stage is not (TodayStage.Deploying or TodayStage.CheckFailed))];
-
-    /// <summary>Pull requests Hephaisto's reviewer passed to a person that link no issue of the day: the person's too.</summary>
-    private IReadOnlyList<Hephaisto.Agent.Reviews.PullRequestReviewRow> ReadyForYou
-    {
-        get
-        {
-            var linked = ForToday.SelectMany(e => e.Item.PullRequests).Select(p => p.Reference).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            return [.. Reviews.Snapshot.Rows
-                .Where(r => r.Group == Hephaisto.Agent.Reviews.PullRequestReviewGroup.ReadyForYou && !linked.Contains(r.Reference))
-                .OrderByDescending(r => r.Last?.At ?? r.UpdatedAt)];
-        }
-    }
-
     private async Task AnalyseAsync(BoardItem item)
     {
         if (_busy)
@@ -1595,27 +1473,6 @@ else
             ? DeploymentTimeline.Of(d, Service.Notes(item), DateTimeOffset.UtcNow)
             : null;
 
-    private RenderFragment StageCell(TodayCard card, BoardItem item) =>
-        @<span class="hp-planner-stage" data-testid="planner-stage" data-stage="@TodayStages.Slug(card.Stage)" data-group="@card.Group">
-            <span class="hp-planner-stage-words @(card.Group == "you" ? "hp-warn" : null)" data-testid="planner-stage-words">@card.Words</span>
-            @if (card.Since is { } since)
-            {
-                <span class="hp-faint"> since <When At="since" /></span>
-            }
-            @if (card.Detail is { } detail)
-            {
-                <br /><span class="hp-muted" data-testid="planner-stage-detail">@detail</span>
-            }
-            @if (Display.HttpUrl(card.Link) is { } link)
-            {
-                <br /><a href="@link" target="_blank" rel="noopener" data-testid="planner-stage-link">@(card.LinkText ?? "open")</a>
-            }
-            @if (TimelineOf(card, item) is { } timeline)
-            {
-                <br /><DeploymentTimelineLine Timeline="timeline" Now="_now" />
-            }
-        </span>;
-
     private Task AgentAsync(string itemId, bool on) =>
         ActAsync(itemId, (actor, ct) => Service.SetAgentAsync(itemId, on, actor, ct), thenNext: false);
 
@@ -1623,12 +1480,14 @@ else
         ActAsync(itemId, (actor, ct) => Service.ScheduleAsync(itemId, when, actor, ct), thenNext);
 
     /// <summary>
-    /// One issue in detail, for the today view and the search: the card with every button for an
-    /// open issue (a closed one's card offers nothing), its comments, and what Claude said.
+    /// One issue in a panel beside the list (v0.17.0), for the today view, the backlog and the
+    /// search: its stage and next steps on top, the card with every button for an open issue (a
+    /// closed one's card offers nothing), the agent's state, its comments with the box that
+    /// messages the agent, and what Claude said. Opened and closed by the address (?detail=).
     /// </summary>
-    private RenderFragment DetailSection(Board board, string backHref)
+    private RenderFragment DetailSection(Board? board, string backHref)
     {
-        if (string.IsNullOrEmpty(Detail))
+        if (string.IsNullOrEmpty(Detail) || board is null)
         {
             return _ => { };
         }
@@ -1641,22 +1500,73 @@ else
                 ? new PlannerEntry(closedItem, PlannerReason.None, [], PlannerDay.Undecided, false, null, closedItem.UpdatedAt)
                 : _seen.TryGetValue(detailId, out var seen) ? seen : null);
         var closedHow = detailClosed.How ?? (detailShown is { Item.Open: false } ? "closed" : null);
+        var card = detailShown is null ? null : Stage(detailShown.Item);
 
-        return @<section class="hp-section hp-planner-detail" data-testid="planner-detail" data-item="@detailId">
-            <div class="hp-planner-walk">
-                <h2>issue details</h2>
-                <a href="@backHref" data-testid="planner-detail-close">back to the list</a>
+        return @<aside class="hp-drawer" data-testid="planner-detail" data-item="@detailId" aria-label="issue details">
+            <div class="hp-drawer-head">
+                <h2>@(detailShown?.Item.Reference ?? "issue details")</h2>
+                <a class="hp-linkbutton" href="@backHref" data-testid="planner-detail-close">close</a>
             </div>
-            @if (detailShown is null)
+            @if (detailShown is null || card is null)
             {
                 <p class="hp-empty" data-testid="planner-detail-gone">This item is not on the board.</p>
             }
             else
             {
+                var item = detailShown.Item;
+
+                <div class="hp-drawer-actions" data-testid="planner-detail-stage" data-stage="@TodayStages.Slug(card.Stage)">
+                    <span class="hp-tstate @WorkStates.Css(card.Up)" data-testid="today-state">@card.Word</span>
+                    <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(card.Up)</span> @WorkStates.Word(card.Up)</span>
+                    <span class="hp-muted">@card.Words@(card.Detail is { } why ? $": {why}" : null)</span>
+                    @if (card.Since is { } since)
+                    {
+                        <span class="hp-faint">since <When At="since" Now="_now" /></span>
+                    }
+                </div>
+                @if (item.Open)
+                {
+                    <div class="hp-drawer-actions" data-testid="planner-detail-actions">
+                        @if (card.Stage == TodayStage.CanBeDone)
+                        {
+                            <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" @onclick="() => CloseAsync(detailId, false, thenNext: false)">mark done</button>
+                        }
+                        @if (Triage.Enabled && card.Stage is TodayStage.Open or TodayStage.PlanToReview)
+                        {
+                            <button type="button" class="@(card.Stage == TodayStage.Open ? "hp-submit" : null)" data-testid="planner-stage-analyse" disabled="@RowLocked"
+                                    @onclick="() => AnalyseAsync(item)">@(card.Stage == TodayStage.Open ? "analyse and plan" : "analyse and plan again")</button>
+                        }
+                        @if (AgentsOn)
+                        {
+                            @if (WithAgent(item))
+                            {
+                                <button type="button" data-testid="planner-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(detailId, false)">take back from the agent</button>
+                            }
+                            else
+                            {
+                                <button type="button" class="@(card.Stage == TodayStage.PlanToReview ? "hp-submit" : null)" data-testid="planner-agent-start" disabled="@RowLocked"
+                                        title="the runner on the developer machine starts a coding agent for it; to tell it something first, write it in the comment box below and press 'hand to an agent with this'"
+                                        @onclick="() => AgentAsync(detailId, true)">hand to an agent</button>
+                            }
+                        }
+                        @if (detailEntry?.Active == true)
+                        {
+                            <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(detailId, false)">stop working on it</button>
+                        }
+                        else
+                        {
+                            <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(detailId, true)">work on it</button>
+                        }
+                    </div>
+                }
+                @if (TimelineOf(card, item) is { } timeline)
+                {
+                    <p><DeploymentTimelineLine Timeline="timeline" Now="_now" /></p>
+                }
                 <div class="hp-planner">
                     <div>
                         <PlannerItemCard @key="detailId" Entry="detailShown" Board="board" Open="@(detailEntry is not null)" ClosedHow="@closedHow"
-                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(detailShown.Item.Reference)" Notes="Service.Notes(detailShown.Item)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(item.Reference)" Notes="Service.Notes(item)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="true" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(detailId, day, thenNext: false)"
@@ -1665,19 +1575,19 @@ else
                                          OnAssign="choice => AssignAsync(detailId, choice.Login, choice.Assign)"
                                          OnSchedule="when => PlanLaterAsync(detailId, when, thenNext: false)"
                                          IssueLink="Service.DetailHrefFor" />
-                        @if (AgentsOn && WithAgent(detailShown.Item))
+                        @if (AgentsOn && WithAgent(item))
                         {
-                            <p class="hp-muted" data-testid="planner-detail-agent">with an agent: <PlannerAgentState Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number" /></p>
+                            <p class="hp-muted" data-testid="planner-detail-agent">with an agent: <PlannerAgentState Repository="@item.Repository" Number="item.Number" /></p>
                         }
-                        <PlannerCommentsPanel Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number"
+                        <PlannerCommentsPanel Repository="@item.Repository" Number="item.Number"
                                               Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated"
-                                              ItemId="@detailShown.Item.ItemId" AgentsOn="AgentsOn" WithAgent="WithAgent(detailShown.Item)" />
+                                              ItemId="@item.ItemId" AgentsOn="AgentsOn" WithAgent="WithAgent(item)" />
                     </div>
-                    <PlannerClaudePanel Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number"
+                    <PlannerClaudePanel Repository="@item.Repository" Number="item.Number"
                                         Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />
                 </div>
             }
-        </section>;
+        </aside>;
     }
 
     /// <summary>
@@ -1834,7 +1744,7 @@ else
             </span>
         </text>;
 
-    private static string DetailHref(PlannerEntry entry) => $"planner?view=today&detail={Uri.EscapeDataString(entry.Item.ItemId)}";
+    private string DetailHref(PlannerEntry entry) => PanelHref(entry.Item.ItemId);
 
     private void ChooseNew(string field, string option, bool current)
     {
@@ -1975,6 +1885,291 @@ else
                 ? $" {group.First().Reference} {Display.PullStateWord(group.Key)} "
                 : $" {group.Count().ToString(CultureInfo.InvariantCulture)} {Display.PullStateWord(group.Key)} ");
             builder.CloseElement();
+        }
+    };
+
+    // ---------------------------------------------------------------- today (v0.17.0)
+
+    private static readonly TodaySection[] Sections = [TodaySection.NeedsYou, TodaySection.Running, TodaySection.Planned, TodaySection.Done];
+
+    /// <summary>The today view is this page at <c>/</c> (and <c>/today</c>); <c>/planner</c> is planning.</summary>
+    private bool IsToday
+    {
+        get
+        {
+            var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
+            return path is "" or "today";
+        }
+    }
+
+    /// <summary>Incidents that are not over, read on load, on every incident event and on the tick.</summary>
+    private IReadOnlyList<TodayIncident> _incidents = [];
+
+    private static readonly IncidentState[] Over = [IncidentState.Resolved, IncidentState.Closed, IncidentState.Expired, IncidentState.Suppressed];
+
+    private async Task ReadIncidentsAsync()
+    {
+        try
+        {
+            var list = await Incidents.ListAsync(new IncidentListQuery { OpenOnly = true, Limit = 50 }, _cts?.Token ?? CancellationToken.None);
+            _incidents = [.. list.Where(i => !Over.Contains(i.State)).Select(i => new TodayIncident(i.Id, i.Title, i.State, i.OpenedAt, i.Workload, i.LastSignalAt))];
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            // A database blip keeps the last list: the rest of the view does not need the database.
+        }
+    }
+
+    private async Task ListenIncidentsAsync(CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in Notifier.SubscribeAsync(ct))
+            {
+                if (!IsToday)
+                {
+                    continue;
+                }
+
+                await ReadIncidentsAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Everything the view is made of, through the one function that orders it.</summary>
+    private IReadOnlyList<TodayRow> TodayRows
+    {
+        get
+        {
+            var o = GitHubOptions.CurrentValue;
+            var issues = new List<TodayIssue>();
+
+            foreach (var e in ForToday)
+            {
+                issues.Add(new TodayIssue(e.Item, Stage(e.Item), e.CarriedOver, DeploymentTracker.ForIssue(e.Item.Reference).FirstOrDefault()));
+            }
+
+            foreach (var item in _snapshot.ClosedToday)
+            {
+                if (issues.All(i => i.Item.ItemId != item.ItemId) && Stage(item) is { Stage: TodayStage.Deploying or TodayStage.CheckFailed } card)
+                {
+                    issues.Add(new TodayIssue(item, card, false, DeploymentTracker.ForIssue(item.Reference).FirstOrDefault()));
+                }
+            }
+
+            var closed = _snapshot.Board?.Items.Where(i => !i.Open).ToList() ?? [];
+
+            return TodayBoard.Of(new TodayInputs(
+                issues,
+                closed,
+                Reviews.Snapshot.Rows,
+                AgentsOn ? Agents.Runners : [],
+                DeploymentTracker.Enabled ? DeploymentTracker.Recent : [],
+                _incidents,
+                o.PullRequestReview.MaxReviewsPerPullRequest,
+                Triage.Enabled,
+                AgentsOn,
+                DoneSince(),
+                _snapshot.Board?.Items.GroupBy(i => i.Reference, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)));
+        }
+    }
+
+    /// <summary>The start of yesterday where the viewer is: "done recently" is today and yesterday.</summary>
+    private DateTimeOffset DoneSince()
+    {
+        var local = TimeZoneInfo.ConvertTime(_now, Viewer.Zone);
+        var start = new DateTimeOffset(local.Date.AddDays(-1), local.Offset);
+        return start.ToUniversalTime();
+    }
+
+    private static string SectionSlug(TodaySection section) => section switch
+    {
+        TodaySection.NeedsYou => "needs-you",
+        TodaySection.Running => "running",
+        TodaySection.Planned => "planned",
+        _ => "done",
+    };
+
+    private static string SectionHint(TodaySection section) => section switch
+    {
+        TodaySection.NeedsYou => "reviews, plans, findings, questions, issues to close",
+        TodaySection.Running => "agents, Claude, Hephaisto's reviews, deployments, incidents",
+        TodaySection.Planned => "issues of the day nobody works on yet",
+        _ => "today and yesterday",
+    };
+
+    private string SectionEmpty(TodaySection section) => section switch
+    {
+        TodaySection.NeedsYou => "Nothing waits for you.",
+        TodaySection.Running => "Nothing runs right now.",
+        TodaySection.Planned => _snapshot.State == PlannerState.Read && ForToday.Count == 0
+            ? "Nothing is planned for today yet: plan the day under planning."
+            : "Every issue of the day is under way.",
+        _ => "Nothing was closed, merged or deployed today or yesterday.",
+    };
+
+    private RenderFragment TodayRowView(TodayRow row) =>
+        @<article class="hp-trow @(row.ItemId is not null && row.ItemId == Detail ? "is-open" : null) @(row.Section == TodaySection.Done ? "is-done" : null)" @key="row.Key"
+                  data-testid="today-row" data-key="@row.Key" data-section="@SectionSlug(row.Section)" data-kind="@row.Kind.ToString().ToLowerInvariant()"
+                  data-turn="@row.Turn.ToString().ToLowerInvariant()" data-stage="@(row.Stage is { } st ? TodayStages.Slug(st) : null)"
+                  data-item="@row.ItemId" data-reference="@row.Reference">
+            <div class="hp-trow-state">
+                <span class="hp-tstate @WorkStates.Css(row.Turn)" data-testid="today-state">@row.State</span>
+                <span class="hp-turn" data-testid="today-turn" title="whose turn it is"><span class="glyph">@WorkStates.Glyph(row.Turn)</span> @WorkStates.Word(row.Turn)</span>
+            </div>
+            <div class="hp-trow-main">
+                @if (row.ItemId is { } itemId)
+                {
+                    <a class="hp-trow-title" href="@PanelHref(itemId)" data-testid="today-title">@row.Title</a>
+                }
+                else if (row.Kind == TodayKind.Incident)
+                {
+                    <a class="hp-trow-title" href="@(row.IncidentId is { } incidentId ? $"incidents/{incidentId}" : "incidents")" data-testid="today-title">@row.Title</a>
+                }
+                else if (Display.HttpUrl(row.Link) is { } titleLink)
+                {
+                    <a class="hp-trow-title" href="@titleLink" target="_blank" rel="noopener" data-testid="today-title">@row.Title</a>
+                }
+                else
+                {
+                    <span class="hp-trow-title" data-testid="today-title">@row.Title</span>
+                }
+                <span class="hp-trow-ref hp-planner-ids">
+                    <span class="mono">@row.Reference</span>
+                    <span class="hp-chip">@KindWord(row.Kind)</span>
+                    @if (row.CarriedOver)
+                    {
+                        <span class="hp-chip" data-testid="today-carried">from an earlier day</span>
+                    }
+                    @if (row.ItemId is not null && _snapshot.Active?.Item.ItemId == row.ItemId)
+                    {
+                        <span class="hp-chip" data-testid="today-working">you work on it</span>
+                    }
+                    @if (row.Action is not (TodayAction.Link or TodayAction.Review) && row.LinkText is { } linkText && Display.HttpUrl(row.Link) is { } refLink)
+                    {
+                        <a href="@refLink" target="_blank" rel="noopener noreferrer" data-testid="today-link">@linkText</a>
+                    }
+                </span>
+                @if (row.Detail is { } detail)
+                {
+                    <span class="hp-trow-detail hp-muted" data-testid="today-detail">@detail</span>
+                }
+                @if (row.Deployment is { } deployment)
+                {
+                    <DeploymentTimelineLine Timeline="DeploymentTimeline.Of(deployment, deployment.Issues.Count == 1 ? Service.NotesOf(deployment.Issues[0]) : null, _now)" Now="_now" />
+                }
+            </div>
+            <div class="hp-trow-since" data-testid="today-since">
+                @if (row.Since is { } since)
+                {
+                    <text>@(row.Section == TodaySection.Done ? "at " : "since ")</text><When At="since" Now="_now" />
+                }
+                else
+                {
+                    <span class="hp-faint">@(row.CarriedOver ? "from an earlier day" : row.Section == TodaySection.Planned ? "on today's list" : "not known")</span>
+                }
+            </div>
+            <div class="hp-trow-act">@ActionView(row)</div>
+        </article>;
+
+    private static string KindWord(TodayKind kind) => kind switch
+    {
+        TodayKind.PullRequest => "pull request",
+        TodayKind.Session => "agent session",
+        TodayKind.Queued => "queued",
+        TodayKind.Deployment => "deployment",
+        TodayKind.Incident => "incident",
+        _ => "issue",
+    };
+
+    /// <summary>The row's one next step, and its details beside it when the step is not the details.</summary>
+    private RenderFragment ActionView(TodayRow row) =>
+        @<text>
+            @switch (row.Action)
+            {
+                case TodayAction.MarkDone when row.ItemId is { } id:
+                    <button type="button" class="hp-submit" data-testid="today-action" data-action="mark-done" disabled="@RowLocked" title="close it as done; its Status goes to Done"
+                            @onclick="() => CloseAsync(id, false, thenNext: false)">mark done</button>
+                    break;
+                case TodayAction.Analyse when row.ItemId is { } id && Service.BoardItem(id) is { } analysed:
+                    <button type="button" class="hp-submit" data-testid="today-action" data-action="analyse" disabled="@RowLocked"
+                            title="Claude reads the code and writes an analysis with an implementation plan on the issue" @onclick="() => AnalyseAsync(analysed)">analyse and plan</button>
+                    break;
+                case TodayAction.HandToAgent when row.ItemId is { } id:
+                    <button type="button" class="hp-submit" data-testid="today-action" data-action="hand-to-agent" disabled="@RowLocked"
+                            title="the runner on the developer machine starts a coding agent for it, from Claude's plan when there is one" @onclick="() => AgentAsync(id, true)">hand to an agent</button>
+                    break;
+                case TodayAction.Review when Display.HttpUrl(row.Link) is { } review:
+                    <a class="hp-linkbutton hp-submit" href="@review" target="_blank" rel="noopener" data-testid="today-action" data-action="review">review @(row.LinkText)</a>
+                    break;
+                case TodayAction.ReadFinding when Display.HttpUrl(row.Link) is { } finding:
+                    <a class="hp-linkbutton hp-submit" href="@finding" target="_blank" rel="noopener" data-testid="today-action" data-action="read-finding">read the finding</a>
+                    break;
+                case TodayAction.AnswerAgent when row.ItemId is { } id:
+                    <a class="hp-linkbutton hp-submit" href="@PanelHref(id)" data-testid="today-action" data-action="answer-agent">answer the agent</a>
+                    break;
+                case TodayAction.OpenIncident:
+                    <a class="hp-linkbutton" href="@(row.IncidentId is { } incident ? $"incidents/{incident}" : "incidents")" data-testid="today-action" data-action="open-incident">@(row.IncidentId is null ? "open the list" : "open the incident")</a>
+                    break;
+                case TodayAction.Link when Display.HttpUrl(row.Link) is { } link:
+                    <a class="hp-linkbutton" href="@link" target="_blank" rel="noopener" data-testid="today-action" data-action="link">open @(row.LinkText ?? "it")</a>
+                    break;
+                default:
+                    @if (row.ItemId is { } detailsOnly)
+                    {
+                        <a class="hp-linkbutton" href="@PanelHref(detailsOnly)" data-testid="today-action" data-action="details">details</a>
+                    }
+                    else if (Display.HttpUrl(row.Link) is { } only)
+                    {
+                        <a class="hp-linkbutton" href="@only" target="_blank" rel="noopener" data-testid="today-action" data-action="link">open @(row.LinkText ?? "it")</a>
+                    }
+                    break;
+            }
+            @if (row.ItemId is { } panel && row.Action is not (TodayAction.Details or TodayAction.AnswerAgent))
+            {
+                <a class="hp-planner-details" href="@PanelHref(panel)" data-testid="today-details">details</a>
+            }
+        </text>;
+
+    /// <summary>The issue's panel over the page the person is on.</summary>
+    private string PanelHref(string itemId) =>
+        IsToday ? $"?detail={Uri.EscapeDataString(itemId)}"
+        : ViewName == ViewSearch ? SearchHref(itemId)
+        : $"planner?view={ViewName}&detail={Uri.EscapeDataString(itemId)}";
+
+    /// <summary>The page the panel closes to: the same view without it.</summary>
+    private string CloseHref => ViewName == ViewSearch ? SearchHref(null) : $"planner?view={ViewName}";
+
+
+    /// <summary>
+    /// The one issue worked on right now (rc5), above the lists: on the today view and above the
+    /// day's plan, where "nothing" is said too, so it is clear that one can be started.
+    /// </summary>
+    private RenderFragment ActiveLine(bool showNone) => __builder =>
+    {
+        if (Active is { } working)
+        {
+            <p class="hp-today-active" data-testid="planner-active" data-item="@working.Item.ItemId">
+                <span class="hp-turn"><span class="glyph">*</span> you work on</span>
+                <a class="hp-trow-title" href="@DetailHref(working)" data-testid="planner-active-item" data-reference="@working.Item.Reference">@working.Item.Title</a>
+                <span class="mono hp-muted">@working.Item.Reference</span>
+                <span class="hp-tstate @WorkStates.Css(Stage(working.Item).Up)" data-testid="planner-active-stage">@Stage(working.Item).Word</span>
+                <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(working.Item.ItemId, false)">stop working on it</button>
+                <button type="button" data-testid="planner-active-away" disabled="@RowLocked" @onclick="() => DayAsync(working.Item.ItemId, PlannerDay.NotToday, false)">not today</button>
+            </p>
+        }
+        else if (showNone && _snapshot.State == PlannerState.Read)
+        {
+            <p class="hp-today-active hp-muted" data-testid="planner-active">
+                <span data-testid="planner-active-none">Nothing is worked on right now: <em>work on it</em> on one of the day's issues starts it.</span>
+            </p>
         }
     };
 

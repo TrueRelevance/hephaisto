@@ -1,0 +1,206 @@
+using Hephaisto.Agent.Agents;
+using Hephaisto.Agent.Deployments;
+using Hephaisto.Agent.GitHub;
+using Hephaisto.Agent.Planner;
+using Hephaisto.Agent.Reviews;
+using Hephaisto.Core.Domain;
+using Hephaisto.Core.Planning;
+using Hephaisto.Tests.TestData;
+
+namespace Hephaisto.Tests.Planner;
+
+/// <summary>
+/// The today view's rows (v0.17.0): every row has a state, a turn and an action; each thing
+/// shows once; the parts come in the owner's order. And the words of WorkStates, which the
+/// agents page shows too.
+/// </summary>
+public sealed class TodayBoardTests
+{
+    private static readonly DateTimeOffset Now = Given.Now;
+    private static readonly DateTimeOffset Yesterday = Now.UtcDateTime.Date.AddDays(-1);
+
+    private static BoardItem Item(int number, bool open = true, DateTimeOffset? closedAt = null, BoardPullRequest[]? pulls = null) =>
+        new($"PVTI_{number}", $"I_{number}", "acme/api", number, $"Issue {number}", $"https://github.com/acme/api/issues/{number}", "Task", "reporter",
+            open, Now.AddDays(-9), Now.AddHours(-1), closedAt, null, 0, 0,
+            new Dictionary<string, string> { ["Status"] = "Ready", ["Priority"] = "P1" }, [], [], pulls ?? []);
+
+    private static PullRequestReviewRow Pull(int number, PullRequestReviewState state, int rounds = 1, DateTimeOffset? closedAt = null, string repository = "acme/web") =>
+        new(repository, number, $"Pull {number}", $"https://github.com/{repository}/pull/{number}", "tr-agent-dev", false, "abc1234", Now.AddMinutes(-30), state, rounds,
+            rounds == 0 ? null : new PostedReview(1, "abc1234", "COMMENT", rounds, "ok", Now.AddMinutes(-20), $"https://github.com/{repository}/pull/{number}#review-1"), null, closedAt);
+
+    private static AgentSessionReport Session(string title, string status, string? repository = null, int? number = null, AgentPullRequestReport? pull = null) =>
+        new(Guid.NewGuid().ToString("N"), title, status, repository, number, null, pull, 0, Now.AddMinutes(-5), null);
+
+    private static AgentRunnerView Runner(params AgentSessionReport[] sessions) =>
+        new("studio", "flo", Now.AddSeconds(-20), false, sessions, [], [new AgentQueuedReport("acme/infra", 3, "one agent per repository: acme/infra#2 has it")]);
+
+    private static TodayIssue Issue(BoardItem item, TodayStage stage, string state, TodayTurn turn, string? link = null) =>
+        new(item, new TodayCard(stage, state, null, link, link is null ? null : "#1", Now.AddMinutes(-10), turn, state), false, null);
+
+    private static TodayInputs Inputs(
+        TodayIssue[]? issues = null, BoardItem[]? closed = null, PullRequestReviewRow[]? pulls = null, AgentRunnerView[]? runners = null,
+        DeploymentView[]? deployments = null, TodayIncident[]? incidents = null) =>
+        new(issues ?? [], closed ?? [], pulls ?? [], runners ?? [], deployments ?? [], incidents ?? [], 5, TriageOn: true, AgentsOn: true, Yesterday);
+
+    [Fact]
+    public void Every_row_has_a_state_a_turn_and_an_action_and_the_parts_come_in_the_owners_order()
+    {
+        var rows = TodayBoard.Of(Inputs(
+            issues:
+            [
+                Issue(Item(1), TodayStage.Open, "not started", TodayTurn.Nobody),
+                Issue(Item(2), TodayStage.NeedsReview, "ready for review", TodayTurn.You, "https://github.com/acme/api/pull/20"),
+                Issue(Item(3), TodayStage.AgentImplementing, "implementing", TodayTurn.Agent),
+                Issue(Item(4), TodayStage.CanBeDone, "merged", TodayTurn.You),
+            ],
+            closed: [Item(9, open: false, closedAt: Now.AddHours(-3)), Item(10, open: false, closedAt: Yesterday.AddDays(-2))],
+            pulls: [Pull(30, PullRequestReviewState.Ready), Pull(31, PullRequestReviewState.Reviewing), Pull(32, PullRequestReviewState.Reviewed),
+                    Pull(33, PullRequestReviewState.Merged, closedAt: Now.AddHours(-1))],
+            runners: [Runner(Session("acme/web#40", "running", "acme/web", 40), Session("acme/web#41", "waiting", "acme/web", 41))],
+            incidents: [new TodayIncident(Guid.NewGuid(), "shop-api crash loop", IncidentState.Escalated, Now.AddMinutes(-7), "shop-api", Now.AddMinutes(-1)),
+                        new TodayIncident(Guid.NewGuid(), "catalog-api OOM", IncidentState.Investigating, Now.AddMinutes(-2), "catalog-api", Now.AddMinutes(-1))]));
+
+        rows.Should().OnlyContain(r => !string.IsNullOrWhiteSpace(r.State));
+        rows.Select(r => r.Section).Should().BeInAscendingOrder();
+        rows.Select(r => r.Key).Should().OnlyHaveUniqueItems();
+
+        rows.Where(r => r.Section == TodaySection.NeedsYou).Select(r => r.Key).Should().BeEquivalentTo(
+            "issue:acme/api#2", "issue:acme/api#4", "pull:acme/web#30", rows.Single(r => r.Reference == "acme/web#41").Key, rows.Single(r => r.Title == "shop-api crash loop").Key);
+        rows.Where(r => r.Section == TodaySection.Running).Select(r => r.State).Should().BeEquivalentTo("implementing", "in review", "running", "queued", "investigating");
+        rows.Where(r => r.Section == TodaySection.Planned).Select(r => r.Key).Should().Equal("issue:acme/api#1");
+        rows.Where(r => r.Section == TodaySection.Done).Select(r => r.Key).Should().Equal("pull:acme/web#33", "issue:acme/api#9");
+
+        rows.Should().NotContain(r => r.Reference == "acme/web#32", "the author's turn is the pull requests page's");
+    }
+
+    [Fact]
+    public void Each_issue_offers_its_one_next_step()
+    {
+        var rows = TodayBoard.Of(Inputs(issues:
+        [
+            Issue(Item(1), TodayStage.Open, "not started", TodayTurn.Nobody),
+            Issue(Item(2), TodayStage.NeedsReview, "ready for review", TodayTurn.You, "https://github.com/acme/api/pull/20"),
+            Issue(Item(3), TodayStage.NeedsReview, "waiting for you", TodayTurn.You),
+            Issue(Item(4), TodayStage.CanBeDone, "merged", TodayTurn.You),
+            Issue(Item(5), TodayStage.PlanToReview, "plan ready", TodayTurn.You),
+            Issue(Item(6), TodayStage.CheckFailed, "check failed", TodayTurn.You, "https://github.com/acme/api/issues/6#issuecomment-1"),
+            Issue(Item(7), TodayStage.Deploying, "rolling out", TodayTurn.CI),
+        ]));
+
+        rows.ToDictionary(r => r.Reference, r => r.Action).Should().BeEquivalentTo(new Dictionary<string, TodayAction>
+        {
+            ["acme/api#1"] = TodayAction.Analyse,
+            ["acme/api#2"] = TodayAction.Review,
+            ["acme/api#3"] = TodayAction.AnswerAgent,
+            ["acme/api#4"] = TodayAction.MarkDone,
+            ["acme/api#5"] = TodayAction.HandToAgent,
+            ["acme/api#6"] = TodayAction.ReadFinding,
+            ["acme/api#7"] = TodayAction.Details,
+        });
+    }
+
+    [Fact]
+    public void A_pull_request_or_a_session_an_issue_of_the_day_stands_for_shows_once_on_the_issue()
+    {
+        var item = Item(1, pulls: [new BoardPullRequest("acme/api", 20, "https://github.com/acme/api/pull/20", BoardPullState.Open, Now.AddHours(-1))]);
+
+        var rows = TodayBoard.Of(Inputs(
+            issues: [Issue(item, TodayStage.NeedsReview, "ready for review", TodayTurn.You, "https://github.com/acme/api/pull/20")],
+            pulls: [Pull(20, PullRequestReviewState.Ready, repository: "acme/api")],
+            runners: [Runner(Session("acme/api#1", "waiting", "acme/api", 1, new AgentPullRequestReport(20, "https://github.com/acme/api/pull/20", "open", 1, "approve")))]));
+
+        rows.Where(r => r.Kind != TodayKind.Queued).Should().ContainSingle().Which.Key.Should().Be("issue:acme/api#1");
+    }
+
+    [Fact]
+    public void A_deployment_no_issue_of_the_day_stands_for_is_running_until_it_is_done_and_a_failed_one_is_yours()
+    {
+        DeploymentView D(string sha, string state) =>
+            new("acme/web", sha, state, [new DeploymentStep("build", Now.AddMinutes(-20), "https://ci/run/" + sha, null)], [], [], null, null, null, null, null);
+
+        var rows = TodayBoard.Of(Inputs(deployments: [D("aaaaaaa1", "rolling out"), D("bbbbbbb2", "failed"), D("ccccccc3", "done")]));
+
+        rows.Single(r => r.Reference == "acme/web@aaaaaaa").Should().Match<TodayRow>(r => r.Section == TodaySection.Running && r.Turn == TodayTurn.CI && r.State == "rolling out");
+        rows.Single(r => r.Reference == "acme/web@bbbbbbb").Should().Match<TodayRow>(r => r.Section == TodaySection.NeedsYou && r.State == "CI failed" && r.Action == TodayAction.ReadFinding);
+        rows.Single(r => r.Reference == "acme/web@ccccccc").Section.Should().Be(TodaySection.Done);
+    }
+
+    [Theory]
+    [InlineData(PullRequestReviewState.Ready, "ready for you", TodayTurn.You, "round 2 of 5")]
+    [InlineData(PullRequestReviewState.HandedOver, "ready for you", TodayTurn.You, "all 5 review rounds")]
+    [InlineData(PullRequestReviewState.Waiting, "review queued", TodayTurn.Hephaisto, "round 3 of 5")]
+    [InlineData(PullRequestReviewState.Reviewing, "in review", TodayTurn.Hephaisto, "round 3 of 5 runs now")]
+    [InlineData(PullRequestReviewState.Failed, "review failed", TodayTurn.Hephaisto, "round 3 of 5 failed")]
+    [InlineData(PullRequestReviewState.Reviewed, "author's turn", TodayTurn.Author, "round 2 of 5")]
+    [InlineData(PullRequestReviewState.Skipped, "not reviewed", TodayTurn.Author, "draft")]
+    [InlineData(PullRequestReviewState.Merged, "merged", TodayTurn.Nobody, null)]
+    [InlineData(PullRequestReviewState.Closed, "closed", TodayTurn.Nobody, "without a merge")]
+    public void A_pull_request_says_whose_turn_it_is_and_which_round(PullRequestReviewState state, string word, TodayTurn turn, string? why)
+    {
+        var w = WorkStates.OfPull(Pull(70, state, rounds: 2), null, 5);
+
+        w.State.Should().Be(word);
+        w.Turn.Should().Be(turn);
+
+        if (why is not null)
+        {
+            w.Why.Should().Contain(why);
+        }
+    }
+
+    [Fact]
+    public void A_merged_pull_request_is_CIs_while_its_deployment_runs()
+    {
+        var d = new DeploymentView("acme/web", "abc1234def", "rolling out", [], [], [], "1/2", null, null, null, null);
+
+        WorkStates.OfPull(Pull(70, PullRequestReviewState.Merged), d, 5).Should().Match<WorkState>(w => w.Turn == TodayTurn.CI && !w.Done && w.State == "rolling out");
+        WorkStates.OfPull(Pull(70, PullRequestReviewState.Merged), d with { State = "done" }, 5).Done.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("running", null, null, "running", TodayTurn.Agent)]
+    [InlineData("waiting", null, null, "waiting for you", TodayTurn.You)]
+    [InlineData("idle", null, null, "waiting for you", TodayTurn.You)]
+    [InlineData("error", null, null, "stopped", TodayTurn.You)]
+    [InlineData("waiting", "open", PullRequestReviewState.Ready, "waiting for your review", TodayTurn.You)]
+    [InlineData("waiting", "open", PullRequestReviewState.Reviewing, "waiting for Hephaisto's review", TodayTurn.Hephaisto)]
+    [InlineData("running", "open", PullRequestReviewState.Reviewed, "answering review", TodayTurn.Agent)]
+    [InlineData("waiting", "open", PullRequestReviewState.Reviewed, "review to answer", TodayTurn.Agent)]
+    [InlineData("waiting", "merged", PullRequestReviewState.Merged, "done", TodayTurn.Nobody)]
+    public void A_session_says_what_the_agent_does_or_what_it_waits_for(string status, string? prState, PullRequestReviewState? review, string word, TodayTurn turn)
+    {
+        var pr = prState is null ? null : new AgentPullRequestReport(70, "https://github.com/acme/web/pull/70", prState, 1, null);
+        var row = review is { } r ? Pull(70, r) : null;
+
+        var w = WorkStates.OfSession(Session("acme/web#7", status, "acme/web", 7, pr), row, null, 5);
+
+        w.State.Should().Be(word);
+        w.Turn.Should().Be(turn);
+    }
+
+    [Fact]
+    public void A_session_checking_a_deployment_or_writing_an_analysis_says_so()
+    {
+        var checking = new DeploymentView("acme/web", "abc1234def", "settled check asked", [], [], ["acme/web#7"], null, Now.AddMinutes(-30), Now.AddMinutes(-25), Now.AddMinutes(-1), null);
+
+        WorkStates.OfSession(Session("acme/web#7", "running", "acme/web", 7), null, checking, 5).State.Should().Be("checking a deployment");
+        WorkStates.OfSession(Session($"acme/web#7 analysis {Guid.NewGuid():N}", "running", "acme/web", 7), null, null, 5)
+            .Should().Match<WorkState>(w => w.State == "analysing" && w.Turn == TodayTurn.Claude);
+    }
+
+    [Fact]
+    public void Incidents_quiet_since_before_yesterday_are_one_row_and_an_approval_is_always_its_own()
+    {
+        var old = Yesterday.AddDays(-20);
+        var rows = TodayBoard.Of(Inputs(incidents:
+        [
+            new TodayIncident(Guid.NewGuid(), "old one", IncidentState.Escalated, old, "a", old),
+            new TodayIncident(Guid.NewGuid(), "old two", IncidentState.Escalated, old, "b", old.AddHours(1)),
+            new TodayIncident(Guid.NewGuid(), "waits", IncidentState.AwaitingApproval, old, "c", old),
+        ]));
+
+        rows.Single(r => r.Title == "waits").Section.Should().Be(TodaySection.NeedsYou);
+        rows.Single(r => r.Key == "incidents:older").Should().Match<TodayRow>(r => r.Title == "2 older open incidents" && r.Section == TodaySection.Running);
+        rows.Should().HaveCount(2);
+    }
+}

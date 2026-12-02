@@ -1327,9 +1327,12 @@ public sealed class PlannerService(
     /// for one the board does not hold. What an issue reference in rendered markdown links to.
     /// </summary>
     public string? DetailHrefFor(string repository, int number) =>
-        OnBoard(repository, number) is { } item ? $"planner?view=today&detail={Uri.EscapeDataString(item.ItemId)}" : null;
+        OnBoard(repository, number) is { } item ? $"./?detail={Uri.EscapeDataString(item.ItemId)}" : null;
 
     /// <summary>An item of the kept board by its id, open or closed.</summary>
+    /// <summary>The board's item for an issue, open or closed, or null.</summary>
+    public BoardItem? ItemFor(string repository, int number) => OnBoard(repository, number);
+
     public BoardItem? BoardItem(string itemId) => Kept?.Board?.Items.FirstOrDefault(i => i.ItemId == itemId);
 
     private BoardStatuses Statuses => options.CurrentValue.Planner.BoardStatuses();

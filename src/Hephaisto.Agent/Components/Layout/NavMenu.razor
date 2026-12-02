@@ -1,12 +1,10 @@
 @using Microsoft.AspNetCore.Components.Authorization
-@using Hephaisto.Agent.CodeFix
 @inject IncidentQueries Queries
-@inject IServiceScopeFactory Scopes
-@inject IIncidentNotifier Notifier
 @inject Hephaisto.Agent.Planner.PlannerService Planner
 @inject Hephaisto.Agent.Planner.Review.ReviewReader Review
 @inject Hephaisto.Agent.Planner.Review.ReviewActions ReviewActions
 @inject Hephaisto.Agent.Reviews.PullRequestReviewRunner PullRequestReviews
+@inject Hephaisto.Agent.Agents.AgentBoard Agents
 @implements IDisposable
 
 <nav class="hp-nav">
@@ -14,76 +12,47 @@
         @* The favicon is the mark; the word beside it names it, so the image is decoration. *@
         <img class="hp-brand-mark" src="favicon.svg" alt="" aria-hidden="true" />
         <span class="hp-brand-name">hephaisto</span>
-        @* The mode belongs in the chrome, not on one page. Every screen here is read in the
-           context of what the agent is currently permitted to do, and "observe" is the
-           reason the plan section shows an empty execution column. *@
+        @* The mode belongs in the chrome, not on one page: every screen is read in the context
+           of what the agent is currently permitted to do. *@
         <span class="hp-mode @ModeClass" title="@ModeTitle">@ModeText</span>
     </div>
 
-    @* Three areas, the order of a developer's day (v0.16.0): what has to be done, what is being
-       built and reviewed, and whether the system is well. Each area's name is a label, not a
-       link - its pages are the links. The words of the links are unchanged: the e2e suite finds
-       links by them. *@
-    <ul class="hp-navlinks">
-        <li class="hp-navgroup" data-testid="nav-area-planning">
-            <span class="hp-navgroup-name">planning</span>
-            @* The planner (v0.15.0). The badge is what is planned for today and still open, from
-               the board as it was last read - the navigation asks GitHub nothing, so it shows
-               nothing until somebody has opened the page. *@
-            <NavLink href="planner" Match="NavLinkMatch.All" data-testid="nav-planner">
-                planner
-                @if (PlannerBadge > 0)
+    @* Four tabs (v0.17.0), the owner's day in their order: what happens now, what is planned,
+       who is building and reviewing it, and what broke. Everything else - health, status,
+       search - is one click further, under "more". The words of the links are what the e2e
+       suite finds them by. *@
+    <ul class="hp-navlinks hp-tabs">
+        <li>
+            @* What needs the owner now: the today view's first part, counted from what this
+               process holds - the kept board, the runner's reports, the reviewer's rows. *@
+            <NavLink href="" Match="NavLinkMatch.All" data-testid="nav-today">
+                today
+                @if (_needsYou > 0)
                 {
-                    <span class="hp-nav-badge" data-testid="nav-planner-badge" title="@PlannerBadge planned for today and still open">@PlannerBadge</span>
+                    <span class="hp-nav-badge" data-testid="nav-today-badge" title="@_needsYou ready for your review or waiting for you">@_needsYou</span>
                 }
             </NavLink>
-            @* The weekly review (#312). The badge is the verdicts nobody decided yet, read on the
-               navigation's slow timer and at once after a click on the review. *@
-            <NavLink href="planner/review" data-testid="nav-review">
-                review
+        </li>
+        <li>
+            <NavLink href="planner" Match="NavLinkMatch.Prefix" data-testid="nav-planner">
+                planning
                 @if (_reviewPending > 0)
                 {
                     <span class="hp-nav-badge" data-testid="nav-review-badge" title="@_reviewPending verdicts of the weekly review nobody decided yet">@_reviewPending</span>
                 }
             </NavLink>
         </li>
-        <li class="hp-navgroup" data-testid="nav-area-implementing">
-            <span class="hp-navgroup-name">implementing</span>
-            @* Coding agents on the developer machine (v0.16.0), as their runner reports them. *@
-            <NavLink href="agents" data-testid="nav-agents">agents</NavLink>
-            @* Pull request reviews (v0.16.0). The badge is what is a person's to review now: ready
-               (nothing blocking on its head) or out of the reviewer's rounds. *@
-            <NavLink href="pullrequests" data-testid="nav-pullrequests">
-                pull requests
+        <li>
+            <NavLink href="agents" data-testid="nav-agents">
+                agents &amp; PRs
                 @if (ReadyForYou > 0)
                 {
                     <span class="hp-nav-badge" data-testid="nav-pullrequests-badge" title="@ReadyForYou pull requests ready for you to review">@ReadyForYou</span>
                 }
             </NavLink>
-            @* The badge counts what needs somebody: a Job running now, or a plan waiting for a
-               decision. PRs already opened are not counted - they are a forge's queue, not this
-               console's - and a badge that never returns to zero is one people stop seeing. *@
-            <NavLink href="codefixes" data-testid="nav-codefixes">
-                code fixes
-                @if (CodeFixBadge > 0)
-                {
-                    <span class="hp-nav-badge" data-testid="nav-codefixes-badge"
-                          title="@_codeFixes!.Running running, @_codeFixes.AwaitingApproval awaiting approval">@CodeFixBadge</span>
-                }
-            </NavLink>
-            @* What Hephaisto was handed (v0.14.0): GitHub issues assigned to its account. No
-               badge of its own - a plan that waits for an answer is counted beside "code fixes",
-               whichever kind of attempt it is. *@
-            <NavLink href="workitems" data-testid="nav-workitems">work items</NavLink>
         </li>
-        <li class="hp-navgroup" data-testid="nav-area-monitoring">
-            <span class="hp-navgroup-name">monitoring</span>
-            <NavLink href="" Match="NavLinkMatch.All">incidents</NavLink>
-            <NavLink href="health" data-testid="nav-health">health</NavLink>
-            <NavLink href="status">status</NavLink>
-        </li>
-        <li class="hp-navgroup">
-            <NavLink href="search">search</NavLink>
+        <li>
+            <NavLink href="incidents" Match="NavLinkMatch.Prefix" data-testid="nav-incidents">incidents</NavLink>
         </li>
     </ul>
 
@@ -94,9 +63,20 @@
         </div>
     }
 
-    @* Who this browser is acting as, on every page rather than only beside a button: the name
-       here is the one every action from this tab is recorded under. It leads to the account
-       page, which also holds the theme - so it is drawn when nobody is signed in too. *@
+    @* The rest of the console, kept out of the way: a menu that is a native details element,
+       so it needs no script and a keyboard opens it. *@
+    <details class="hp-navmore" data-testid="nav-more">
+        <summary data-testid="nav-more-toggle">more</summary>
+        <ul class="hp-navmore-list">
+            <li><NavLink href="health" data-testid="nav-health">health</NavLink></li>
+            <li><NavLink href="status" data-testid="nav-status">status</NavLink></li>
+            <li><NavLink href="search" data-testid="nav-search">search</NavLink></li>
+            <li><NavLink href="account" data-testid="nav-account">account and theme</NavLink></li>
+        </ul>
+    </details>
+
+    @* Who this browser is acting as, on every page: the name here is the one every action from
+       this tab is recorded under. *@
     <NavLink href="account" class="hp-profile" data-testid="profile"
              title="@(_viewer.Authenticated ? $"Signed in as {_viewer.SignedInAs}. Account, roles and theme." : "Account and theme.")">
         @if (_viewer.Authenticated)
@@ -113,8 +93,8 @@
 
 @code {
     private AgentStatusView? _status;
-    private CodeFixCounts? _codeFixes;
     private int _reviewPending;
+    private int _needsYou;
     private CancellationTokenSource? _cts;
     private ConsoleViewer _viewer = ConsoleViewer.Anonymous;
 
@@ -124,17 +104,18 @@
     private string ProfileInitial =>
         _viewer.SignedInAs is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?";
 
-    private int ReadyForYou => PullRequestReviews.Snapshot.Rows.Count(r => r.State is Hephaisto.Agent.Reviews.PullRequestReviewState.Ready or Hephaisto.Agent.Reviews.PullRequestReviewState.HandedOver);
-
-    private int CodeFixBadge => _codeFixes is { } c ? c.Running + c.AwaitingApproval : 0;
-
-    private int PlannerBadge => Planner.Kept?.Entries.Count(e => e.Day == Hephaisto.Core.Planning.PlannerDay.Today) ?? 0;
+    private int ReadyForYou => PullRequestReviews.Snapshot.Rows.Count(r => r.Group == Hephaisto.Agent.Reviews.PullRequestReviewGroup.ReadyForYou);
 
     /// <summary>
-    /// Slow on purpose. The mode and the watchdog change on the order of minutes; polling
-    /// them at the incident list's cadence would multiply the database load of every open
-    /// tab for information that is almost never different.
+    /// The today badge: pull requests ready for the owner, and agents' sessions that wait for
+    /// them. Cheap on purpose - the navigation reads no comment and asks GitHub nothing; the
+    /// today view itself is the full count.
     /// </summary>
+    private int NeedsYou() =>
+        ReadyForYou
+        + Agents.Runners.Where(r => !r.Stale).SelectMany(r => r.Sessions).Count(s => s.Status is "waiting" or "idle" or "error" or "stopped");
+
+    /// <summary>Slow on purpose: the mode and the watchdog change on the order of minutes.</summary>
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
 
     private string ModeText => _status is null
@@ -167,18 +148,21 @@
 
         // No authorization service: the navigation only names the viewer, it decides nothing.
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, authorization: null);
+        _needsYou = NeedsYou();
         await RefreshAsync();
         _ = PollAsync(_cts.Token);
-        _ = ListenAsync(_cts.Token);
 
-        // The planner's badge follows the plan at once: a click on "today" on any page of this
-        // tab, or of another one, is the day's plan changing.
-        Planner.Changed += OnPlannerChanged;
         ReviewActions.Changed += OnReviewChanged;
-        PullRequestReviews.Changed += OnPlannerChanged;
+        PullRequestReviews.Changed += OnWorkChanged;
+        Agents.Changed += OnWorkChanged;
+        Planner.Changed += OnWorkChanged;
     }
 
-    private void OnPlannerChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnWorkChanged() => _ = InvokeAsync(() =>
+    {
+        _needsYou = NeedsYou();
+        StateHasChanged();
+    });
 
     private void OnReviewChanged() => _ = InvokeAsync(async () =>
     {
@@ -194,46 +178,7 @@
         }
         catch (Exception)
         {
-            // As the counts above: a database blip keeps the last known number.
-        }
-    }
-
-    /// <summary>
-    /// The badge moves the moment an attempt does, rather than up to thirty seconds later: a plan
-    /// becoming ready is the event somebody has to act on, and it should not wait for the poll.
-    /// Only the counts are re-read - the mode and watchdog stay on the slow timer.
-    /// </summary>
-    private async Task ListenAsync(CancellationToken ct)
-    {
-        try
-        {
-            await foreach (var e in Notifier.SubscribeAsync(ct))
-            {
-                if (e.Kind != IncidentLiveEventKind.CodeFixChanged)
-                {
-                    continue;
-                }
-
-                await RefreshCodeFixesAsync();
-                await InvokeAsync(StateHasChanged);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    private async Task RefreshCodeFixesAsync()
-    {
-        try
-        {
-            var ct = _cts?.Token ?? CancellationToken.None;
-            _codeFixes = await Scopes.QueryAsync(q => q.CountsAsync(ct));
-        }
-        catch (Exception)
-        {
-            // Same rule as the mode badge: a database blip keeps the last known count rather than
-            // taking the navigation down.
+            // A database blip keeps the last known number.
         }
     }
 
@@ -246,6 +191,7 @@
             while (await timer.WaitForNextTickAsync(ct))
             {
                 await RefreshAsync();
+                _needsYou = NeedsYou();
                 await InvokeAsync(StateHasChanged);
             }
         }
@@ -267,21 +213,18 @@
         }
         catch (Exception)
         {
-            // A database blip must not take the navigation down. The mode badge shows its
-            // last known value; the status page is where a real diagnosis belongs.
+            // A database blip must not take the navigation down; the mode badge keeps its last value.
         }
 
-        // Outside the try above, and it never throws: a status query that failed must not also
-        // freeze the code-fix count.
-        await RefreshCodeFixesAsync();
         await RefreshReviewAsync();
     }
 
     public void Dispose()
     {
-        Planner.Changed -= OnPlannerChanged;
         ReviewActions.Changed -= OnReviewChanged;
-        PullRequestReviews.Changed -= OnPlannerChanged;
+        PullRequestReviews.Changed -= OnWorkChanged;
+        Agents.Changed -= OnWorkChanged;
+        Planner.Changed -= OnWorkChanged;
         _cts?.Cancel();
         _cts?.Dispose();
     }

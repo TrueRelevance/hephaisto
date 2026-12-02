@@ -78,8 +78,36 @@ public sealed record TodayFacts(
 /// <summary>What the card shows: the stage, its words, one link, and since when.</summary>
 /// <param name="Words">The stage in a few words, for the person.</param>
 /// <param name="Detail">What it waits for or what was found, one line.</param>
-public sealed record TodayCard(TodayStage Stage, string Words, string? Detail, string? Link, string? LinkText, DateTimeOffset? Since)
+/// <param name="Turn">Who acts next (v0.17.0); the stage's own when null.</param>
+/// <param name="State">The state in one word or two (v0.17.0): <c>ready for review</c>, <c>rolling out</c>; the stage's own when null.</param>
+public sealed record TodayCard(TodayStage Stage, string Words, string? Detail, string? Link, string? LinkText, DateTimeOffset? Since,
+    TodayTurn? Turn = null, string? State = null)
 {
+    /// <summary>Who acts next: the owner, an agent, Claude, Hephaisto's reviewer, CI, the author, or nobody yet.</summary>
+    public TodayTurn Up => Turn ?? Stage switch
+    {
+        <= TodayStage.CanBeDone => TodayTurn.You,
+        TodayStage.Analysing => TodayTurn.Claude,
+        TodayStage.AgentImplementing => TodayTurn.Agent,
+        TodayStage.InHephaistoReview => TodayTurn.Hephaisto,
+        TodayStage.Deploying => TodayTurn.CI,
+        _ => TodayTurn.Nobody,
+    };
+
+    /// <summary>The one word the today view shows for the row (v0.17.0).</summary>
+    public string Word => State ?? Stage switch
+    {
+        TodayStage.NeedsReview => "ready for review",
+        TodayStage.CheckFailed => "check failed",
+        TodayStage.PlanToReview => "plan ready",
+        TodayStage.CanBeDone => "ready to close",
+        TodayStage.Analysing => "analysing",
+        TodayStage.AgentImplementing => "implementing",
+        TodayStage.InHephaistoReview => "in review",
+        TodayStage.Deploying => "deploying",
+        _ => "not started",
+    };
+
     /// <summary>Which part of the view: <c>you</c>, <c>agents</c> or <c>open</c>.</summary>
     public string Group => Stage switch
     {
@@ -127,13 +155,14 @@ public static class TodayStages
             if (d.State is "failed" or "given up")
             {
                 return new(TodayStage.CheckFailed, d.State == "failed" ? "CI failed" : "deployment not followed to the end",
-                    d.Problem ?? (d.Steps.LastOrDefault()?.Detail is { } step ? Deployments.DeploymentTimeline.Explain(step) ?? step : null), d.Steps.LastOrDefault()?.Url, $"commit {d.Short}", d.Steps.LastOrDefault()?.At);
+                    d.Problem ?? (d.Steps.LastOrDefault()?.Detail is { } step ? Deployments.DeploymentTimeline.Explain(step) ?? step : null), d.Steps.LastOrDefault()?.Url, $"commit {d.Short}", d.Steps.LastOrDefault()?.At,
+                    State: d.State == "failed" ? "CI failed" : "not followed");
             }
 
             if (f.Notes is { Check: { } check, CheckAt: { } checkAt } && asked is { } at && checkAt >= at && !check.Contains(": works", StringComparison.OrdinalIgnoreCase)
                 && !check.Contains("too early", StringComparison.OrdinalIgnoreCase))
             {
-                return new(TodayStage.CheckFailed, "a check found something", check, f.Notes.CheckUrl, "the check", checkAt);
+                return new(TodayStage.CheckFailed, "a check found something", check, f.Notes.CheckUrl, "the check", checkAt, State: "check failed");
             }
 
             var settledWorks = f.Notes is { Check: { } said, CheckAt: { } saidAt } && d.SettledAskedAt is { } settledAt && saidAt >= settledAt
@@ -141,12 +170,12 @@ public static class TodayStages
 
             if (d.SettledAskedAt is { } settled && (settledWorks || (!string.IsNullOrWhiteSpace(f.VerifyLabel) && !unverified)))
             {
-                return new(TodayStage.CanBeDone, "verified in production", $"the settled check of {d.Short} passed", f.Notes?.CheckUrl, f.Notes?.CheckUrl is null ? null : "the check", f.Notes?.CheckAt ?? settled);
+                return new(TodayStage.CanBeDone, "verified in production", $"the settled check of {d.Short} passed", f.Notes?.CheckUrl, f.Notes?.CheckUrl is null ? null : "the check", f.Notes?.CheckAt ?? settled, State: "verified");
             }
 
             if (d.State == "done")
             {
-                return new(TodayStage.CanBeDone, "rolled out", $"{d.Short} runs everywhere; no check was asked", null, null, d.RolledOutAt);
+                return new(TodayStage.CanBeDone, "rolled out", $"{d.Short} runs everywhere; no check was asked", null, null, d.RolledOutAt, State: "deployed");
             }
 
             var startupWorks = f.Notes is { Check: { } first, CheckAt: { } firstAt } && d.StartupAskedAt is { } startupAt && firstAt >= startupAt
@@ -164,7 +193,19 @@ public static class TodayStages
                 _ => (d.State, d.Steps.LastOrDefault()?.At),
             };
 
-            return new(TodayStage.Deploying, words, $"commit {d.Short}", d.Steps.LastOrDefault()?.Url, "CI", since);
+            var (state, turn) = d.State switch
+            {
+                "building" => ("building", TodayTurn.CI),
+                "promoted" => ("promoted", TodayTurn.CI),
+                "rolling out" => ("rolling out", TodayTurn.CI),
+                "rolled out" => ("rolled out", TodayTurn.Hephaisto),
+                "startup check asked" when startupWorks => ("settling", TodayTurn.Hephaisto),
+                "startup check asked" => ("startup check", TodayTurn.Agent),
+                "settled check asked" => ("settled check", TodayTurn.Agent),
+                _ => ("deploying", TodayTurn.CI),
+            };
+
+            return new(TodayStage.Deploying, words, $"commit {d.Short}", d.Steps.LastOrDefault()?.Url, "CI", since, turn, state);
         }
 
         // 2. Open pull requests: the person's to review, the reviewer's, or the author's turn.
@@ -176,7 +217,7 @@ public static class TodayStages
             {
                 return new(TodayStage.NeedsReview, "needs your review",
                     ready.State == PullRequestReviewState.HandedOver ? $"Hephaisto's {ready.Rounds} review rounds are used up" : "Hephaisto's review found nothing blocking",
-                    ready.Url, $"#{ready.Number}", ready.Last?.At ?? ready.UpdatedAt);
+                    ready.Url, $"#{ready.Number}", ready.Last?.At ?? ready.UpdatedAt, State: "ready for review");
             }
 
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.InReview) is { } reviewing)
@@ -192,24 +233,24 @@ public static class TodayStages
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.AuthorsTurn) is { } remarks)
             {
                 return f.Agent is not null
-                    ? new(TodayStage.AgentImplementing, "the agent answers review remarks", $"round {remarks.Rounds} of #{remarks.Number}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At)
-                    : new(TodayStage.NeedsReview, "review remarks wait for the author", $"round {remarks.Rounds}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At);
+                    ? new(TodayStage.AgentImplementing, "the agent answers review remarks", $"round {remarks.Rounds} of #{remarks.Number}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, State: "answering review")
+                    : new(TodayStage.NeedsReview, "review remarks wait for the author", $"round {remarks.Rounds}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, TodayTurn.Author, "author's turn");
             }
 
             // Not followed by the reviewer (a draft, a skipped author, an unlisted repository): the person's.
             var first = open[0];
-            return new(TodayStage.NeedsReview, "a pull request is open", rows[0]?.Note ?? "Hephaisto does not review it", first.Url, $"#{first.Number}", first.At);
+            return new(TodayStage.NeedsReview, "a pull request is open", rows[0]?.Note ?? "Hephaisto does not review it", first.Url, $"#{first.Number}", first.At, State: "pull request open");
         }
 
         // 3. Merged, and nothing follows it: done as far as anybody can tell.
         if (merged is not null && (!f.DeploymentsOn || f.Now - merged.At > MergedUnfollowedAfter))
         {
-            return new(TodayStage.CanBeDone, "merged", f.DeploymentsOn ? "no deployment of it was followed" : null, merged.Url, $"#{merged.Number}", merged.At);
+            return new(TodayStage.CanBeDone, "merged", f.DeploymentsOn ? "no deployment of it was followed" : null, merged.Url, $"#{merged.Number}", merged.At, State: "merged");
         }
 
         if (merged is not null)
         {
-            return new(TodayStage.Deploying, "merged; waiting for CI", null, merged.Url, $"#{merged.Number}", merged.At);
+            return new(TodayStage.Deploying, "merged; waiting for CI", null, merged.Url, $"#{merged.Number}", merged.At, State: "merged");
         }
 
         // 4. With an agent: its session, or why it has none.
@@ -218,13 +259,13 @@ public static class TodayStages
             return agent switch
             {
                 { Session: "waiting" or "idle" } => new(TodayStage.NeedsReview, "the agent waits for you",
-                    "its turn ended without a pull request: it may ask something", null, null, agent.SeenAt),
+                    "its turn ended without a pull request: it may ask something", null, null, agent.SeenAt, State: "waiting for you"),
                 { Session: "error" or "stopped" } => new(TodayStage.NeedsReview, $"the agent's session {agent.Session}",
-                    agent.Note ?? "it stopped without a pull request", null, null, agent.SeenAt),
+                    agent.Note ?? "it stopped without a pull request", null, null, agent.SeenAt, State: "agent stopped"),
                 { Session: { } session } => new(TodayStage.AgentImplementing, $"the agent implements it ({session})", agent.Note, null, null, agent.SeenAt),
-                { Queued: { } reason } => new(TodayStage.AgentImplementing, "queued for an agent", reason, null, null, agent.SeenAt),
-                { Runner: { } runner } => new(TodayStage.AgentImplementing, "handed to an agent", $"the runner on {runner} starts it on its next pass", null, null, agent.SeenAt),
-                _ => new(TodayStage.AgentImplementing, "handed to an agent", "no runner reported lately, so nothing starts it", null, null, null),
+                { Queued: { } reason } => new(TodayStage.AgentImplementing, "queued for an agent", reason, null, null, agent.SeenAt, State: "queued"),
+                { Runner: { } runner } => new(TodayStage.AgentImplementing, "handed to an agent", $"the runner on {runner} starts it on its next pass", null, null, agent.SeenAt, State: "handed over"),
+                _ => new(TodayStage.AgentImplementing, "handed to an agent", "no runner reported lately, so nothing starts it", null, null, null, TodayTurn.You, "no runner"),
             };
         }
 

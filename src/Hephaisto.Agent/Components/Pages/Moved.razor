@@ -1,0 +1,47 @@
+@page "/codefixes"
+@page "/codefixes/{AttemptId:guid}"
+@page "/workitems"
+@using Hephaisto.Agent.CodeFix
+@inject NavigationManager Nav
+@inject IServiceScopeFactory Scopes
+
+@*
+    Pages the console no longer has (v0.17.0): the code-fix list, an attempt's page and the work
+    items were taken out of the console. Their backend runs on - the coder Job, an incident's
+    code fix, a work item's plan on its issue - and an old link still leads somewhere: an
+    attempt for an incident to the incident's code-fix section, everything else to today.
+*@
+
+<PageTitle>hephaisto — moved</PageTitle>
+
+<h1>moved</h1>
+<p class="hp-muted" data-testid="moved">This page is no longer part of the console. <a href="">Today</a> has what is happening now.</p>
+
+@code {
+    [Parameter]
+    public Guid? AttemptId { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var target = string.Empty;
+
+        if (AttemptId is { } id)
+        {
+            try
+            {
+                var detail = await Scopes.QueryAsync(q => q.AttemptAsync(id, CancellationToken.None));
+
+                if (detail?.Attempt.IncidentId is { } incident)
+                {
+                    target = $"incidents/{incident}#codefix";
+                }
+            }
+            catch (Exception)
+            {
+                // Today, then: an old link must not end on an error.
+            }
+        }
+
+        Nav.NavigateTo(target, replace: true);
+    }
+}
