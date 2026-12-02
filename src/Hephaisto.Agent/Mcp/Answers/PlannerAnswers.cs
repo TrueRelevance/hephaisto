@@ -134,8 +134,63 @@ public sealed record PlannerIssueDetail
     /// <summary>The issue in Hephaisto's console, in the planner's today view.</summary>
     public McpText? ConsoleUrl { get; init; }
 
+    /// <summary>The newest commit of its merged pull requests Hephaisto follows into production, with its timeline (rc9).</summary>
+    public PlannerDeployment? Deployment { get; init; }
+
+    /// <summary>The check of that commit that comes next and when it is due; null when none comes.</summary>
+    public PlannerNextCheck? NextCheck { get; init; }
+
     [ServerAuthored]
     public required IReadOnlyList<string> Next { get; init; }
+}
+
+/// <summary>A commit followed from CI to its settled check (rc9).</summary>
+public sealed record PlannerDeployment
+{
+    /// <summary><c>owner/repo@abc1234</c>.</summary>
+    [ServerAuthored]
+    public required string Commit { get; init; }
+
+    /// <summary>building, failed, promoted, rolling out, rolled out, startup check asked, settled check asked, done or given up.</summary>
+    [ServerAuthored]
+    public required string State { get; init; }
+
+    /// <summary>What happened when, oldest first, then the checks still to come.</summary>
+    public required IReadOnlyList<PlannerTimelineStep> Timeline { get; init; }
+}
+
+/// <summary>One step of a deployment: <c>rolled out</c> at a time, <c>startup check answered</c> with its result, <c>settled check due</c>.</summary>
+public sealed record PlannerTimelineStep
+{
+    [ServerAuthored]
+    public required string Step { get; init; }
+
+    /// <summary>When it happened, or when it is due; null for a step that waits for another.</summary>
+    public DateTimeOffset? At { get; init; }
+
+    /// <summary>done, due, overdue, waiting or failed.</summary>
+    [ServerAuthored]
+    public required string Kind { get; init; }
+
+    /// <summary>A check's answer as the coding agent wrote it, or what the step waits for.</summary>
+    public McpText? Result { get; init; }
+}
+
+/// <summary>The next check of a followed commit.</summary>
+public sealed record PlannerNextCheck
+{
+    /// <summary>startup or settled.</summary>
+    [ServerAuthored]
+    public required string Check { get; init; }
+
+    /// <summary>The rollout plus the check's wait: 5 minutes for the startup check, the service's settle time for the settled one.</summary>
+    public required DateTimeOffset DueAt { get; init; }
+
+    /// <summary>Whole minutes until it is due; 0 when due or past.</summary>
+    public required int InMinutes { get; init; }
+
+    /// <summary>Past due and not asked: the tracker has nobody to ask, or is not running.</summary>
+    public required bool Overdue { get; init; }
 }
 
 public sealed record PlannerFieldOptions

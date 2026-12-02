@@ -248,6 +248,8 @@ public sealed class TodayStageTests
         notes.Check.Should().Be("Settled check: looks wrong");
         notes.CheckAt.Should().Be(Now.AddMinutes(-5));
         notes.CheckUrl.Should().EndWith("issuecomment-5");
+        notes.Startup.Should().Be(new CheckNote("works", Now.AddMinutes(-20), "https://github.com/acme/api/issues/7#issuecomment-4"), "each check's own answer, for the timeline (rc9)");
+        notes.Settled!.Result.Should().Be("looks wrong");
 
         TodayStages.Read([Comment(1, "tr-agent-dev", PlannerService.AnalysisMarker + " -->\n#### Implementation plan\n1. do", 9)], "tr-agent-dev")
             .AnalysisHasPlan.Should().BeTrue();

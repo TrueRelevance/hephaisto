@@ -246,7 +246,7 @@ check after a rollout - are read once per change of the issue.
 | agents at it | **Claude analyses it** | an analysis runs, on the developer machine or in a Job | |
 | | **the agent implements it** | handed over: the session runs, is *queued* (with the reason), or waits for a runner; also the agent answering review remarks | *take back* |
 | | **Hephaisto reviews it** | a linked pull request waits for, or is in, a review round | the link |
-| | **deploying** | merged: CI builds it, promoted, rolling out, rolled out, the startup and the settled check asked - each with its time | the CI run |
+| | **deploying** | merged: CI builds it, promoted, rolling out, rolled out, the startup and the settled check asked; below it the [timeline](./deployments#what-hephaisto-does-with-it) in one line, ending in the next check's due time - `settled check due 14:35 (in 11 min)`, or *overdue* | the CI run |
 | open | **open** | none of the above | *analyse and plan*, *hand to an agent* |
 
 An issue closed today whose deployment is still followed stays in the stages until the settled

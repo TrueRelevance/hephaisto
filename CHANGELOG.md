@@ -106,6 +106,25 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   metrics see (dev-context, a docs repository; asked once an hour) is not followed: its CI's
   events are taken and dropped. A build said again for a commit already followed is nothing new
   (dev-context's d1f3456 was logged three times).
+- **A deployment shows when the next check comes** (rc9; the owner: "it should be visible when
+  the next check is scheduled"). The Deploying card on the today view, the deployments in an
+  issue's details and the `timeline` column of `/pullrequests` show the commit's timeline in one
+  line: `CI 13:43 → promoted 13:44 → rolled out 13:50 → startup check asked 13:55, answered 14:04
+  "works" → settled check due 14:35 (in 11 min)`. The next check is due the rollout plus
+  `startupAfter`, or plus the service's `settleFor`; *overdue* when its time passed by more than
+  one pass of the tracker and it was not asked. Before the rollout the checks read "5 min after
+  the rollout". `get_planner_issue` answers the same as `deployment` (commit, state, `timeline`)
+  and `nextCheck` (`check`, `dueAt`, `inMinutes`, `overdue`).
+- **A restart keeps the deployments** (rc9). Hephaisto's own rollout of the rc8 pin forgot
+  CaitCsvExporter@54f321f mid-way: its startup check had answered *works*, its settled check was
+  never asked. The followed commits are now rows in Postgres (`followed_deployments`, one jsonb
+  state each; a migration) and are taken back at startup: stage, times, which checks were asked,
+  the issues by reference. A check whose time passed during the restart is asked on the first
+  pass. Finished commits stay a week, as on the page.
+- **A failed CI says why when it can** (rc9): the timeline ends in *CI failed* with the CI's step;
+  a restore that found no Cait of the version asked for reads `Cait 53.14.0 not published at
+  build time`. The CI in CaitInfrastructure sends only `workflow Failed` as the step today, so
+  this shows once the CI passes the failing step's message.
 - **Comments say when** (rc8): every comment, analysis, pull request and deployment step in an
   issue's details reads `14:05` today, `yesterday 14:05`, else `2026-11-28 14:05`, in the
   browser's time zone (Europe/Berlin until it said), with the full UTC time as its title. They

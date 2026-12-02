@@ -1,6 +1,7 @@
 @page "/planner"
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
+@using Hephaisto.Agent.Deployments
 @using Hephaisto.Agent.Planner
 @using Hephaisto.Core.Planning
 @inject PlannerService Service
@@ -183,7 +184,7 @@ else
                     @if (shown is not null)
                     {
                         <PlannerItemCard @key="id" Entry="shown" Board="board" Open="@(entry is not null)" ClosedHow="@closed.How"
-                                         Parent="@ParentOf(shown)" Deployments="DeploymentTracker.ForIssue(shown.Item.Reference)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+                                         Parent="@ParentOf(shown)" Deployments="DeploymentTracker.ForIssue(shown.Item.Reference)" Notes="Service.Notes(shown.Item)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="_showDescription" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(id, day, thenNext: day != PlannerDay.Undecided)"
@@ -331,7 +332,7 @@ else
                                     <PlannerAgentState Repository="@item.Repository" Number="item.Number" />
                                 }
                             </div>
-                            <div data-testid="planner-active-stage">@StageCell(Stage(item))</div>
+                            <div data-testid="planner-active-stage">@StageCell(Stage(item), item)</div>
                         </div>
                         <div class="c-act">
                             <a class="hp-planner-details" href="@DetailHref(a)" data-testid="planner-active-detail" aria-current="@(Detail == item.ItemId ? "true" : null)">details</a>
@@ -451,7 +452,7 @@ else
                                         }
                                     </td>
                                     <td class="c-time">
-                                        @StageCell(card)
+                                        @StageCell(card, item)
                                         <br /><span class="hp-faint">status @(item.Field(PlannerQueue.StatusField) ?? "--")</span>
                                     </td>
                                     <td>@Pulls(item)</td>
@@ -1248,6 +1249,7 @@ else
         }
 
         _ = ReadNotesAsync();
+        _now = DateTimeOffset.UtcNow;
         StateHasChanged();
     });
 
@@ -1587,7 +1589,13 @@ else
         _busy = false;
     }
 
-    private RenderFragment StageCell(TodayCard card) =>
+    /// <summary>The timeline of the issue's newest followed commit (rc9), while it is deploying.</summary>
+    private DeploymentTimeline? TimelineOf(TodayCard card, BoardItem item) =>
+        card.Stage == TodayStage.Deploying && DeploymentTracker.ForIssue(item.Reference).FirstOrDefault() is { } d
+            ? DeploymentTimeline.Of(d, Service.Notes(item), DateTimeOffset.UtcNow)
+            : null;
+
+    private RenderFragment StageCell(TodayCard card, BoardItem item) =>
         @<span class="hp-planner-stage" data-testid="planner-stage" data-stage="@TodayStages.Slug(card.Stage)" data-group="@card.Group">
             <span class="hp-planner-stage-words @(card.Group == "you" ? "hp-warn" : null)" data-testid="planner-stage-words">@card.Words</span>
             @if (card.Since is { } since)
@@ -1601,6 +1609,10 @@ else
             @if (Display.HttpUrl(card.Link) is { } link)
             {
                 <br /><a href="@link" target="_blank" rel="noopener" data-testid="planner-stage-link">@(card.LinkText ?? "open")</a>
+            }
+            @if (TimelineOf(card, item) is { } timeline)
+            {
+                <br /><DeploymentTimelineLine Timeline="timeline" Now="_now" />
             }
         </span>;
 
@@ -1644,7 +1656,7 @@ else
                 <div class="hp-planner">
                     <div>
                         <PlannerItemCard @key="detailId" Entry="detailShown" Board="board" Open="@(detailEntry is not null)" ClosedHow="@closedHow"
-                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(detailShown.Item.Reference)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(detailShown.Item.Reference)" Notes="Service.Notes(detailShown.Item)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="true" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(detailId, day, thenNext: false)"

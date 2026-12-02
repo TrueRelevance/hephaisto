@@ -70,6 +70,18 @@ open: a CI step never waits on GitHub or the metrics, and a call that fails must
   when the change works.
 
 `/pullrequests` lists every commit followed, and the issue's card in the planner shows its own.
+Each shows its timeline in one line (v0.16.0-rc9), in the browser's time zone:
+
+```
+CI 13:43 → promoted 13:44 → rolled out 13:50 → startup check asked 13:55, answered 14:04 "works" → settled check due 14:35 (in 11 min)
+```
+
+A step shows once it happened. The next check is due the rollout plus `startupAfter`, or plus the
+service's `settleFor`; it reads *overdue* when that time passed by more than one pass of the
+tracker (`checkEvery` plus a minute) and it was not asked - nobody took the message, or the
+tracker is not running. A failed CI ends the line with its step; a restore that found no Cait of
+the version asked for reads `Cait 53.14.0 not published at build time` - when the CI's step text
+names it. `get_planner_issue` answers the same timeline and `nextCheck` with its due time.
 
 ## Configuration
 
@@ -95,8 +107,9 @@ github:
 ```
 
 It needs the planner (the issue is found on its board); the checks need [coding agents](./agents).
-What it follows is kept in memory: a restart forgets the commits in flight, and the CI's next
-event for one starts following it again.
+What it follows is kept in Postgres (`followed_deployments`, v0.16.0-rc9): a restart - Hephaisto's
+own rollout - takes every commit back where it was, its checks asked or not, and asks a check
+whose time passed meanwhile on its first pass. A finished commit's row goes after a week.
 
 ## What it does not do (yet)
 

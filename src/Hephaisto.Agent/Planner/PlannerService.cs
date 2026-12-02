@@ -936,6 +936,9 @@ public sealed class PlannerService(
         return notes.TryGetValue(item.Reference, out var kept) && kept.UpdatedAt >= item.UpdatedAt ? kept.Notes : null;
     }
 
+    /// <summary>The notes last read for <paramref name="reference"/>, however old (rc9): for pages without the board item.</summary>
+    public IssueNotes? NotesOf(string reference) => notes.TryGetValue(reference, out var kept) ? kept.Notes : null;
+
     /// <summary>Reads <see cref="Notes"/> for the items that have none, one issue after another. True when any was read.</summary>
     public async Task<bool> ReadNotesAsync(IEnumerable<BoardItem> items, CancellationToken ct)
     {

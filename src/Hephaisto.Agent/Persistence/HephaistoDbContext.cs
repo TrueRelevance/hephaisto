@@ -89,6 +89,8 @@ public sealed class HephaistoDbContext(DbContextOptions<HephaistoDbContext> opti
 
     public DbSet<PlannerReviewVerdict> PlannerReviewVerdicts => Set<PlannerReviewVerdict>();
 
+    public DbSet<FollowedDeploymentRow> FollowedDeployments => Set<FollowedDeploymentRow>();
+
     /// <summary>
     /// Marks children created since <paramref name="fromEventIndex"/> / for a new
     /// investigation as Added, so they INSERT rather than UPDATE.
@@ -242,6 +244,7 @@ public sealed class HephaistoDbContext(DbContextOptions<HephaistoDbContext> opti
         ConfigureAlertNotes(modelBuilder);
         ConfigureWorkItems(modelBuilder);
         ConfigurePlannerReview(modelBuilder);
+        ConfigureDeployments(modelBuilder);
         ConfigureOperational(modelBuilder);
 
         ApplyConventions(modelBuilder);
@@ -941,6 +944,27 @@ public sealed class HephaistoDbContext(DbContextOptions<HephaistoDbContext> opti
 
             // One verdict per issue: a later one replaces it.
             e.HasIndex(v => new { v.Repository, v.Number }, "ux_planner_review_verdicts_issue").IsUnique();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // The deployment tracker's followed commits (v0.16.0-rc9)
+    // ------------------------------------------------------------------
+
+    private static void ConfigureDeployments(ModelBuilder b)
+    {
+        b.Entity<FollowedDeploymentRow>(e =>
+        {
+            e.ToTable("followed_deployments");
+            e.HasKey(r => r.Key);
+
+            e.Property(r => r.Key).HasMaxLength(300);
+            e.Property(r => r.Repository).HasMaxLength(200).IsRequired();
+            e.Property(r => r.Sha).HasMaxLength(64).IsRequired();
+            e.Property(r => r.State).HasColumnType("jsonb").IsRequired();
+
+            // The load reads the unfinished and the recently finished ones; the prune deletes the old.
+            e.HasIndex(r => r.FinishedAt).HasDatabaseName("ix_followed_deployments_finished_at");
         });
     }
 

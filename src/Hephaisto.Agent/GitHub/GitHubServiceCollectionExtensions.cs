@@ -61,6 +61,7 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<Agents.IRunnerPresence>(sp => sp.GetRequiredService<Agents.AgentBoard>());
 
         // Following a merge into production (#322), registered always: the webhook answers 404 while it is off.
+        services.TryAddSingleton<Deployments.IDeploymentStore, Deployments.EfDeploymentStore>();
         services.TryAddSingleton<Deployments.DeploymentTracker>();
         services.TryAddSingleton<Agents.RunnerIdentity>();
         services.AddHttpClient(Agents.RunnerIdentity.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))

@@ -44,10 +44,17 @@ public enum TodayStage
 /// <param name="AnalysisAt">When the newest analysis of Claude's was posted by the agent's account.</param>
 /// <param name="AnalysisHasPlan">That analysis carries an implementation plan (not a limited one's "None").</param>
 /// <param name="Check">The newest check after a rollout, its first line: <c>Settled check: looks wrong</c>.</param>
-public sealed record IssueNotes(DateTimeOffset? AnalysisAt, bool AnalysisHasPlan, string? Check, DateTimeOffset? CheckAt, string? CheckUrl)
+/// <param name="Startup">The newest startup check's answer (rc9).</param>
+/// <param name="Settled">The newest settled check's answer (rc9).</param>
+public sealed record IssueNotes(DateTimeOffset? AnalysisAt, bool AnalysisHasPlan, string? Check, DateTimeOffset? CheckAt, string? CheckUrl,
+    CheckNote? Startup = null, CheckNote? Settled = null)
 {
     public static readonly IssueNotes None = new(null, false, null, null, null);
 }
+
+/// <summary>One check's answer on the issue (rc9): <c>works</c>, <c>looks wrong</c>, <c>too early</c>, ... and when.</summary>
+/// <param name="Result">The first line after <c>Startup check:</c> or <c>Settled check:</c>, at most 80 characters.</param>
+public sealed record CheckNote(string Result, DateTimeOffset At, string? Url);
 
 /// <summary>Everything Hephaisto knows about one issue of the day, gathered for <see cref="TodayStages.Of"/>.</summary>
 /// <param name="Agent">The runner's word on its agent; null when it is not with one.</param>
@@ -120,7 +127,7 @@ public static class TodayStages
             if (d.State is "failed" or "given up")
             {
                 return new(TodayStage.CheckFailed, d.State == "failed" ? "CI failed" : "deployment not followed to the end",
-                    d.Problem ?? d.Steps.LastOrDefault()?.Detail, d.Steps.LastOrDefault()?.Url, $"commit {d.Short}", d.Steps.LastOrDefault()?.At);
+                    d.Problem ?? (d.Steps.LastOrDefault()?.Detail is { } step ? Deployments.DeploymentTimeline.Explain(step) ?? step : null), d.Steps.LastOrDefault()?.Url, $"commit {d.Short}", d.Steps.LastOrDefault()?.At);
             }
 
             if (f.Notes is { Check: { } check, CheckAt: { } checkAt } && asked is { } at && checkAt >= at && !check.Contains(": works", StringComparison.OrdinalIgnoreCase)
@@ -260,7 +267,24 @@ public static class TodayStages
 
         var first = check is null ? null : FirstLine(check.Body);
 
-        return new IssueNotes(analysis?.CreatedAt, hasPlan, first?[..Math.Min(first.Length, 200)], check?.CreatedAt, check?.Url);
+        return new IssueNotes(analysis?.CreatedAt, hasPlan, first?[..Math.Min(first.Length, 200)], check?.CreatedAt, check?.Url,
+            Answer(comments, "Startup check:"), Answer(comments, "Settled check:"));
+    }
+
+    /// <summary>The newest answer of one check, its result after the prefix.</summary>
+    private static CheckNote? Answer(IReadOnlyList<GitHub.GitHubComment> comments, string prefix)
+    {
+        var newest = comments
+            .Where(c => FirstLine(c.Body).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(c => c.CreatedAt);
+
+        if (newest is null)
+        {
+            return null;
+        }
+
+        var result = FirstLine(newest.Body)[prefix.Length..].Trim().Trim('*', '`', ' ');
+        return new CheckNote(result.Length > 80 ? result[..80] : result, newest.CreatedAt, newest.Url);
     }
 
     /// <summary>A comment's first line, without the bold or code marks a check may put around it.</summary>

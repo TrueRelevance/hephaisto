@@ -2883,3 +2883,17 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 .hp-when {
     white-space: nowrap;
 }
+
+/* A deployment from CI to its settled check (v0.16.0-rc9): one line, the next check marked. */
+.hp-timeline {
+    display: inline;
+    font-size: var(--text-sm);
+}
+
+.hp-timeline-due {
+    font-weight: 600;
+}
+
+.hp-planner-ids > .hp-timeline {
+    flex-basis: 100%;
+}

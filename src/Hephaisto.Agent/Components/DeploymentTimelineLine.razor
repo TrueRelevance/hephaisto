@@ -1,0 +1,54 @@
+@* A followed commit from CI to its settled check, in one line (v0.16.0-rc9):
+   CI 13:43 -> promoted 13:44 -> rolled out 13:50 -> startup check asked 13:55, answered 14:04 "works" -> settled check due 14:35 (in 11 min). *@
+@using Hephaisto.Agent.Deployments
+
+<span class="hp-timeline" data-testid="deployment-timeline" data-next="@(Timeline.Next?.Check)" data-overdue="@(Timeline.Next?.Overdue == true ? "true" : null)">
+    @for (var i = 0; i < Timeline.Steps.Count; i++)
+    {
+        var step = Timeline.Steps[i];
+        var answer = step.Words.EndsWith("check answered", StringComparison.Ordinal);
+        @if (i > 0)
+        {
+            <span class="hp-faint" aria-hidden="true">@(answer ? ", " : " → ")</span>
+        }
+        <span class="hp-timeline-step @Css(step.Kind)" data-testid="deployment-timeline-step" data-kind="@step.Kind.ToString().ToLowerInvariant()">
+            @if (Display.HttpUrl(step.Url) is { } url)
+            {
+                <a href="@url" target="_blank" rel="noopener">@(answer ? "answered" : step.Words)</a>
+            }
+            else
+            {
+                @(answer ? "answered" : step.Words)
+            }
+            @if (step.At is { } at)
+            {
+                @(" ")<When At="at" Now="Now" />
+            }
+            @if (step.Kind is TimelineStepKind.Due or TimelineStepKind.Overdue && Timeline.Next is { } next && next.DueAt == step.At)
+            {
+                <span data-testid="deployment-timeline-next"> (@next.In(Now ?? DateTimeOffset.UtcNow))</span>
+            }
+            @if (step.Result is { Length: > 0 } result)
+            {
+                <span class="hp-muted"> @(answer ? $"\"{result}\"" : result)</span>
+            }
+        </span>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public DeploymentTimeline Timeline { get; set; } = default!;
+
+    /// <summary>What now is: the page's clock, so "in N min" moves with it.</summary>
+    [Parameter]
+    public DateTimeOffset? Now { get; set; }
+
+    private static string? Css(TimelineStepKind kind) => kind switch
+    {
+        TimelineStepKind.Overdue or TimelineStepKind.Failed => "hp-warn",
+        TimelineStepKind.Due => "hp-timeline-due",
+        TimelineStepKind.Waiting => "hp-faint",
+        _ => null,
+    };
+}

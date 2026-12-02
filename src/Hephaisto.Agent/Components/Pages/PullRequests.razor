@@ -2,6 +2,7 @@
 @using Hephaisto.Agent.Reviews
 @inject PullRequestReviewRunner Runner
 @inject Hephaisto.Agent.Deployments.DeploymentTracker Deployments
+@inject Hephaisto.Agent.Planner.PlannerService Planner
 @implements IDisposable
 
 @*
@@ -134,7 +135,7 @@ else
         else
         {
             <table class="hp-table">
-                <thead><tr><th>commit</th><th>pull request</th><th>issue</th><th>state</th><th>pods on it</th><th>last</th></tr></thead>
+                <thead><tr><th>commit</th><th>pull request</th><th>issue</th><th>state</th><th>timeline</th><th>pods on it</th><th>last</th></tr></thead>
                 <tbody>
                     @foreach (var d in Deployments.Recent)
                     {
@@ -161,6 +162,7 @@ else
                                     <span class="hp-muted" title="@d.Problem"> · @Display.Truncate(d.Problem, 80)</span>
                                 }
                             </td>
+                            <td><DeploymentTimelineLine Timeline="Hephaisto.Agent.Deployments.DeploymentTimeline.Of(d, d.Issues.Count == 1 ? Planner.NotesOf(d.Issues[0]) : null, _now)" Now="_now" /></td>
                             <td class="mono">@(d.Pods ?? "—")</td>
                             <td class="mono">@(d.Steps.Count == 0 ? "—" : Display.Timestamp(d.Steps[^1].At))</td>
                         </tr>
@@ -172,17 +174,27 @@ else
 }
 
 @code {
+    /// <summary>The page's clock, moved every 30 seconds so "due 14:35 (in 11 min)" counts down (rc9).</summary>
+    private DateTimeOffset _now = DateTimeOffset.UtcNow;
+    private Timer? _clock;
+
     protected override void OnInitialized()
     {
         Runner.Changed += OnChanged;
         Deployments.Changed += OnChanged;
+        _clock = new Timer(_ => OnChanged(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        _now = DateTimeOffset.UtcNow;
+        StateHasChanged();
+    });
 
     public void Dispose()
     {
         Runner.Changed -= OnChanged;
         Deployments.Changed -= OnChanged;
+        _clock?.Dispose();
     }
 }

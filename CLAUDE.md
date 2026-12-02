@@ -701,6 +701,16 @@ minutes - so a red live run is read request by request before it is believed.
   The runner's `sessionsToRevive` unarchives + starts an issue's dead session for a check (or
   waiting planner messages); `DeploymentTracker.DeployedAsync` drops repositories whose image runs
   nowhere (`ImageQuery`, cached `ImageKnownFor`), and a repeated `build` of a followed commit is a no-op.
+- **A deployment's timeline and its restart (rc9).** `DeploymentTimeline.Of(view, notes, now)` is the
+  one place that says what happened when and which check is next (`NextCheck`: due = `RolledOutAt` +
+  `DeploymentView.Checks` StartupAfter / SettleFor; overdue past `Grace` = checkEvery + 1 min);
+  `DeploymentTimelineLine.razor` renders it on the Deploying card, the item card and `/pullrequests`,
+  and `McpPlanner.Deployment/NextCheck` answer it in `get_planner_issue`. A check's answer comes from
+  `IssueNotes.Startup/Settled` (`CheckNote`), counted only when newer than the ask. Followed commits
+  are rows of `followed_deployments` (`IDeploymentStore`: `EfDeploymentStore`, `InMemoryDeploymentStore`
+  in tests, same JSON); `RestoreAsync` runs before the first tick, a restored commit finds its issues
+  on the board by reference (`Followed.Restored`) before its pass does anything. A
+  changed MCP tool description means `scripts/e2e/mcp/tools.golden.json` too.
 - **The planner page follows the board and the agents (rc7).** `Planner.razor` subscribes to
   `PlannerService.Changed` and takes `Kept` (not while its own click runs; the walk keeps its
   order). `PlannerAgentState.razor` follows `AgentBoard.Changed` by itself: session/PR, else the

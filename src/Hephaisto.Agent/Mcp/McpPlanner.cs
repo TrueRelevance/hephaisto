@@ -48,7 +48,8 @@ public sealed partial class McpPlanner(
     ReviewReader review,
     IOptionsMonitor<GitHubOptions> github,
     IOptionsMonitor<NotificationOptions> notifications,
-    IHttpContextAccessor http)
+    IHttpContextAccessor http,
+    Deployments.DeploymentTracker? deployments = null)
 {
     public const string Today = "today";
     public const string Backlog = "backlog";
@@ -148,6 +149,8 @@ public sealed partial class McpPlanner(
         var analysis = await planner.AnalysisAsync(item.Repository, item.Number, ct).ConfigureAwait(false);
         var href = planner.DetailHrefFor(item.Repository, item.Number);
         var baseUrl = notifications.CurrentValue.BaseUrl;
+        var deployment = deployments is { Enabled: true } ? deployments.ForIssue(item.Reference).FirstOrDefault() : null;
+        var timeline = deployment is null ? null : Deployments.DeploymentTimeline.Of(deployment, TodayStages.Read(comments, null), DateTimeOffset.UtcNow);
 
         List<string> next = item.Open
             ? [
@@ -173,9 +176,33 @@ public sealed partial class McpPlanner(
             })],
             Analysis = analysis is null ? null : McpText.Untrusted(analysis.Body, 4_000),
             ConsoleUrl = href is null || string.IsNullOrWhiteSpace(baseUrl) ? null : McpText.Name($"{baseUrl.TrimEnd('/')}/{href}"),
+            Deployment = deployment is null ? null : Deployment(deployment, timeline!),
+            NextCheck = timeline?.Next is { } due ? NextCheck(due, DateTimeOffset.UtcNow) : null,
             Next = next,
         };
     }
+
+    /// <summary>A followed commit and its timeline, for get_planner_issue (rc9).</summary>
+    public static PlannerDeployment Deployment(Deployments.DeploymentView d, Deployments.DeploymentTimeline timeline) => new()
+    {
+        Commit = $"{d.Repository}@{d.Short}",
+        State = d.State,
+        Timeline = [.. timeline.Steps.Select(s => new PlannerTimelineStep
+        {
+            Step = s.Words,
+            At = s.At,
+            Kind = s.Kind.ToString().ToLowerInvariant(),
+            Result = s.Result is null ? null : McpText.Untrusted(s.Result, 200),
+        })],
+    };
+
+    public static PlannerNextCheck NextCheck(Deployments.NextCheck next, DateTimeOffset now) => new()
+    {
+        Check = next.Check,
+        DueAt = next.DueAt,
+        InMinutes = next.MinutesLeft(now),
+        Overdue = next.Overdue,
+    };
 
     public async Task<PlannerFieldsAnswer> FieldsAsync(CancellationToken ct)
     {

@@ -37,7 +37,7 @@ public sealed class McpPlannerTools(McpPlanner planner)
         McpAnswer.Of(await planner.ListAsync(view, status, priority, repository, assignee, query, McpQuery.Limit(limit, 50, 200), refresh, cancellationToken).ConfigureAwait(false));
 
     [McpServerTool(Name = "get_planner_issue", Title = "One planner issue", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Get one GitHub issue of the planning board in full: title, fields, day, assignees, labels, pull requests, sub-issues, its description, the newest comments, Claude's analysis when somebody asked for one in the planner, and its page in the console. Open or closed.")]
+    [Description("Get one GitHub issue of the planning board in full: title, fields, day, assignees, labels, pull requests, sub-issues, its description, the newest comments, Claude's analysis when somebody asked for one in the planner, its page in the console, and - once a pull request of it is merged and followed into production - the deployment's timeline (CI, promoted, rolled out, each check asked and answered) and nextCheck: the check that comes next and when it is due, or that it is overdue. Open or closed.")]
     public async Task<string> GetPlannerIssueAsync(
         [Description(IssueHelp)] string issue,
         CancellationToken cancellationToken = default) =>

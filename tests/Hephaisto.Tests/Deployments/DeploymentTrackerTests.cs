@@ -61,6 +61,9 @@ public class DeploymentTrackerTests
         var view = tracker.ForIssue("acme/api#431").Should().ContainSingle().Subject;
         view.State.Should().Be("rolled out");
         view.Pods.Should().Be("3 of 3");
+        view.StartupDueAt.Should().Be(view.RolledOutAt + TimeSpan.FromMinutes(5));
+        view.SettledDueAt.Should().Be(view.RolledOutAt + TimeSpan.FromMinutes(45), "the service's own settle time, not the default 20 minutes");
+        DeploymentTimeline.Of(view, null, clock.UtcNow).Next.Should().Be(new NextCheck("startup", view.StartupDueAt!.Value, Overdue: false));
         view.PullRequests.Should().ContainSingle().Which.Number.Should().Be(433);
         github.Calls.Should().StartWith($"commit pulls acme/api@{Sha}");
         ActivityLines(github).Should().Contain(l => l.Contains("CI builds f32dc1d", StringComparison.Ordinal))
@@ -227,7 +230,65 @@ public class DeploymentTrackerTests
         [.. github.Comments.Select(c => c.Comment.Body).Where(b => b.StartsWith(PlannerActivity.Marker, StringComparison.Ordinal))
             .SelectMany(b => b.Split('\n'))];
 
+    [Fact]
+    public async Task A_restart_mid_deployment_takes_the_commit_back_and_still_asks_the_settled_check_at_once_when_its_time_passed_meanwhile()
+    {
+        var store = new InMemoryDeploymentStore();
+        var (tracker, restart, github, options, clock, planner) = Restartable((3, 3), 1, store);
+        options.Deployments.Services.Add(new GitHubDeploymentServiceOptions { Repository = "acme/api", SettleFor = TimeSpan.FromMinutes(45) });
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Part of acme/api#431"));
+
+        await tracker.RestoreAsync(Ct);
+        tracker.Receive(Event("build"));
+        tracker.Receive(Event("promoted"));
+        await tracker.TickAsync(Ct);
+        clock.UtcNow += TimeSpan.FromMinutes(5);
+        await tracker.TickAsync(Ct);
+
+        AgentMessages(github).Should().ContainSingle("the startup check was asked before the restart");
+        var before = tracker.ForIssue("acme/api#431").Single();
+        store.Rows.Should().ContainSingle().Which.StartupAskedAt.Should().Be(before.StartupAskedAt);
+
+        // The agent restarts (its own rollout) and is down past the settled check's time.
+        clock.UtcNow += TimeSpan.FromMinutes(50);
+        var after = restart();
+        after.Recent.Should().BeEmpty();
+        await after.RestoreAsync(Ct);
+
+        var back = after.ForIssue("acme/api#431").Should().ContainSingle("its issues are kept by reference").Subject;
+        back.State.Should().Be("startup check asked");
+        back.RolledOutAt.Should().Be(before.RolledOutAt);
+        back.StartupAskedAt.Should().Be(before.StartupAskedAt);
+        DeploymentTimeline.Of(back, null, clock.UtcNow).Next.Should().Match<NextCheck>(n => n.Check == "settled" && n.Overdue);
+
+        github.CommitPulls.Clear();
+        github.Calls.Clear();
+        await after.TickAsync(Ct);
+
+        AgentMessages(github).Should().HaveCount(2, "the settled check is asked on the first pass after the restart").And.Subject.Last().Should().Contain("Settled check of the deployment");
+        after.ForIssue("acme/api#431").Single().State.Should().Be("settled check asked");
+        store.Rows.Single().SettledAskedAt.Should().NotBeNull();
+        github.Calls.Should().NotContain(c => c.StartsWith("commit pulls", StringComparison.Ordinal), "the issue was found on the board by its kept reference");
+    }
+
+    [Fact]
+    public void A_failed_restore_of_a_cait_version_not_published_yet_says_so()
+    {
+        DeploymentTimeline.Explain("Restore: error NU1102: Unable to find package Cait with version 53.14.0").Should().Be("Cait 53.14.0 not published at build time");
+        DeploymentTimeline.Explain("workflow Failed").Should().BeNull("the CI's step names no package");
+        DeploymentTimeline.Explain("tests failed: CaitTests 3 of 120").Should().BeNull();
+    }
+
     private static (DeploymentTracker Tracker, PlannerServiceTests.FakeGitHub GitHub, GitHubOptions Options, Given.FixedClock Clock, PlannerService Planner) Parts((int On, int All)? pods = null, int image = 1)
+    {
+        var (tracker, _, github, options, clock, planner) = Restartable(pods, image, store: null);
+        return (tracker, github, options, clock, planner);
+    }
+
+    /// <summary>A tracker, and how to start another one in its place: the same GitHub, board, clock and store - a restart.</summary>
+    private static (DeploymentTracker Tracker, Func<DeploymentTracker> Restart, PlannerServiceTests.FakeGitHub GitHub, GitHubOptions Options, Given.FixedClock Clock, PlannerService Planner) Restartable(
+        (int On, int All)? pods, int image, IDeploymentStore? store)
     {
         var (planner, github, clock, _, scopes, options) = PlannerServiceTests.Parts(true, [], triage: false, activity: true);
         options.Agents.Enabled = true;
@@ -242,11 +303,11 @@ public class DeploymentTrackerTests
         var environment = new EnvironmentCardOptions();
         environment.DatasourceUids["prometheus"] = "mimir";
 
-        var tracker = new DeploymentTracker(
+        DeploymentTracker Start() => new(
             scopes, planner, new StubGrafanaTools(query), new PlannerServiceTests.StaticOptions<GitHubOptions>(options),
-            new PlannerServiceTests.StaticOptions<EnvironmentCardOptions>(environment), clock, NullLogger<DeploymentTracker>.Instance);
+            new PlannerServiceTests.StaticOptions<EnvironmentCardOptions>(environment), clock, NullLogger<DeploymentTracker>.Instance, store);
 
-        return (tracker, github, options, clock, planner);
+        return (Start(), Start, github, options, clock, planner);
     }
 
     private static PullRequestReviewRunner Reviews(GitHubOptions options) =>

@@ -225,6 +225,7 @@
                         {
                             <span class="hp-muted"><When At="d.Steps[^1].At" Now="Now" /></span>
                         }
+                        <DeploymentTimelineLine Timeline="Hephaisto.Agent.Deployments.DeploymentTimeline.Of(d, Notes, Now)" Now="Now" />
                     </span>
                 }
             </dd>
@@ -399,6 +400,10 @@
     /// <summary>The deployments of the issue's merged pull requests (#322), newest first; null or empty shows nothing.</summary>
     [Parameter]
     public IReadOnlyList<Hephaisto.Agent.Deployments.DeploymentView>? Deployments { get; set; }
+
+    /// <summary>What the issue's comments say, for the checks' answers on the deployment's timeline (rc9); null while not read.</summary>
+    [Parameter]
+    public Hephaisto.Agent.Planner.IssueNotes? Notes { get; set; }
 
     [Parameter, EditorRequired]
     public Board Board { get; set; } = null!;

@@ -31,6 +31,7 @@ public sealed record DeploymentStep(string Stage, DateTimeOffset At, string? Url
 /// </param>
 /// <param name="Issues">The board issues its merged pull request is for: <c>owner/repo#n</c>.</param>
 /// <param name="Pods">The rollout as last read: pods on the commit, of all pods of the image.</param>
+/// <param name="Checks">When the checks come after the rollout (rc9); null when none will be asked: checks off, or no issue to ask them for.</param>
 public sealed record DeploymentView(
     string Repository,
     string Sha,
@@ -42,10 +43,23 @@ public sealed record DeploymentView(
     DateTimeOffset? RolledOutAt,
     DateTimeOffset? StartupAskedAt,
     DateTimeOffset? SettledAskedAt,
-    string? Problem)
+    string? Problem,
+    DeploymentChecks? Checks = null)
 {
     public string Short => Sha[..Math.Min(7, Sha.Length)];
+
+    /// <summary>When the startup check is asked: the rollout plus <see cref="DeploymentChecks.StartupAfter"/>.</summary>
+    public DateTimeOffset? StartupDueAt => RolledOutAt is { } at && Checks is { } c ? at + c.StartupAfter : null;
+
+    /// <summary>When the settled check is asked: the rollout plus the service's settle time.</summary>
+    public DateTimeOffset? SettledDueAt => RolledOutAt is { } at && Checks is { } c ? at + c.SettleFor : null;
 }
+
+/// <summary>The waits of a commit's checks (rc9), from <see cref="GitHubDeploymentOptions"/>.</summary>
+/// <param name="StartupAfter">The startup check is asked this long after the rollout.</param>
+/// <param name="SettleFor">The settled check is asked this long after the rollout: the service's own settle time, or the default.</param>
+/// <param name="Grace">A check this long past its time and not asked is overdue: the tracker asks on its next pass, not on the second.</param>
+public sealed record DeploymentChecks(TimeSpan StartupAfter, TimeSpan SettleFor, TimeSpan Grace);
 
 /// <summary>
 /// Following a merge into production (#322, v0.16.0-rc4). The CI tells it what it did; it finds
@@ -58,9 +72,10 @@ public sealed record DeploymentView(
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>In memory.</b> The record on GitHub is the activity comment; this is what the console
-/// shows meanwhile. A restart forgets the commits it followed, and the CI's next event for a
-/// commit starts following it again.
+/// <b>Kept in Postgres</b> (v0.16.0-rc9, <see cref="IDeploymentStore"/>). The record on GitHub is
+/// the activity comment; the rows are what the tracker goes on from after a restart - its own
+/// rollout forgot a settled check once. A check whose time passed meanwhile is asked on the
+/// first pass.
 /// </para>
 /// <para>
 /// <b>The request answers at once.</b> Everything that reads GitHub or the metrics happens on
@@ -81,7 +96,8 @@ public sealed partial class DeploymentTracker(
     IOptionsMonitor<GitHubOptions> github,
     IOptionsMonitor<EnvironmentCardOptions> environment,
     IClock clock,
-    ILogger<DeploymentTracker> logger) : BackgroundService
+    ILogger<DeploymentTracker> logger,
+    IDeploymentStore? store = null) : BackgroundService
 {
     /// <summary>The name on the activity lines and the messages it writes.</summary>
     public const string Actor = "Hephaisto deployments";
@@ -109,13 +125,36 @@ public sealed partial class DeploymentTracker(
     public static readonly TimeSpan ImageKnownFor = TimeSpan.FromHours(1);
     private readonly SemaphoreSlim tick = new(1, 1);
 
+    /// <summary>One write of the followed commits at a time: the tick's and a CI event's.</summary>
+    private readonly SemaphoreSlim persist = new(1, 1);
+
+    /// <summary>Each commit's state as last written, to write only what changed.</summary>
+    private readonly ConcurrentDictionary<string, string> saved = new(StringComparer.OrdinalIgnoreCase);
+
+    private volatile bool restored;
+
     public event Action? Changed;
 
     public bool Enabled => github.CurrentValue is { Enabled: true, Deployments.Enabled: true };
 
     /// <summary>Every commit followed, newest first.</summary>
     public IReadOnlyList<DeploymentView> Recent =>
-        [.. followed.Values.Select(f => f.View()).OrderByDescending(v => v.Steps.Count > 0 ? v.Steps[^1].At : DateTimeOffset.MinValue)];
+        [.. followed.Values.Select(f => f.View(ChecksOf(f))).OrderByDescending(v => v.Steps.Count > 0 ? v.Steps[^1].At : DateTimeOffset.MinValue)];
+
+    /// <summary>The waits of <paramref name="f"/>'s checks, or null when none will be asked: the same conditions as the tick's.</summary>
+    private DeploymentChecks? ChecksOf(Followed f)
+    {
+        var o = github.CurrentValue;
+        var d = o.Deployments;
+
+        if (!(o.Agents.Enabled && d.Verify) || !f.IssueReferences.Any())
+        {
+            return null;
+        }
+
+        var every = d.CheckEvery < TimeSpan.FromSeconds(15) ? TimeSpan.FromSeconds(15) : d.CheckEvery;
+        return new DeploymentChecks(d.StartupAfter, d.SettleForOf(f.Repository), every + TimeSpan.FromMinutes(1));
+    }
 
     /// <summary>The commits whose pull request is for <paramref name="reference"/>, newest first.</summary>
     public IReadOnlyList<DeploymentView> ForIssue(string reference) =>
@@ -124,7 +163,7 @@ public sealed partial class DeploymentTracker(
     /// <summary>A closed issue the coding agent was asked to check, within <see cref="VerifyingFor"/> of the last check: still the agent's work.</summary>
     public bool Verifying(string reference) =>
         followed.Values.Any(f => (f.SettledAskedAt ?? f.StartupAskedAt) is { } at && clock.UtcNow - at < VerifyingFor
-            && f.Issues.Any(i => string.Equals(i.Reference, reference, StringComparison.OrdinalIgnoreCase)));
+            && f.IssueReferences.Contains(reference, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// The issue's merge is still on its way into production (v0.16.0-rc8): a commit of its pull
@@ -142,7 +181,7 @@ public sealed partial class DeploymentTracker(
         var unverified = label.Length == 0 || item.Labels.Any(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase));
         var now = clock.UtcNow;
 
-        return followed.Values.Any(f => f.Issues.Any(i => string.Equals(i.Reference, item.Reference, StringComparison.OrdinalIgnoreCase))
+        return followed.Values.Any(f => f.IssueReferences.Contains(item.Reference, StringComparer.OrdinalIgnoreCase)
             && (f.FinishedAt is null
                 || ((f.SettledAskedAt ?? f.StartupAskedAt) is { } at && now - at < VerifyingFor && (f.SettledAskedAt is null || unverified))));
     }
@@ -220,7 +259,91 @@ public sealed partial class DeploymentTracker(
         Trim();
         Changed?.Invoke();
         logger.LogInformation("Deployment of {Repository}@{Sha}: {Stage}.", repository, f.Short, stage);
+        _ = PersistAsync(CancellationToken.None);
         return null;
+    }
+
+    /// <summary>
+    /// Takes the commits kept before a restart back (rc9): each goes on where it was - its checks
+    /// asked or not, by its times - and a check whose time passed meanwhile is asked on the first
+    /// pass. Once, before the first pass; the loop calls it, the tests too.
+    /// </summary>
+    public async Task RestoreAsync(CancellationToken ct)
+    {
+        if (store is null || restored)
+        {
+            return;
+        }
+
+        var kept = await store.LoadAsync(clock.UtcNow - KeepFor, ct).ConfigureAwait(false);
+
+        foreach (var state in kept)
+        {
+            var f = Followed.From(state);
+
+            if (followed.TryAdd(state.Key, f))
+            {
+                saved[state.Key] = state.Write();
+            }
+        }
+
+        restored = true;
+
+        if (kept.Count > 0)
+        {
+            logger.LogInformation("Took {Count} followed commits back after the restart, {Open} of them not finished.", kept.Count, kept.Count(k => k.FinishedAt is null));
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>Writes the commits that changed since they were last written, and forgets the ones no longer followed.</summary>
+    private async Task PersistAsync(CancellationToken ct)
+    {
+        if (store is null)
+        {
+            return;
+        }
+
+        await persist.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            var changed = new List<(FollowedState State, string Json)>();
+
+            foreach (var f in followed.Values)
+            {
+                var state = f.State();
+                var json = state.Write();
+
+                if (!saved.TryGetValue(state.Key, out var was) || was != json)
+                {
+                    changed.Add((state, json));
+                }
+            }
+
+            var gone = saved.Keys.Where(k => !followed.ContainsKey(k)).ToList();
+
+            await store.SaveAsync([.. changed.Select(c => c.State)], clock.UtcNow, ct).ConfigureAwait(false);
+            await store.DeleteAsync(gone, ct).ConfigureAwait(false);
+
+            foreach (var (state, json) in changed)
+            {
+                saved[state.Key] = json;
+            }
+
+            foreach (var key in gone)
+            {
+                saved.TryRemove(key, out _);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "The followed commits could not be written; the next pass tries again. A restart meanwhile forgets what changed.");
+        }
+        finally
+        {
+            persist.Release();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -231,6 +354,11 @@ public sealed partial class DeploymentTracker(
 
             try
             {
+                if (Enabled && !restored)
+                {
+                    await RestoreAsync(stoppingToken).ConfigureAwait(false);
+                }
+
                 if (Enabled && !followed.IsEmpty)
                 {
                     await TickAsync(stoppingToken).ConfigureAwait(false);
@@ -271,6 +399,8 @@ public sealed partial class DeploymentTracker(
                 await PassAsync(f, client, o, ct).ConfigureAwait(false);
             }
 
+            Trim();
+            await PersistAsync(ct).ConfigureAwait(false);
             Changed?.Invoke();
         }
         finally
@@ -283,6 +413,18 @@ public sealed partial class DeploymentTracker(
     {
         var d = o.Deployments;
         var now = clock.UtcNow;
+
+        // Taken back after a restart: its issues by reference, found on the board again before anything is decided on them.
+        if (f.Restored is { } references)
+        {
+            if (planner.Kept?.Board is not { } kept)
+            {
+                return;
+            }
+
+            f.Issues = [.. kept.Items.Where(i => references.Contains(i.Reference, StringComparer.OrdinalIgnoreCase))];
+            f.Restored = null;
+        }
 
         if (client is not null && f.Issues.Count == 0 && f.Resolves < 10)
         {
@@ -714,7 +856,42 @@ public sealed partial class DeploymentTracker(
 
         public DeploymentStep? Last => Steps.Count == 0 ? null : Steps[^1];
 
-        public DeploymentView View()
+        /// <summary>Its issues as kept before a restart, until the first pass finds them on the board again.</summary>
+        public IReadOnlyList<string>? Restored { get; set; }
+
+        /// <summary>Its issues, <c>owner/repo#n</c>: the board's, or the kept ones meanwhile.</summary>
+        public IEnumerable<string> IssueReferences => Restored ?? Issues.Select(i => i.Reference);
+
+        public FollowedState State()
+        {
+            lock (this)
+            {
+                return new FollowedState(Repository, Sha, FirstAt, [.. Steps], [.. Pending], PullRequests, [.. IssueReferences], Resolves, Pods,
+                    RolledOutAt, StartupAskedAt, SettledAskedAt, FinishedAt, Problem);
+            }
+        }
+
+        public static Followed From(FollowedState s)
+        {
+            var f = new Followed(s.Repository, s.Sha, s.FirstAt)
+            {
+                PullRequests = s.PullRequests,
+                Restored = s.Issues.Count == 0 ? null : s.Issues,
+                Resolves = s.Resolves,
+                Pods = s.Pods,
+                RolledOutAt = s.RolledOutAt,
+                StartupAskedAt = s.StartupAskedAt,
+                SettledAskedAt = s.SettledAskedAt,
+                FinishedAt = s.FinishedAt,
+                Problem = s.Problem,
+            };
+
+            f.Steps.AddRange(s.Steps);
+            f.Pending.AddRange(s.Pending);
+            return f;
+        }
+
+        public DeploymentView View(DeploymentChecks? checks = null)
         {
             lock (this)
             {
@@ -726,7 +903,7 @@ public sealed partial class DeploymentTracker(
                     : Pods is not null ? "rolling out"
                     : Last?.Stage switch { "failed" => "failed", "promoted" => "promoted", _ => "building" };
 
-                return new DeploymentView(Repository, Sha, state, [.. Steps], PullRequests, [.. Issues.Select(i => i.Reference)], Pods, RolledOutAt, StartupAskedAt, SettledAskedAt, Problem);
+                return new DeploymentView(Repository, Sha, state, [.. Steps], PullRequests, [.. IssueReferences], Pods, RolledOutAt, StartupAskedAt, SettledAskedAt, Problem, checks);
             }
         }
     }

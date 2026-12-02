@@ -65,6 +65,51 @@ namespace Hephaisto.Agent.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Hephaisto.Agent.Persistence.FollowedDeploymentRow", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<DateTimeOffset>("FirstAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_at");
+
+                    b.Property<string>("Repository")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("repository");
+
+                    b.Property<string>("Sha")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sha");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Key")
+                        .HasName("pk_followed_deployments");
+
+                    b.HasIndex("FinishedAt")
+                        .HasDatabaseName("ix_followed_deployments_finished_at");
+
+                    b.ToTable("followed_deployments", (string)null);
+                });
+
             modelBuilder.Entity("Hephaisto.Agent.Persistence.LlmBudgetBreach", b =>
                 {
                     b.Property<Guid>("Id")
