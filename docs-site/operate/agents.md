@@ -36,6 +36,16 @@ person's answer.
 After a merge, [deployments](./deployments) uses the same messages for the startup and settled
 checks of the new version - from *Hephaisto deployments*, also on an issue the merge closed.
 
+**On the planner's card** (rc7) an issue with an agent says where it stands, and changes without
+a reload as the runner reports: *agent running* / *waiting* with its pull request and the last
+review's verdict, *queued:* and the runner's reason (another agent works in the repository, no
+checkout, a launch that failed), *handed over; the runner starts it on its next pass*, or *no
+runner reported lately*. The same line is in the issue's details.
+
+An issue is **done** for the agents when it is closed or its Status reaches the last column: it
+is no longer work, and the runner archives its sessions - its own and analyses of it - which
+frees the repository for the next one. While a check of its deployment runs, its session stays.
+
 With `autoStart`, a person can also say in advance that an agent may take an issue: a **Ready**
 issue that carries `agent-ready` is handed over unasked, while fewer than `maxActive` issues are
 with an agent, highest priority first. The runner reports the start, and Hephaisto puts the
@@ -45,7 +55,9 @@ with an agent, highest priority first. The runner reports the start, and Hephais
 
 1. **Starts** an agent-deck session titled `owner/repo#n` for every issue for an agent that has
    none - only where the repository is checked out on the machine, and one agent per repository
-   at a time (`~/dev` holds one checkout per repository). The agent is told to branch, implement,
+   at a time (`~/dev` holds one checkout per repository), except in a planning repository
+   (`sharedRepositories`, default `TrueRelevance/planning`), whose issues are worked on in other
+   repositories. Before that it **archives** the sessions of issues that are done (rc7). The agent is told to branch, implement,
    verify, and open ONE pull request ready for review that says `Closes owner/repo#n` - and never
    to merge. Messages for the agent already on the issue are part of that first message.
 2. **Hands on reviews.** It finds the session's pull request by its closing keyword, reads

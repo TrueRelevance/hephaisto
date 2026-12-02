@@ -1,0 +1,73 @@
+@using Hephaisto.Agent.Agents
+@inject AgentBoard Board
+@implements IDisposable
+
+@* Where an issue handed to an agent stands (rc7): its session and pull request, or why it has
+   none yet. It follows the runner's reports by itself, so an open planner page shows the agent
+   pick the issue up without a reload. *@
+
+@{
+    var state = Board.StateOf(Repository, Number);
+}
+<span class="hp-planner-agent-state hp-faint" data-testid="planner-agent-state" data-state="@Word(state)">
+    @switch (state)
+    {
+        case { Session: { } session }:
+            <text>agent @session</text>
+            @if (state.PullRequest is { } pr)
+            {
+                <text> &middot; </text><a href="@pr.Url" target="_blank" rel="noopener">#@pr.Number @pr.State</a>
+                @if (pr.LastVerdict is { } verdict)
+                {
+                    <text> (@verdict.Replace('_', ' '))</text>
+                }
+            }
+            else if (state.Note is { } note)
+            {
+                <text> &middot; @note</text>
+            }
+            break;
+        case { Queued: { } reason }:
+            <text>queued: @reason</text>
+            break;
+        case { Runner: not null }:
+            <text>handed over; the runner on @state.Runner starts it on its next pass</text>
+            break;
+        default:
+            <text>handed over; no runner reported lately, so nothing starts it</text>
+            break;
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string Repository { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public int Number { get; set; }
+
+    private Timer? _timer;
+
+    /// <summary>One word for tests and styles: session, queued, waiting or away.</summary>
+    internal static string Word(AgentIssueState state) => state switch
+    {
+        { Session: not null } => "session",
+        { Queued: not null } => "queued",
+        { Runner: not null } => "waiting",
+        _ => "away",
+    };
+
+    protected override void OnInitialized()
+    {
+        Board.Changed += OnChanged;
+
+        // A runner that stops reporting goes stale with time, not with a report.
+        _timer = new Timer(_ => OnChanged(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Board.Changed -= OnChanged;
+        _timer?.Dispose();
+    }
+}

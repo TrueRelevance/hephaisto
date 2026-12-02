@@ -40,6 +40,7 @@ runner/start.sh                            # in tmux, for good
 | `runner` | the name `/agents` shows; the host name by default |
 | `group` | the agent-deck group its sessions live in; only those are its own |
 | `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
+| `sharedRepositories` | repositories whose issues are worked on elsewhere - a planning repository (default `["TrueRelevance/planning"]`): their agents are not held to one per repository (rc7) |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |

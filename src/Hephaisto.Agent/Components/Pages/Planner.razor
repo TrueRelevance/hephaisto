@@ -295,6 +295,10 @@ else
                                 {
                                     <span class="hp-warn" data-testid="planner-active-leftover">planned @PlannedWhen(a), still open</span>
                                 }
+                                @if (AgentsOn && WithAgent(item))
+                                {
+                                    <PlannerAgentState Repository="@item.Repository" Number="item.Number" />
+                                }
                             </div>
                         </div>
                         <div class="c-act">
@@ -404,7 +408,13 @@ else
                                             <span class="hp-faint">none</span>
                                         }
                                     </td>
-                                    <td class="c-time">@(item.Field(PlannerQueue.StatusField) ?? "--")</td>
+                                    <td class="c-time">
+                                        @(item.Field(PlannerQueue.StatusField) ?? "--")
+                                        @if (AgentsOn && WithAgent(item))
+                                        {
+                                            <br /><PlannerAgentState Repository="@item.Repository" Number="item.Number" />
+                                        }
+                                    </td>
                                     <td>@Pulls(item)</td>
                                     <td class="c-act">
                                         <button type="button" class="hp-submit" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(item.ItemId, true)">work on it</button>
@@ -1133,7 +1143,32 @@ else
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
 
         await LoadAsync(refresh: false);
+
+        // What changes the kept board while the page is open - a click in a panel of this page or
+        // on another, the warm read seeing a pull request, the runner handing an issue over -
+        // reaches the page without a reload (rc7).
+        Service.Changed += OnBoardChanged;
     }
+
+    private void OnBoardChanged() => _ = InvokeAsync(() =>
+    {
+        // A click of this page's own is underway: its answer is the newer board.
+        if (_busy || _loading || Service.Kept is not { State: PlannerState.Read } kept || ReferenceEquals(kept, _snapshot))
+        {
+            return;
+        }
+
+        // As after a click: the walk keeps its order and place; only what the items say changes.
+        _snapshot = kept;
+        _now = DateTimeOffset.UtcNow;
+
+        foreach (var entry in _snapshot.Entries)
+        {
+            _seen[entry.Item.ItemId] = entry;
+        }
+
+        StateHasChanged();
+    });
 
     protected override void OnParametersSet() => Position();
 
@@ -1372,6 +1407,10 @@ else
                                          OnAssign="choice => AssignAsync(detailId, choice.Login, choice.Assign)"
                                          OnSchedule="when => PlanLaterAsync(detailId, when, thenNext: false)"
                                          IssueLink="Service.DetailHrefFor" />
+                        @if (AgentsOn && WithAgent(detailShown.Item))
+                        {
+                            <p class="hp-muted" data-testid="planner-detail-agent">with an agent: <PlannerAgentState Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number" /></p>
+                        }
                         <PlannerCommentsPanel Repository="@detailShown.Item.Repository" Number="detailShown.Item.Number"
                                               Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated"
                                               ItemId="@detailShown.Item.ItemId" AgentsOn="AgentsOn" WithAgent="WithAgent(detailShown.Item)" />
@@ -1683,6 +1722,7 @@ else
 
     public void Dispose()
     {
+        Service.Changed -= OnBoardChanged;
         _cts?.Cancel();
         _cts?.Dispose();
     }

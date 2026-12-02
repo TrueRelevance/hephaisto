@@ -75,6 +75,14 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   the comment quotes it. Analysis sessions do not count as the repository's agent and are
   archived once answered. No runner, or none took it within `pickUpWithin` (3 min): the coder
   Job answers as before, and its comment says *Limited analysis: no code or production access*.
+- **The planner follows the agents** (rc7). An open planner page shows a hand-over, a take-back,
+  a message or a board change at once and without a reload (it follows the kept board), and an
+  issue with an agent shows where it stands as the runner reports it: the session and its pull
+  request, or *queued:* with the runner's reason, or that no runner reported lately - on the
+  card, the today row and the details. An issue that is closed or in Done is finished: the
+  runner archives its sessions (analyses too), which frees the repository; a Done Status also
+  ends the hand-over. A planning repository's issues (runner `sharedRepositories`, default
+  `TrueRelevance/planning`) are not held to one agent per repository.
 - **Analyse and plan** (rc6). The button (was *ask Claude*) now also asks for an
   **implementation plan**, its own section of the analysis comment: repositories in order (Cait
   first when a model changes), files and what changes in each, the smallest option, risks,

@@ -218,6 +218,13 @@ ask goes to the runner on the developer machine first, when one reported in the 
 
 Without a runner that reported lately the Job starts at once and is marked limited the same way.
 
+#### A page that follows the board (v0.16.0-rc7)
+
+An open planner page shows what changes the kept board without a reload: a click in its
+details panel or on another page, the warm read seeing a pull request or a Status, an issue
+handed to an agent or taken back. A card with an agent also follows the runner's reports
+([coding agents](./agents)): its session, its pull request, or why it is queued.
+
 #### The implementation plan (v0.16.0-rc6)
 
 The session also writes an **implementation plan**, its own section of the comment: the

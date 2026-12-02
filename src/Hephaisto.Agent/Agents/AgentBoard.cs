@@ -33,10 +33,24 @@ public sealed record AgentPullRequestReport(int Number, string Url, string State
 /// <summary>What a runner sends on every pass.</summary>
 /// <param name="Runner">A name for the machine, e.g. its host name.</param>
 /// <param name="Problems">What the runner could not do, in its own words: a missing checkout, a failed launch.</param>
-public sealed record AgentRunnerReport(string Runner, IReadOnlyList<AgentSessionReport> Sessions, IReadOnlyList<string>? Problems);
+/// <param name="Queued">The issues for an agent it did not start one for, and why (rc7): shown on the planner's card.</param>
+public sealed record AgentRunnerReport(string Runner, IReadOnlyList<AgentSessionReport> Sessions, IReadOnlyList<string>? Problems, IReadOnlyList<AgentQueuedReport>? Queued = null);
+
+/// <summary>An issue for an agent that has none yet, and the runner's reason (rc7).</summary>
+public sealed record AgentQueuedReport(string Repository, int Number, string Reason);
 
 /// <summary>A runner as last heard from.</summary>
-public sealed record AgentRunnerView(string Runner, string Login, DateTimeOffset SeenAt, bool Stale, IReadOnlyList<AgentSessionReport> Sessions, IReadOnlyList<string> Problems);
+public sealed record AgentRunnerView(string Runner, string Login, DateTimeOffset SeenAt, bool Stale, IReadOnlyList<AgentSessionReport> Sessions, IReadOnlyList<string> Problems,
+    IReadOnlyList<AgentQueuedReport>? Queued = null);
+
+/// <summary>
+/// Where an issue handed to an agent stands, as the freshest runner reported it (rc7): its
+/// session and pull request, or why it has none yet. Null fields: not reported.
+/// </summary>
+/// <param name="Runner">The runner the state is from; null when no runner reported lately.</param>
+/// <param name="Session">agent-deck's word for the issue's session, when it has one.</param>
+/// <param name="Queued">Why the runner did not start a session for it.</param>
+public sealed record AgentIssueState(string? Runner, string? Session, AgentPullRequestReport? PullRequest, string? Queued, string? Note, DateTimeOffset? SeenAt);
 
 /// <summary>An issue for an agent: on the board, open, and labelled.</summary>
 /// <param name="Auto">Handed over by <see cref="GitHubAgentOptions.AutoStart"/>, not by a person's click.</param>
@@ -60,7 +74,16 @@ public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Requ
 /// <param name="Reviewer">The account whose reviews the runner hands on: Hephaisto's.</param>
 /// <param name="Label">The label that hands an issue over.</param>
 /// <param name="Issues">Every issue an agent should work on now. The runner starts a session for each it has none for.</param>
-public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem);
+/// <param name="Finished">
+/// The issues of the board that are done (rc7): closed, or with the Status of the last column,
+/// lately (<see cref="FinishedFor"/>), and no check of their deployment running. The runner
+/// archives the sessions it has for them, which frees the repository for the next agent.
+/// </param>
+public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null)
+{
+    /// <summary>How long a done issue is named in <see cref="Finished"/>: long enough for a runner that was away.</summary>
+    public static readonly TimeSpan FinishedFor = TimeSpan.FromDays(14);
+}
 
 /// <summary>Whether a runner on a developer machine is there to take an ask (v0.16.0-rc5).</summary>
 public interface IRunnerPresence
@@ -107,7 +130,7 @@ public sealed class AgentBoard(
 
         var name = string.IsNullOrWhiteSpace(report.Runner) ? login : report.Runner.Trim();
         var sessions = report.Sessions?.Take(200).ToList() ?? [];
-        runners[name] = new AgentRunnerView(name, login, clock.UtcNow, false, sessions, [.. (report.Problems ?? []).Take(20)]);
+        runners[name] = new AgentRunnerView(name, login, clock.UtcNow, false, sessions, [.. (report.Problems ?? []).Take(20)], [.. (report.Queued ?? []).Take(100)]);
 
         // A session for an ask of Claude's: the ask is taken, and the coder Job leaves it.
         if (triage is not null)
@@ -141,7 +164,9 @@ public sealed class AgentBoard(
         }
 
         var open = kept.Entries.Select(e => e.Item).Where(i => i.Open).ToList();
-        var handed = open.Where(i => Has(i, agents.Label)).Select(i => Item(i, auto: false)).ToList();
+        // An issue whose Status reached the last column is done, label or not (rc7): no agent for it.
+        var stages = o.Planner.BoardStatuses();
+        var handed = open.Where(i => Has(i, agents.Label) && stages.Stage(i.Field(PlannerQueue.StatusField)) != BoardStage.Done).Select(i => Item(i, auto: false)).ToList();
 
         // An issue whose deployment Hephaisto asked the agent to check (#322) is its work for a
         // while, labelled or not, and closed by the merge or not: the runner starts a session
@@ -178,7 +203,46 @@ public sealed class AgentBoard(
                 .Select(i => Item(i, auto: true)));
         }
 
-        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null);
+        // Done lately, and not being checked after its rollout: its sessions can go (rc7).
+        var since = clock.UtcNow - AgentWork.FinishedFor;
+        var asked = handed.Select(h => $"{h.Repository}#{h.Number}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var finished = board.Items
+            .Where(i => !i.Open
+                ? (i.ClosedAt ?? i.UpdatedAt) >= since
+                : stages.Stage(i.Field(PlannerQueue.StatusField)) == BoardStage.Done && (i.FieldChangedAt(PlannerQueue.StatusField) ?? i.UpdatedAt) >= since)
+            .Where(i => !asked.Contains(i.Reference) && deployments?.Verifying(i.Reference) != true)
+            .Select(i => i.Reference)
+            .ToList();
+
+        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished);
+    }
+
+    /// <summary>
+    /// Where an issue for an agent stands (rc7): its session on the freshest runner that reported
+    /// one, else that runner's reason for not starting it, else only which runner is around.
+    /// </summary>
+    public AgentIssueState StateOf(string repository, int number)
+    {
+        var fresh = Runners.Where(r => !r.Stale).OrderByDescending(r => r.SeenAt).ToList();
+        var title = $"{repository}#{number}";
+
+        foreach (var runner in fresh)
+        {
+            if (runner.Sessions.FirstOrDefault(s => string.Equals(s.Title.Trim(), title, StringComparison.OrdinalIgnoreCase)) is { } session)
+            {
+                return new AgentIssueState(runner.Runner, session.Status, session.PullRequest, null, session.Note, runner.SeenAt);
+            }
+        }
+
+        foreach (var runner in fresh)
+        {
+            if (runner.Queued?.FirstOrDefault(q => string.Equals(q.Repository, repository, StringComparison.OrdinalIgnoreCase) && q.Number == number) is { } queued)
+            {
+                return new AgentIssueState(runner.Runner, null, null, queued.Reason, null, runner.SeenAt);
+            }
+        }
+
+        return new AgentIssueState(fresh.FirstOrDefault()?.Runner, null, null, null, null, fresh.FirstOrDefault()?.SeenAt);
     }
 
     private string? Reviewer(PlannerSnapshot? kept) =>

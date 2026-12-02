@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Hephaisto.Agent.Agents;
+using Hephaisto.Agent.Components;
 using Hephaisto.Agent.CodeFix;
 using Hephaisto.Agent.GitHub;
 using Hephaisto.Agent.Planner;
@@ -105,6 +106,45 @@ public class AgentBoardTests
         work.Enabled.Should().BeTrue();
         work.Issues.Should().ContainSingle().Which.Should().Match<AgentWorkItem>(i => i.Repository == "acme/web" && i.Number == 240 && !i.Auto);
         work.Reviewer.Should().Be("hephaisto-bot");
+    }
+
+    [Fact]
+    public async Task A_closed_issue_is_finished_work_whose_sessions_the_runner_archives()
+    {
+        var (planner, _, _, _, _, options) = PlannerServiceTests.Parts(true, [], triage: false);
+        options.Agents.Enabled = true;
+        options.Agents.Logins.Add("Flou21");
+        await planner.ReadAsync(false, Ct);
+        await planner.SetAgentAsync("PVTI_431", true, "flo", Ct);
+        await planner.SetAgentAsync("PVTI_240", true, "flo", Ct);
+
+        (await planner.CloseAsync("PVTI_431", false, "flo", Ct)).Done.Should().BeTrue();
+        var work = Board(options, planner).Work();
+
+        work.Issues.Select(i => i.Number).Should().Equal(240);
+        work.Finished.Should().Equal("acme/api#431");
+    }
+
+    [Fact]
+    public void An_issues_state_is_its_session_else_the_runners_reason_else_whether_a_runner_is_there()
+    {
+        var options = new GitHubOptions { Enabled = true, Agents = new GitHubAgentOptions { Enabled = true, Logins = ["Flou21"] } };
+        var clock = new TestClock();
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), Planner(options), Reviews(options), clock);
+
+        PlannerAgentState.Word(board.StateOf("acme/api", 1)).Should().Be("away");
+
+        board.Report(new AgentRunnerReport("studio",
+            [new AgentSessionReport("s1", "acme/api#1", "waiting", "acme/api", 1, "/dev/api", new AgentPullRequestReport(9, "https://x/9", "open", 1, "approve"), 0, null, null)],
+            null,
+            [new AgentQueuedReport("acme/api", 2, "an agent already works in acme/api; one at a time")]), "Flou21");
+
+        board.StateOf("ACME/api", 1).Should().Match<AgentIssueState>(s => s.Session == "waiting" && s.PullRequest!.Number == 9 && s.Runner == "studio");
+        board.StateOf("acme/api", 2).Queued.Should().Be("an agent already works in acme/api; one at a time");
+        PlannerAgentState.Word(board.StateOf("acme/api", 3)).Should().Be("waiting", "a runner is there, and has not got to it");
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        PlannerAgentState.Word(board.StateOf("acme/api", 1)).Should().Be("away", "a stale report says nothing about now");
     }
 
     [Fact]

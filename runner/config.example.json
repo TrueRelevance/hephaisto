@@ -10,5 +10,8 @@
   "tool": "claude",
   "autoMode": true,
   "dryRun": false,
-  "cloudflareAccess": null
+  "cloudflareAccess": null,
+  "sharedRepositories": [
+    "TrueRelevance/planning"
+  ]
 }

@@ -11,6 +11,8 @@ import {
   attemptKey,
   canTakeMessage,
   decideStarts,
+  finishedSessions,
+  sessionIssue,
   findPullRequest,
   findPullRequests,
   messageText,
@@ -195,4 +197,27 @@ test('an answer needs a summary; lists keep only their strings', () => {
   assert.equal(readAnswer({ summary: '  ' }), null);
   assert.deepEqual(readAnswer({ summary: 'fine', labels: ['bug', 3], steps: 'no' }), { summary: 'fine', analysis: '', plan: undefined, labels: ['bug'], steps: undefined, questions: undefined });
   assert.equal(readAnswer({ summary: 'fine', plan: '1. Cait' })!.plan, '1. Cait');
+});
+
+// --- done issues and planning repositories (rc7)
+
+test('a done issue\'s sessions are archived, its analyses too, but not while its issue is still work', () => {
+  const analysis = `acme/api#7 analysis ${attemptKey(ATTEMPT)}`;
+  const sessions = [session('acme/api#7', 'waiting'), session(analysis, 'stopped'), session('acme/api#8', 'waiting'), session('acme/web#7', 'waiting', true), session('notes', 'running')];
+  assert.deepEqual(finishedSessions(sessions, ['Acme/API#7', 'acme/web#7'], []).map((s) => s.title), ['acme/api#7', analysis]);
+  assert.deepEqual(finishedSessions(sessions, ['acme/api#7'], [{ ...item('acme/api', 7), check: true }]), [], 'a deployment check of it is running');
+  assert.equal(sessionIssue('acme/api#7'), 'acme/api#7');
+  assert.equal(sessionIssue(analysis), 'acme/api#7');
+  assert.equal(sessionIssue('notes'), null);
+});
+
+test('a planning repository\'s issues do not wait for each other', () => {
+  const busy = [session('acme/planning#1', 'running'), session('acme/api#1', 'running')];
+  const started = decideStarts([item('acme/planning', 2), item('acme/planning', 3), item('acme/api', 2)], busy, () => '/x', ['Acme/Planning']);
+  assert.deepEqual(started.map((d) => [d.item.number, d.item.repository, d.skip === null]), [
+    [2, 'acme/planning', true],
+    [3, 'acme/planning', true],
+    [2, 'acme/api', false],
+  ]);
+  assert.equal(decideStarts([item('acme/planning', 2)], busy, () => '/x')[0]!.skip, 'an agent already works in acme/planning; one at a time', 'without the setting it waits');
 });

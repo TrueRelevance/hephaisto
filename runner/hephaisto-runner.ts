@@ -52,6 +52,12 @@ export interface Config {
    * (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET). Hephaisto still checks the GitHub token behind it.
    */
   cloudflareAccess: { clientId: string; clientSecret: string } | null;
+  /**
+   * Repositories whose issues do not change the repository itself - a planning repository, whose
+   * issues are worked on in the services' repositories (rc7). Their agents are not held to one per
+   * repository. Default: TrueRelevance/planning.
+   */
+  sharedRepositories: string[];
 }
 
 export interface WorkItem {
@@ -94,6 +100,15 @@ export interface Work {
   label: string;
   issues: WorkItem[];
   problem: string | null;
+  /** Issues of the board that are done lately (rc7): their sessions are archived. */
+  finished?: string[] | null;
+}
+
+/** An issue for an agent the runner did not start one for, and why (rc7): shown on the planner's card. */
+export interface QueuedReport {
+  repository: string;
+  number: number;
+  reason: string;
 }
 
 export interface DeckSession {
@@ -330,7 +345,8 @@ export interface StartDecision {
  * a person who archived it decided), one per repository at a time, and only where there is a
  * checkout.
  */
-export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null): StartDecision[] {
+export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null, shared: string[] = []): StartDecision[] {
+  const unlimited = new Set(shared.map((r) => r.toLowerCase()));
   const has = new Set(sessions.map((s) => s.title.trim().toLowerCase()));
   const out: StartDecision[] = [];
   // An analysis reads and answers: it needs a checkout, and never waits for the repository's agent.
@@ -352,6 +368,11 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
     const path = pathOf(item.repository);
     if (!path) {
       out.push({ item, path: null, skip: `no checkout of ${item.repository} on this machine` });
+      continue;
+    }
+    // A planning repository's issues are worked on elsewhere: its agents do not wait for each other.
+    if (unlimited.has(item.repository.toLowerCase())) {
+      out.push({ item, path, skip: null });
       continue;
     }
     if (busyRepos.has(item.repository.toLowerCase())) {
@@ -399,6 +420,25 @@ export function startPrompt(item: WorkItem, reviewer: string | null, messages: A
     'and say in the pull request\'s description where you deviated from it and why.',
     ...asked,
   ].join('\n').trimEnd();
+}
+
+/** The issue a session is for, `owner/repo#n` in lower case: an issue's own session or an analysis of it. */
+export function sessionIssue(title: string): string | null {
+  const issue = parseTitle(title) ?? parseAnalysisTitle(title);
+  return issue ? `${issue.repository}#${issue.number}`.toLowerCase() : null;
+}
+
+/**
+ * The sessions to archive because their issue is done (rc7): closed, or in the board's last
+ * column. Never one whose issue is still work - a deployment check, an analysis still asked for.
+ */
+export function finishedSessions(sessions: DeckSession[], finished: string[], work: WorkItem[]): DeckSession[] {
+  const done = new Set(finished.map((r) => r.toLowerCase()));
+  const asked = new Set(work.map((w) => `${w.repository}#${w.number}`.toLowerCase()));
+  return sessions.filter((s) => {
+    const issue = sessionIssue(s.title);
+    return !s.archived && issue !== null && done.has(issue) && !asked.has(issue);
+  });
 }
 
 /** What an analysis session is told (rc5): read, investigate, answer into a file - nothing else. */
@@ -471,6 +511,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
       process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
         ? { clientId: process.env.CF_ACCESS_CLIENT_ID, clientSecret: process.env.CF_ACCESS_CLIENT_SECRET }
         : (raw.cloudflareAccess ?? null),
+    sharedRepositories: raw.sharedRepositories ?? ['TrueRelevance/planning'],
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -608,11 +649,26 @@ export async function pass(cfg: Config, state: State): Promise<void> {
 
   let sessions = await deckSessions(cfg.group);
 
+  // --- 0. archive the sessions of issues that are done: it frees their repository (rc7)
+  const done = finishedSessions(sessions, work.finished ?? [], work.issues);
+  for (const s of done) {
+    log(`archiving ${s.title}: its issue is done${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+    } catch (e) {
+      problems.push(`${s.title}: its issue is done, but the session could not be archived: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  if (done.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
+
   // --- 1. start what has no session
-  for (const d of decideStarts(work.issues, sessions, pathOf)) {
+  const queued: QueuedReport[] = [];
+  for (const d of decideStarts(work.issues, sessions, pathOf, cfg.sharedRepositories)) {
     const ref = `${d.item.repository}#${d.item.number}`;
     if (d.skip) {
       problems.push(`${ref}: ${d.skip}`);
+      if (!d.item.analyse) queued.push({ repository: d.item.repository, number: d.item.number, reason: d.skip });
       continue;
     }
     if (d.item.analyse) {
@@ -653,6 +709,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       if (d.item.auto) await hephaisto(cfg, token, 'POST', '/api/runner/started', { itemId: d.item.itemId });
     } catch (e) {
       problems.push(`${ref}: the agent could not be started: ${(e as Error).message.split('\n')[0]}`);
+      queued.push({ repository: d.item.repository, number: d.item.number, reason: `the agent could not be started (${(e as Error).message.split('\n')[0]}); the next pass tries again` });
     }
   }
   sessions = await deckSessions(cfg.group);
@@ -801,7 +858,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   }
 
   // --- 4. report
-  await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems });
+  await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems, queued });
 }
 
 export async function main(): Promise<void> {

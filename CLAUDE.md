@@ -679,6 +679,14 @@ minutes - so a red live run is read request by request before it is believed.
   belief did not widen. No session reported within `pickUpWithin` -> the same attempt becomes a
   Job, `Limited`, and its comment says so; a session that took it has `runnerDeadline`. The
   session itself never writes on GitHub.
+- **The planner page follows the board and the agents (rc7).** `Planner.razor` subscribes to
+  `PlannerService.Changed` and takes `Kept` (not while its own click runs; the walk keeps its
+  order). `PlannerAgentState.razor` follows `AgentBoard.Changed` by itself: session/PR, else the
+  runner's `queued` reason (`AgentRunnerReport.Queued`), else whether a runner is fresh.
+  `AgentWork.Finished` names issues closed or in Done in the last 14 days and not being
+  verified; the runner archives their sessions (analyses too). A Done Status leaves an open
+  labelled issue out of the work. Runner config `sharedRepositories` (default
+  TrueRelevance/planning) is exempt from one agent per repository.
 - **The analysis carries an implementation plan (rc6).** `RunnerAnalysis.Plan` -> `TriageNote.Plan`
   -> the comment's `#### Implementation plan` (a limited Job's says *None*). The button is
   *analyse and plan*. A coding agent starts from it: the runner's `startPrompt` says so, and a
