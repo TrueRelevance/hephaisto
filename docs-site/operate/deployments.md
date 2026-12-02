@@ -10,7 +10,7 @@ the developer machine check the new version.
 issue stays open through the rollout. Meanwhile its merge is no *merged, still open* decision on
 the planner, and the agent that made the change keeps its session (closing or moving the issue to
 Done archives it only after the checks). When the settled check passed - it said *works* and took
-`not verified` off - the today view shows *can be marked done*, and a person's *mark done* closes
+`not verified` off - the today page shows *ready to close*, and a person's *mark done* closes
 the issue with Status Done. Hephaisto does not close it itself.
 
 **Only deployed services.** A repository is followed when it is named in `services` or its image
@@ -69,7 +69,7 @@ open: a CI step never waits on GitHub or the metrics, and a call that fails must
   startup check puts `verifyLabel` (`not verified`) on the issue; the settled check takes it off
   when the change works.
 
-`/pullrequests` lists every commit followed, and the issue's card in the planner shows its own.
+The agents & PRs page (`/agents`) lists every commit followed, and the issue's card in the planner shows its own.
 Each shows its timeline in one line (v0.16.0-rc9), in the browser's time zone:
 
 ```

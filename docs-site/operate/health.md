@@ -2,9 +2,9 @@
 
 *New in v0.16.0. Empty until tiles are configured.*
 
-The console is grouped into three areas, the order of a developer's day: **planning** (the
-planner and the weekly review), **implementing** (pull request reviews, agents, code fixes, work
-items) and **monitoring** (incidents, health, status). `/health` is the monitoring area's summary:
+The console has four tabs since v0.17.0 - **today**, **planning**, **agents & PRs** and
+**incidents** - and the rest under *more*: health, status, search and account. `/health` is the
+summary of the system:
 the handful of numbers worth a glance, each with a level and a link to the dashboard that explains
 it.
 

@@ -158,9 +158,9 @@ command, set up once by each approver, puts them into that menu after all.
 
 One click starts a Job that pushes a branch. Unassigning Hephaisto stops it.
 
-The same plan can be answered in the **console**: *work items* lists what was taken, and each
-attempt has a page — `/codefixes/<attempt id>` — with the plan in full, its history, and approve
-and deny for whoever holds the approver role. Or through the API,
+The same plan could be answered in the console's *work items* page and an attempt's own page until
+v0.17.0, which took both out of the console (the owner: "code fixes looks dead"); answer it on the
+issue, through the MCP tools, or through the API,
 `POST /api/workitems/{id}/codefix/{attemptId}/approve` and `.../deny`.
 
 ## Questions, answers and a new plan

@@ -512,12 +512,12 @@ And seven about what is said on the issue, and the pull request (`GitHubIssuePol
   `StillAssigned`, and its issue is not taken again until one complete list did not hold it -
   remove that and a merged issue GitHub did not close is planned again on every pass, for ever.
 
-And five about where a work item shows besides its issue (#248: `Components/Pages/CodeFixDetail.razor`,
-`Pages/WorkItems.razor`, `Mcp/McpIncidentReader.WorkItems.cs`, `CodeFix/CodeFixNotifier.cs`):
+And five about where a work item shows besides its issue (#248: `Mcp/McpIncidentReader.WorkItems.cs`,
+`CodeFix/CodeFixNotifier.cs`; its console pages were removed in v0.17.0):
 
-- **An attempt has a page of its own**, `/codefixes/{id}`, for both kinds; `/workitems` lists
-  what was taken. The plan is ONE component, `CodeFixPlan.razor`, used by that page and by the
-  incident page's `CodeFixSection` - change the plan's rendering there and nowhere else. Why
+- **An attempt's own page and `/workitems` were removed in v0.17.0** (both redirect). The plan is
+  ONE component, `CodeFixPlan.razor`, used by the incident page's `CodeFixSection` - change the
+  plan's rendering there and nowhere else. Why
   approve is unavailable is `CodeFixDoor.BlockedBecause`, also shared; the guard is still the
   coordinator's, by the attempt's subject (`DecideAsync` or `DecideForWorkItemAsync`).
 - **Somebody else's text is text.** An issue's title, a plan, `prBody` and a rejection's reason
@@ -704,7 +704,7 @@ minutes - so a red live run is read request by request before it is believed.
 - **A deployment's timeline and its restart (rc9).** `DeploymentTimeline.Of(view, notes, now)` is the
   one place that says what happened when and which check is next (`NextCheck`: due = `RolledOutAt` +
   `DeploymentView.Checks` StartupAfter / SettleFor; overdue past `Grace` = checkEvery + 1 min);
-  `DeploymentTimelineLine.razor` renders it on the Deploying card, the item card and `/pullrequests`,
+  `DeploymentTimelineLine.razor` renders it on the today row, the item card and `/agents`,
   and `McpPlanner.Deployment/NextCheck` answer it in `get_planner_issue`. A check's answer comes from
   `IssueNotes.Startup/Settled` (`CheckNote`), counted only when newer than the ask. Followed commits
   are rows of `followed_deployments` (`IDeploymentStore`: `EfDeploymentStore`, `InMemoryDeploymentStore`
@@ -719,7 +719,7 @@ minutes - so a red live run is read request by request before it is believed.
   verified; the runner archives their sessions (analyses too). A Done Status leaves an open
   labelled issue out of the work. Runner config `sharedRepositories` (default
   TrueRelevance/planning) is exempt from one agent per repository. `/planner` without a view is
-  today (an `item` or `walk` parameter means the walk); the walk's default is `newest`.
+  the walk (v0.17.0; today is `/`); the walk's default is `newest`.
 - **The analysis carries an implementation plan (rc6).** `RunnerAnalysis.Plan` -> `TriageNote.Plan`
   -> the comment's `#### Implementation plan` (a limited Job's says *None*). The button is
   *analyse and plan*. A coding agent starts from it: the runner's `startPrompt` says so, and a
@@ -804,9 +804,43 @@ reads the stand-in's `GET /github/control/writes` to hold that a run writes noth
 coder image is `hephaisto/coder:dev`, built in the VM by hand (see "Images the agent only NAMES"
 under "The cluster is a single shared resource").
 
+## The console's pages, as of v0.17.0
+
+The owner, 2026-12-02: "today view is by far the most important view as it represents what is
+currently happening". Four tabs (`NavMenu.razor`): **today** (`/`, also `/today`), **planning**
+(`/planner`), **agents & PRs** (`/agents`, also `/pullrequests`), **incidents** (`/incidents`);
+health, status, search and account are in the *more* menu. The code-fix pages and the work items
+are gone from the console - their backend, the coder Job and the MCP tools are not -
+and `Pages/Moved.razor` sends `/codefixes`, `/codefixes/{id}` (an incident's attempt to
+`incidents/{id}#codefix`) and `/workitems` to today; `/planner?view=today` redirects to `/`.
+
+- **The today page is ONE pure function's rows**: `TodayBoard.Of(TodayInputs)` in
+  `Planner/TodayBoard.cs` (test `TodayBoardTests`) - every issue of the day via `TodayStages.Of`,
+  then sessions, queued issues, pull requests and deployments no issue of the day stands for,
+  incidents with a signal since yesterday (older open ones are ONE row), and closed items since
+  yesterday. Each `TodayRow` has a section (needs you, running now, planned and not started, done
+  recently), ONE state word, a turn (`TodayTurn`: you, agent, Claude, Hephaisto, CI, author,
+  nobody), since when and ONE action. A new kind of row goes there, never into the page.
+- **A state's word and turn are ONE place each**: an issue's in `TodayCard.Word`/`Up` (set at
+  each `TodayStages.Of` return), a session's, pull request's and deployment's in
+  `Agents/WorkStates.cs` (`OfSession`, `OfPull`, `Deployment`). The agents & PRs page and the
+  today page render the same records; a turn is a glyph, a word AND a colour (`turn-*` class).
+- **The issue panel is a drawer** (`hp-drawer`, `DetailSection` in `Planner.razor`): `?detail=<item>`
+  on today, `planner?view=<v>&detail=<item>` in planning. `PlannerService.DetailHrefFor` answers
+  `./?detail=` so a link inside a comment works from any page. `Planner.razor` is one component for
+  both pages (`IsToday` by path) so every click handler is shared.
+- **Planning** is *plan the day* (the walk, and below it the day's lists: planned, left over, put
+  away, later - testids `planner-today-*`, `planner-leftover-*`, `planner-away-*`, `planner-later-*`),
+  *backlog* (grouped or by status), *new issue*, *search*, and the weekly review's own page.
+- **e2e**: `today.spec.ts`, `work.spec.ts`, `navigation.spec.ts` and `planner.spec.ts` run in CI
+  (job `e2e-ui`, kind + the GitHub stand-in, `values-pager.yaml` + `values-dev-github.yaml`).
+  Sessions are seeded through `POST /api/runner/report` with the stand-in's token, for issues of
+  `acme/e2e-ui`, which is on no board. The stand-in has no pull requests for the reviewer and no
+  deployments: those states are unit-tested only.
+
 ## The developer home, as of v0.16.0
 
-The console is three areas - planning, implementing, monitoring - and every system of record
+The console was three areas - planning, implementing, monitoring - until v0.17.0's four tabs (above); every system of record
 stays where it is: issues and the board on GitHub, coding agents in agent-deck on the Studio,
 dashboards in Grafana. Hephaisto is the screen in front of them.
 
@@ -816,9 +850,9 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   answer is `{"data":[{"metric":{},"value":[ts,"v"]}]}`; `HealthAnswer.Parse` is pure and its
   test is the shape. A tile's text is configuration and still rendered as text; its link only
   through `Display.HttpUrl`. The dev stack names four tiles in `values-dev.yaml`, and
-  `areas.spec.ts` holds that each has a number.
-- **The nav's link words are what the e2e suite finds links by**; an area's name is a label
-  (`hp-navgroup-name`), never a link.
+  `navigation.spec.ts` holds that each has a number.
+- **The nav's testids are what the e2e suite finds links by** (`nav-today`, `nav-planner`,
+  `nav-agents`, `nav-incidents`, and `nav-health`/`nav-status`/`nav-search`/`nav-account` in *more*).
 - **Pull request reviews are level-triggered and store nothing** (`Reviews/`, `coder/src/pr-review.ts`,
   contract `pr-review-*.schema.json`). A review of Hephaisto's is known by its account AND its
   marker (`PullRequestReviewText`); a head with one is done, a head without one gets a Job, and

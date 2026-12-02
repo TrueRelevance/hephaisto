@@ -11,6 +11,46 @@ the links to it below are to that record.
 Versions are set by the git tag through MinVer; the chart version and the app version are always
 the same number.
 
+## v0.17.0 — unreleased
+
+**The console, reworked around today.** The owner, 2026-12-02: "today view is by far the most
+important view as it represents what is currently happening, what should be done soon, what was
+done recently". Four tabs instead of three areas and nine links, and one page that shows
+everything happening now.
+
+### New
+- **Today, at `/`**: every issue of the day, every agent session, queued issue, pull request in
+  review, deployment being followed and current incident, in four parts ordered by what needs
+  the owner - *needs you*, *running now*, *planned today, not started*, *done recently* (today and
+  yesterday). Every row has one state word, who is up (you, agent, Claude, Hephaisto, CI, author,
+  nobody - a glyph, a word and a colour), since when and one next action (review, mark done,
+  analyse and plan, hand to an agent, answer the agent, open the incident). It follows the board,
+  the runners, the reviewer, the deployments and the incidents live. Open incidents quiet since
+  before yesterday are one row that leads to the list.
+- **The issue panel** opens beside the page (`?detail=<item>`), with the state, the actions, the
+  card, the agent's state, the comments with their times and Claude's analysis and plan.
+- **Agents & pull requests, at `/agents`**: each session's state in one word (running, waiting for
+  you, stopped, analysing, waiting for your review, waiting for Hephaisto's review, answering
+  review, checking a deployment, done), whose turn it is and why; each pull request's turn (you,
+  Hephaisto's round *n* of 5, the author, CI) and since when; the deployments followed, with their
+  timelines; the runners.
+- **CI runs the console's pages**: a new job `e2e-ui` installs the agent on kind with the GitHub
+  stand-in and runs the today, agents & PRs, navigation and planner specs.
+
+### Changed
+- **Navigation**: *today*, *planning*, *agents & PRs*, *incidents*; health, status, search and
+  account under *more*. The incident list moved from `/` to `/incidents`.
+- **Planning** (`/planner`) opens on *plan the day*, with the day's lists below the walk (planned,
+  left over, put away, later); *backlog* (grouped or by status), *new issue* and *search* beside it,
+  and the weekly review linked. The planner's former today view is the today page;
+  `/planner?view=today` redirects there.
+
+### Removed
+- **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no
+  longer in the console. The coder Job, an incident's code fix (on the incident page), a work
+  item's plan on its issue and every MCP tool and API stay. The old addresses redirect: an
+  incident's attempt to its incident, the rest to today. `/pullrequests` shows the agents & PRs page.
+
 ## v0.16.0 — unreleased
 
 **A home for a developer's day.** The console is grouped into the three things a developer does:

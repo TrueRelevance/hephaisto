@@ -14,15 +14,28 @@ paged GraphQL, roughly four points of the token's GraphQL budget). Those reads a
 it does by itself: every write is one click of a person who holds the console's approver role, and
 "refresh" reads while you wait.
 
-## Three views of one board, and a new issue
+## The today page, and planning
 
-`/planner` opens on **today** (since v0.16.0-rc7); *plan the day* is `/planner?view=plan`, and an
-address that names an item or a walk opens the walk as before.
+Since v0.17.0 the console opens on **today** (`/`): everything happening now, in four parts -
+*needs you*, *running now*, *planned today, not started*, *done recently* (today and yesterday).
+The issues of the day are there at their stage (below), and beside them everything no issue of
+the day stands for: agent sessions and queued issues ([coding agents](./agents)), pull requests in
+Hephaisto's review ([pull request reviews](./pull-request-reviews)), deployments being followed
+([deployments](./deployments)) and incidents with a signal since yesterday (open ones that went
+quiet before that are one row, leading to the incident list). Every row has one state word, who is
+up - *you*, *agent*, *Claude*, *Hephaisto*, *CI*, *author* or *nobody*, as a glyph, a word and a
+colour - since when, and one next action. The page follows all of them as they change.
+
+*Planning* (`/planner`) opens on **plan the day**; *backlog*, *new issue* and *search* are beside
+it, and the weekly review has [its own page](./planner#the-weekly-review). `/planner?view=today`,
+the planner's today view until v0.16.0, leads to the today page.
 
 **Plan the day.** One issue: why it is here, what its author wrote, the facts a person decides by,
 and a button for everything that can be done about it. *Today*, *not today* and closing go on to
 the next issue; a closed issue's card is one step back and says what was done. Beside it the day
-as it stands — what is planned, what was put away, what comes next.
+as it stands — what is planned, what was put away, what comes next — and below it the day's lists:
+the issue worked on now, what is planned for today, what is left over, what was put away and what
+is planned for a later day, each with its buttons.
 
 The issue's description is shown under its title as rendered markdown, with its comment count and
 its labels. Somebody else wrote it, so the rendering has three rules: none of the author's own
@@ -37,21 +50,21 @@ GitHub. Inside code and inside a link nothing becomes one. The card lists an iss
 the same way, each a link, and its parent is a link back up. *Hide description* puts
 it away for the whole walk, and the browser remembers that.
 
-**Today.** At the top is what is **active**: the one issue being worked on right now, with
+**The day's lists.** At the top is what is **active**: the one issue being worked on right now, with
 *details*, *close: done*, *stop working on it* and *not today*. *Work on it* on any row planned
 for today makes that one active and stops the one before - there is only ever one, for the whole
 board, as the day is the board's. A left-over issue is planned for today again when it is started.
 The active issue is in no list below it. Then what is **left over**: planned on an earlier day and still open, the oldest
 first, each saying when it was planned (*yesterday*, or the day) with *today* (keep it for today),
 *not today* (until tomorrow), *off the plan* (neither label), *close: done* and *details*. Then
-what is planned today, by stage (below), with *close* and *not today* on each row; what was closed
-today; what was put away, each with *back to today*. Every comment, analysis and step in the
+what is planned today, with its state, *work on it*, *close* and *not today* on each row; what was
+put away, each with *back to today*. Every comment, analysis and step in the
 details says when: `14:05` today, `yesterday 14:05`, else `2026-11-28 14:05`, in the browser's
 time zone (Europe/Berlin until the browser said its own), with the full UTC time as its title. A row reads by the issue's title, which
-leads to its details; the reference, type and reason are small beneath it. *Details* on a row opens the issue beside the
-list: its description, its labels, the same buttons as *plan the day*, Claude's newest analysis of
+leads to its details; the reference, type and reason are small beneath it. *Details* on a row - on the today page, a row's title - opens the issue in a panel beside the
+page: its state and its actions (*mark done*, *analyse and plan*, *hand to an agent*, *work on it*), its description, its labels, the same buttons as *plan the day*, Claude's newest analysis of
 it, and the line that hands it to Claude Code - `Execute github issue owner/repo#n` - with a copy
-button. The address carries the issue (`/planner?view=today&detail=<item>`), so it can be linked.
+button. The address carries the issue (`/?detail=<item>` on the today page), so it can be linked.
 
 **New issue.** A title, a description in markdown, a button per repository it may be opened in, one
 per issue type of the organisation, one per option of every field of the board, and its day:
@@ -232,8 +245,9 @@ handed to an agent or taken back. A card with an agent also follows the runner's
 
 #### One stage per issue of the day (v0.16.0-rc8)
 
-The today view is the person's view: each issue of the day shows where it stands, in one line,
-with what the person can do there. The stage is derived from what Hephaisto already knows, by one
+The today page shows each issue of the day where it stands, in one row, with what the person can
+do there; *needs you* is the first part below, *agents at it* is *running now*, *open* is
+*planned today, not started*. The stage is derived from what Hephaisto already knows, by one
 function (`TodayStages.Of`); the comments it needs - Claude's newest analysis, the newest
 check after a rollout - are read once per change of the issue.
 
@@ -249,9 +263,9 @@ check after a rollout - are read once per change of the issue.
 | | **deploying** | merged: CI builds it, promoted, rolling out, rolled out, the startup and the settled check asked; below it the [timeline](./deployments#what-hephaisto-does-with-it) in one line, ending in the next check's due time - `settled check due 14:35 (in 11 min)`, or *overdue* | the CI run |
 | open | **open** | none of the above | *analyse and plan*, *hand to an agent* |
 
-An issue closed today whose deployment is still followed stays in the stages until the settled
-check; then it is in *done today*. **Ready for you**, above everything: pull requests the reviewer
-passed on to a person that link no issue of the day. The page follows the runner, the reviewer
+An issue closed today whose deployment is still followed stays at its stage until the settled
+check; then it is *done recently*. Pull requests the reviewer passed on to a person that link no
+issue of the day are rows of their own in *needs you*. The page follows the runner, the reviewer
 and Claude as they change, and every 30 seconds for the deployments.
 
 #### The implementation plan (v0.16.0-rc6)
@@ -271,7 +285,7 @@ marker, as the planner believes it - and says in its summary where it differs.
 *Tomorrow* and *next week* (the next Monday) take both labels of the day off and set the board's
 date field `dayField` (default **Planned for**) to that day. On that day the issue is planned for
 today without anybody writing anything; a day that passed with the issue open makes it left over.
-The today view lists what is planned for a later day, the soonest first, with *today* to bring it
+Plan the day lists what is planned for a later day, the soonest first, with *today* to bring it
 forward. *Backlog* takes the labels and the date off and sets Status to `backlogStatus` (default
 **Backlog**). A label set today wins over the date, and setting today, not today or taking the day
 back empties the date.

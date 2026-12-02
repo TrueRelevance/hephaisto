@@ -45,10 +45,12 @@ nothing blocking - or when the reviewer's rounds are used up. Hephaisto keeps th
 `ready-for-review` (`readyLabel`) on exactly those and takes it off when a new head arrives, so
 `is:open label:ready-for-review` on GitHub, or a gh-dash section with that filter, is the list.
 
-`/pullrequests` shows every pull request in sections, in the order a person works: **ready for you**
-(and out of rounds), **in review** (waiting, reviewing, failed), **author's turn**, **skipped** (drafts,
-skipped authors), and last **merged or closed** in the past seven days. The navigation's badge counts
-the first section.
+The agents & PRs page (`/agents`; `/pullrequests` shows the same page) lists every pull request
+with its state in one word and whose turn it is, in the order a person works: **you** (ready for
+review, or out of rounds), **Hephaisto** (review queued, in review - round *n* of 5 - or failed),
+the **author** (review remarks to answer, skipped drafts and authors), and last what was merged or
+closed in the past seven days, with its deployment. The navigation's badge counts the first.
+Pull requests that need the owner are on the today page too.
 
 ## What the verdict does
 
@@ -89,7 +91,7 @@ It needs the code-fix stage's Job machinery (`codeFix`: the coder image, dev-con
 repository) and the agent's own token (`secrets.github`) with **Pull requests: read and write** on
 each repository (classic: `repo`).
 
-`/pullrequests` in the console lists every open pull request with where it stands - waiting,
+The agents & PRs page in the console lists every open pull request with where it stands - waiting,
 reviewing, reviewed, a person's turn, skipped or failed - and links to its newest review.
 `GET /api/reviews` answers the same; `POST /api/reviews/pass` (approver) looks at once.
 
