@@ -2,7 +2,7 @@
    CI 13:43 -> promoted 13:44 -> rolled out 13:50 -> startup check asked 13:55, answered 14:04 "works" -> settled check due 14:35 (in 11 min). *@
 @using Hephaisto.Agent.Deployments
 
-<span class="hp-timeline" data-testid="deployment-timeline" data-next="@(Timeline.Next?.Check)" data-overdue="@(Timeline.Next?.Overdue == true ? "true" : null)">
+<span class="hp-deploy-timeline" data-testid="deployment-timeline" data-next="@(Timeline.Next?.Check)" data-overdue="@(Timeline.Next?.Overdue == true ? "true" : null)">
     @for (var i = 0; i < Timeline.Steps.Count; i++)
     {
         var step = Timeline.Steps[i];
@@ -11,7 +11,7 @@
         {
             <span class="hp-faint" aria-hidden="true">@(answer ? ", " : " → ")</span>
         }
-        <span class="hp-timeline-step @Css(step.Kind)" data-testid="deployment-timeline-step" data-kind="@step.Kind.ToString().ToLowerInvariant()">
+        <span class="hp-deploy-timeline-step @Css(step.Kind)" data-testid="deployment-timeline-step" data-kind="@step.Kind.ToString().ToLowerInvariant()">
             @if (Display.HttpUrl(step.Url) is { } url)
             {
                 <a href="@url" target="_blank" rel="noopener">@(answer ? "answered" : step.Words)</a>
@@ -47,7 +47,7 @@
     private static string? Css(TimelineStepKind kind) => kind switch
     {
         TimelineStepKind.Overdue or TimelineStepKind.Failed => "hp-warn",
-        TimelineStepKind.Due => "hp-timeline-due",
+        TimelineStepKind.Due => "hp-deploy-timeline-due",
         TimelineStepKind.Waiting => "hp-faint",
         _ => null,
     };

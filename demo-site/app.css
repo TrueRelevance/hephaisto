@@ -2885,15 +2885,15 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 }
 
 /* A deployment from CI to its settled check (v0.16.0-rc9): one line, the next check marked. */
-.hp-timeline {
+.hp-deploy-timeline {
     display: inline;
     font-size: var(--text-sm);
 }
 
-.hp-timeline-due {
+.hp-deploy-timeline-due {
     font-weight: 600;
 }
 
-.hp-planner-ids > .hp-timeline {
+.hp-planner-ids > .hp-deploy-timeline {
     flex-basis: 100%;
 }
