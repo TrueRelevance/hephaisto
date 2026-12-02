@@ -1167,6 +1167,16 @@ github:
       # hh:mm:ss, between 2 minutes and 2 hours.
       deadline: "00:15:00"
       maxConcurrentJobs: 2
+      # With github.agents on (0.16.0-rc5), a click goes to the runner on the developer machine
+      # first: a session there reads the issue with its comments, the code, the memory and
+      # production's metrics and logs (Grafana and the other MCP endpoints), answers what was
+      # asked, and the runner hands the answer to Hephaisto, which posts it as the analysis.
+      # The coder Job above is the fallback when no runner reported lately or none started a
+      # session within pickUpWithin; its comment then says it is a limited analysis.
+      onRunner: true
+      pickUpWithin: "00:03:00"
+      # How long the session has for its answer once started.
+      runnerDeadline: "00:30:00"
 
     # The weekly review (#312) - OFF by default. Every open issue of the owner organisation -
     # on the board or not, in an archived repository or not - is sorted by a read-only coder Job

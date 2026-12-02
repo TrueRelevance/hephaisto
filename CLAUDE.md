@@ -668,6 +668,17 @@ minutes - so a red live run is read request by request before it is believed.
   run is in memory, the answer on GitHub: labels the repository has, and one comment that starts
   with `PlannerService.AnalysisMarker`, believed only from the agent's own account. Applying it
   goes through `PlannerService.ApplyTriageAsync` - the runner calls no write itself.
+- **With coding agents on, Ask Claude goes to the runner first (rc5,
+  `github.planner.triage.onRunner`).** `TriageRunner` keeps the ask (no Job) while
+  `IRunnerPresence` (the `AgentBoard`) names a runner that reported lately; `AgentBoard.Work()`
+  hands it as an `AgentWorkItem.Analyse`, the runner starts a session titled
+  `owner/repo#n analysis <attempt N>` in the issue's checkout (not counted as the repository's
+  agent), the session writes JSON to `~/.config/hephaisto-runner/analysis/<attempt>.json`, and the
+  runner posts it to `POST /api/runner/analysis` -> `TriageRunner.AnswerAsync` ->
+  `ApplyTriageAsync`, so the comment is still the agent's account and the marker: the planner's
+  belief did not widen. No session reported within `pickUpWithin` -> the same attempt becomes a
+  Job, `Limited`, and its comment says so; a session that took it has `runnerDeadline`. The
+  session itself never writes on GitHub.
 - **GitHub loses items, and a board acts by itself.** An issue added to a project sometimes gets
   an item and is never listed; `auto-close issue` closes an issue whose status reaches the last
   column. Both are in `scripts/e2e/planner-live.sh` and its spec, which is why they look the way

@@ -44,13 +44,30 @@ public sealed record AgentRunnerView(string Runner, string Login, DateTimeOffset
 /// Not handed over: its merge is in production and the agent is asked to check it (#322). A
 /// session the runner starts for it is told to check, read only, not to implement.
 /// </param>
-public sealed record AgentWorkItem(string ItemId, string Repository, int Number, string Title, string Url, string? Body, bool Auto, bool Check = false);
+/// <param name="Analyse">
+/// Not handed over either: a person asked Claude about it (v0.16.0-rc5). The runner starts a
+/// session titled <see cref="AgentAnalysisAsk.Title"/> that answers and implements nothing - it
+/// does not count toward the one agent per repository.
+/// </param>
+public sealed record AgentWorkItem(string ItemId, string Repository, int Number, string Title, string Url, string? Body, bool Auto, bool Check = false, AgentAnalysisAsk? Analyse = null);
+
+/// <summary>An ask for Claude's analysis, as the runner gets it.</summary>
+/// <param name="Title">The session's title: the issue, the word, the attempt.</param>
+/// <param name="Request">What the person asked Claude to look at, when they wrote something.</param>
+public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Request, string RequestedBy);
 
 /// <summary>What <c>GET /api/runner/work</c> answers.</summary>
 /// <param name="Reviewer">The account whose reviews the runner hands on: Hephaisto's.</param>
 /// <param name="Label">The label that hands an issue over.</param>
 /// <param name="Issues">Every issue an agent should work on now. The runner starts a session for each it has none for.</param>
 public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem);
+
+/// <summary>Whether a runner on a developer machine is there to take an ask (v0.16.0-rc5).</summary>
+public interface IRunnerPresence
+{
+    /// <summary>The name of a runner that reported lately, while coding agents are on; otherwise null.</summary>
+    string? FreshRunner();
+}
 
 /// <summary>
 /// The agents (v0.16.0): what each runner last reported, and which issues are for an agent. The
@@ -62,7 +79,8 @@ public sealed class AgentBoard(
     PlannerService planner,
     PullRequestReviewRunner reviews,
     IClock clock,
-    Deployments.DeploymentTracker? deployments = null)
+    Deployments.DeploymentTracker? deployments = null,
+    TriageRunner? triage = null) : IRunnerPresence
 {
     private readonly ConcurrentDictionary<string, AgentRunnerView> runners = new(StringComparer.OrdinalIgnoreCase);
 
@@ -81,6 +99,8 @@ public sealed class AgentBoard(
         }
     }
 
+    public string? FreshRunner() => Enabled ? Runners.FirstOrDefault(r => !r.Stale)?.Runner : null;
+
     public void Report(AgentRunnerReport report, string login)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -88,6 +108,19 @@ public sealed class AgentBoard(
         var name = string.IsNullOrWhiteSpace(report.Runner) ? login : report.Runner.Trim();
         var sessions = report.Sessions?.Take(200).ToList() ?? [];
         runners[name] = new AgentRunnerView(name, login, clock.UtcNow, false, sessions, [.. (report.Problems ?? []).Take(20)]);
+
+        // A session for an ask of Claude's: the ask is taken, and the coder Job leaves it.
+        if (triage is not null)
+        {
+            foreach (var session in sessions)
+            {
+                if (AnalysisAttempt(session.Title) is { } attempt)
+                {
+                    triage.PickedUp(attempt, name);
+                }
+            }
+        }
+
         Changed?.Invoke();
     }
 
@@ -120,10 +153,21 @@ public sealed class AgentBoard(
                 .Select(i => Item(i, auto: false) with { Check = true }));
         }
 
+        // Asks for Claude's analysis (rc5): open or closed, on the board or not - asked about is enough.
+        if (triage is not null)
+        {
+            foreach (var ask in triage.ForRunner)
+            {
+                var item = board.Items.FirstOrDefault(i => string.Equals(i.Repository, ask.Repository, StringComparison.OrdinalIgnoreCase) && i.Number == ask.Number);
+                handed.Add(new AgentWorkItem(item?.ItemId ?? string.Empty, ask.Repository, ask.Number, item?.Title ?? ask.Reference, ask.Url, item?.Body, false,
+                    Analyse: new AgentAnalysisAsk(ask.AttemptId, ask.SessionTitle, ask.Request, ask.RequestedBy)));
+            }
+        }
+
         if (agents.AutoStart.Enabled)
         {
             var statuses = o.Planner.BoardStatuses();
-            var room = agents.AutoStart.MaxActive - handed.Count;
+            var room = agents.AutoStart.MaxActive - handed.Count(h => h.Analyse is null);
 
             handed.AddRange(open
                 .Where(i => room > 0 && !Has(i, agents.Label) && Has(i, agents.AutoStart.Label)
@@ -139,6 +183,14 @@ public sealed class AgentBoard(
 
     private string? Reviewer(PlannerSnapshot? kept) =>
         reviews.Snapshot.BotLogin ?? kept?.BotLogin ?? (string.IsNullOrWhiteSpace(github.CurrentValue.BotLogin) ? null : github.CurrentValue.BotLogin.Trim());
+
+    /// <summary>The attempt in a session title <see cref="TriageRun.AnalysisTitle"/> wrote, or null.</summary>
+    internal static Guid? AnalysisAttempt(string? title)
+    {
+        var parts = (title ?? string.Empty).Trim().Split(' ');
+
+        return parts is [_, "analysis", var id] && id.Length == 32 && Guid.TryParseExact(id, "N", out var attempt) ? attempt : null;
+    }
 
     private static bool Has(BoardItem item, string label) =>
         item.Labels.Any(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase));

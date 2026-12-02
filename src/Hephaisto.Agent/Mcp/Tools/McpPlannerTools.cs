@@ -115,13 +115,14 @@ public sealed class McpPlannerTools(McpPlanner planner)
 
     [McpServerTool(Name = "analyse_planner_issue", Title = "Ask Claude about a planner issue", Destructive = false, Idempotent = false, OpenWorld = true)]
     [Authorize(Policy = McpExtensions.ApprovePolicy)]
-    [Description("Analyse a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Ask Claude button. A coder Job reads the issue and dev-context and answers with the repository's labels and one analysis comment on the issue, in a minute or two; get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token.")]
+    [Description("Analyse a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Ask Claude button. A session on the developer machine reads the issue with its comments, the code and production's metrics and logs, answers what is asked, and Hephaisto posts the repository's labels and one analysis comment on the issue; when no developer machine takes it, a coder Job answers from the issue and dev-context only, marked as limited. get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token.")]
     public async Task<string> AnalysePlannerIssueAsync(
         ClaimsPrincipal user,
         [Description(IssueHelp)] string issue,
+        [Description("What Claude should look at or answer, in a few sentences; optional. Quoted at the top of the analysis.")] string? request = null,
         [Description(OnBehalfOfHelp)] string? onBehalfOf = null,
         CancellationToken cancellationToken = default) =>
-        McpAnswer.Of(await planner.AnalyseAsync(Caller(user), issue, onBehalfOf, cancellationToken).ConfigureAwait(false));
+        McpAnswer.Of(await planner.AnalyseAsync(Caller(user), issue, onBehalfOf, cancellationToken, request).ConfigureAwait(false));
 
     [McpServerTool(Name = "message_planner_agent", Title = "Message the coding agent on a planner issue", Destructive = false, Idempotent = false, OpenWorld = true)]
     [Authorize(Policy = McpExtensions.ApprovePolicy)]

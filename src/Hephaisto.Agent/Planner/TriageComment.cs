@@ -11,14 +11,27 @@ namespace Hephaisto.Agent.Planner;
 /// about text a stranger wrote, and it must not mention anybody, link anything or reference
 /// another issue on the agent's account.
 /// </summary>
+/// <summary>
+/// How an analysis came about, beyond the model's answer (v0.16.0-rc5): what the person asked, the
+/// developer machine whose session answered, or that only the limited coder Job could.
+/// </summary>
+/// <param name="Request">What the person asked Claude to look at, from the box beside the button.</param>
+/// <param name="Runner">The runner whose session answered; null when the coder Job did.</param>
+/// <param name="Limited">The coder Job answered although a runner could have: no code, no production.</param>
+public sealed record TriageNote(string? Request, string? Runner, bool Limited)
+{
+    public static readonly TriageNote None = new(null, null, false);
+}
+
 public static class TriageComment
 {
     public static string Marker(Guid attemptId) => $"{PlannerService.AnalysisMarker}:{attemptId:N} -->";
 
-    public static string Render(TriageIssue issue, TriageResult result, IReadOnlyList<string> labels, string requestedBy)
+    public static string Render(TriageIssue issue, TriageResult result, IReadOnlyList<string> labels, string requestedBy, TriageNote? note = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(result);
+        note ??= TriageNote.None;
 
         var text = new StringBuilder();
 
@@ -29,6 +42,16 @@ public static class TriageComment
             ? $"Labels put on: {string.Join(", ", labels.Select(IssueComments.Code))}."
             : "No label of the repository fitted.");
         text.Append("\n\n");
+
+        if (!string.IsNullOrWhiteSpace(note.Request))
+        {
+            text.Append("**Asked.** ").Append(IssueComments.Neutralise(note.Request, 1000)).Append("\n\n");
+        }
+
+        if (note.Limited)
+        {
+            text.Append("*Limited analysis: no code or production access. No developer machine took the ask in time, so a Job with the shared notes only answered it.*\n\n");
+        }
 
         text.Append("**Summary.** ").Append(IssueComments.NeutraliseBlock(result.Summary, 500)).Append("\n\n");
 
@@ -65,10 +88,21 @@ public static class TriageComment
         text.Append("To work on it with Claude Code: `Execute github issue ")
             .Append(issue.Repository).Append('#').Append(issue.Number.ToString(CultureInfo.InvariantCulture)).Append("`\n\n");
 
-        text.Append("<sub>$")
-            .Append(result.CostUsd.ToString("0.00", CultureInfo.InvariantCulture))
-            .Append(result.Billing == "subscription" ? " (notional: a subscription paid)" : result.Billing == "fake" ? " (scripted: no model ran)" : string.Empty)
-            .Append(" · attempt ").Append(result.AttemptId.ToString("N")[^12..])
+        text.Append("<sub>");
+
+        if (note.Runner is { } runner)
+        {
+            // A session on the developer machine: its cost is the subscription's, and not known here.
+            text.Append("answered by a session on ").Append(IssueComments.Code(IssueComments.Neutralise(runner, 64)));
+        }
+        else
+        {
+            text.Append('$')
+                .Append(result.CostUsd.ToString("0.00", CultureInfo.InvariantCulture))
+                .Append(result.Billing == "subscription" ? " (notional: a subscription paid)" : result.Billing == "fake" ? " (scripted: no model ran)" : string.Empty);
+        }
+
+        text.Append(" · attempt ").Append(result.AttemptId.ToString("N")[^12..])
             .Append("</sub>\n");
 
         return text.ToString();

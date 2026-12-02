@@ -813,6 +813,13 @@ spec:
               value: {{ .deadline | default "00:15:00" | quote }}
             - name: GitHub__Planner__Triage__MaxConcurrentJobs
               value: {{ int64 (.maxConcurrentJobs | default 2) | quote }}
+            # With github.agents on, a click asks the runner on the developer machine first (rc5).
+            - name: GitHub__Planner__Triage__OnRunner
+              value: {{ ternary "true" "false" (ne .onRunner false) | quote }}
+            - name: GitHub__Planner__Triage__PickUpWithin
+              value: {{ .pickUpWithin | default "00:03:00" | quote }}
+            - name: GitHub__Planner__Triage__RunnerDeadline
+              value: {{ .runnerDeadline | default "00:30:00" | quote }}
             {{- end }}
             {{- end }}
             {{- with .review }}

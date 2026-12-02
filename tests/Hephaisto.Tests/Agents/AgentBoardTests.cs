@@ -140,6 +140,37 @@ public class AgentBoardTests
         handler.Calls.Should().Be(3);
     }
 
+    [Fact]
+    public async Task An_ask_of_claudes_is_work_for_the_runner_and_a_session_with_its_title_takes_it()
+    {
+        var (planner, _, clock, _, scopes, options) = PlannerServiceTests.Parts(true, [], triage: true, presence: new FixedPresence("macstudio"));
+        await planner.ReadAsync(false, Ct);
+        var triage = new TriageRunner(scopes, new PlannerServiceTests.StaticOptions<GitHubOptions>(options), new PlannerServiceTests.StaticOptions<CodeFixOptions>(new CodeFixOptions()),
+            new PlannerServiceTests.TriageLauncher(), planner, clock, NullLogger<TriageRunner>.Instance);
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), planner, Reviews(options), clock, null, triage);
+
+        var start = await triage.StartAsync("acme/api", 431, "flo", Ct, request: "Why the lag?");
+
+        var ask = board.Work().Issues.Should().ContainSingle(i => i.Analyse != null).Subject;
+        ask.ItemId.Should().Be("PVTI_431");
+        ask.Analyse!.Title.Should().Be($"acme/api#431 analysis {start.Run!.AttemptId:N}");
+        ask.Analyse.Request.Should().Be("Why the lag?");
+        ask.Analyse.RequestedBy.Should().Be("flo");
+        board.FreshRunner().Should().BeNull("no runner reported yet");
+
+        board.Report(new AgentRunnerReport("macstudio", [new AgentSessionReport("s1", ask.Analyse.Title, "running", "acme/api", 431, "/dev/api", null, 0, null, null)], null), "flo");
+
+        triage.Run("acme/api", 431)!.PickedUpAt.Should().NotBeNull();
+        triage.Run("acme/api", 431)!.Runner.Should().Be("macstudio");
+        board.FreshRunner().Should().Be("macstudio");
+        AgentBoard.AnalysisAttempt("acme/api#431").Should().BeNull("an issue's own session is no ask");
+    }
+
+    private sealed class FixedPresence(string? runner) : IRunnerPresence
+    {
+        public string? FreshRunner() => runner;
+    }
+
     private static AgentBoard Board(GitHubOptions options, PlannerService planner) =>
         new(new Monitor<GitHubOptions>(options), planner, Reviews(options), new TestClock());
 

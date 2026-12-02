@@ -2853,3 +2853,10 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 .hp-kanban-move button {
     font-size: var(--text-sm);
 }
+
+/* What Claude should look at (rc5): one line under the button, as wide as the panel. */
+.hp-planner-claude .hp-planner-claude-request {
+    width: 100%;
+    margin-top: 0.4rem;
+    box-sizing: border-box;
+}

@@ -194,6 +194,30 @@ The audit trail names the person who asked: `planner.triage` when the Job starts
 `planner.triaged` when its answer is applied. At most `maxConcurrentJobs` run at once and one per
 issue; a click beyond that says so.
 
+#### On the developer machine (v0.16.0-rc5)
+
+A Job has dev-context and the issue's title and description, nothing else: no code, no comments,
+no metrics or logs. With [coding agents](./agents) on and `triage.onRunner` (the default), the
+ask goes to the runner on the developer machine first, when one reported in the last few minutes:
+
+1. The box beside the button takes what Claude should look at (optional, up to 2000 characters);
+   the comment quotes it at the top as **Asked.**
+2. The runner starts a session titled `owner/repo#n analysis <attempt>` in the issue's checkout.
+   It does not count as the repository's agent, and shows on `/agents` as an analysis.
+3. The session reads the issue with its comments and investigates read-only - the code, the
+   memory, Grafana and the other MCP endpoints - and writes its answer to a file. It changes
+   nothing, opens no pull request and does not comment on GitHub itself.
+4. The runner hands the answer to `POST /api/runner/analysis`; Hephaisto puts the labels on and
+   posts the comment from the agent's account, as for a Job, and archives the session.
+
+| value | default | |
+|---|---|---|
+| `triage.onRunner` | `true` | ask the runner first when coding agents are on |
+| `triage.pickUpWithin` | `00:03:00` | no session for the ask by then: the coder Job answers it, and its comment says *Limited analysis: no code or production access* |
+| `triage.runnerDeadline` | `00:30:00` | a session that took the ask and has not answered by then: given up, nothing on the issue |
+
+Without a runner that reported lately the Job starts at once and is marked limited the same way.
+
 ### A later day is a date on the board
 
 *Tomorrow* and *next week* (the next Monday) take both labels of the day off and set the board's
@@ -335,7 +359,7 @@ one opened with `gh issue create` waits for the next board read, and for somebod
 | `update_planner_issue` | may write | day, fields, assignee, worked on now, title, description |
 | `close_planner_issue` | may write | close as done or not planned, after an optional comment |
 | `comment_on_planner_issue` | may write | a comment, open or closed |
-| `analyse_planner_issue` | approver | ask Claude: the planner's button, for an open issue - also to ask again after a Job failed |
+| `analyse_planner_issue` | approver | ask Claude: the planner's button, for an open issue - also to ask again after a Job failed; `request` is the box beside the button |
 | `message_planner_agent` | approver | a message for the coding agent on an open issue, handed to its session once by the runner; hands the issue to an agent first when it is not with one |
 | `get_weekly_review` | any token | the weekly review ([#312](https://github.com/TrueRelevance/hephaisto/issues/312)): the newest run, the counts, and the verdicts - reason, evidence, confidence, suggested priority, a person's decision - by tab and repository |
 

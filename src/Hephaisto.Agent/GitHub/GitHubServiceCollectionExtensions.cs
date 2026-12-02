@@ -58,6 +58,7 @@ public static class GitHubServiceCollectionExtensions
         // Coding agents on a developer machine (v0.16.0), registered always: the runner's door
         // answers 404 and the page says "off" while they are off.
         services.TryAddSingleton<Agents.AgentBoard>();
+        services.TryAddSingleton<Agents.IRunnerPresence>(sp => sp.GetRequiredService<Agents.AgentBoard>());
 
         // Following a merge into production (#322), registered always: the webhook answers 404 while it is off.
         services.TryAddSingleton<Deployments.DeploymentTracker>();

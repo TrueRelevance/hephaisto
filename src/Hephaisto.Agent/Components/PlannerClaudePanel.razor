@@ -20,8 +20,8 @@
 
         @if (_run is { State: TriageState.Running } running)
         {
-            <span class="hp-state st-running" data-testid="planner-claude-running">
-                <span class="glyph">~</span> Claude is reading it, since @Display.TimeOnly(running.StartedAt) (asked by @running.RequestedBy)
+            <span class="hp-state st-running" data-testid="planner-claude-running" data-where="@(running.OnRunner ? "runner" : "job")">
+                <span class="glyph">~</span> Claude is reading it, since @Display.TimeOnly(running.StartedAt) (asked by @running.RequestedBy)@Where(running)
             </span>
         }
         else if (_run is { State: TriageState.Failed } failed)
@@ -39,6 +39,12 @@
                     @onclick="AskAsync">@(_analysis is null ? "ask Claude" : "ask Claude again")</button>
         }
     </div>
+
+    @if (Triage.Enabled)
+    {
+        <input type="text" class="hp-planner-claude-request" data-testid="planner-claude-request" maxlength="@TriageRunner.MaxRequest"
+               placeholder="what should Claude look at? (optional)" @bind="_request" disabled="@(Locked || _run is { State: TriageState.Running })" />
+    }
 
     @if (_message is { } message)
     {
@@ -65,7 +71,7 @@
         <p class="hp-muted" data-testid="planner-claude-none">
             @if (Triage.Enabled)
             {
-                <text>Claude has not analysed this issue yet. Ask, and it labels the issue with the repository's own labels and posts its analysis and plan as a comment.</text>
+                <text>Claude has not analysed this issue yet. Ask, and it labels the issue with the repository's own labels and posts its analysis and plan as a comment. Write what it should look at in the box, if anything in particular.</text>
             }
             else
             {
@@ -103,8 +109,18 @@
     private (bool Ok, string Text)? _message;
     private string? _loadedFor;
     private CancellationTokenSource? _cts;
+    private string? _request;
 
     private string Reference => $"{Repository}#{Number}";
+
+    /// <summary>Where the ask is: a session on the developer machine, or the coder Job.</summary>
+    private static string Where(TriageRun run) => run switch
+    {
+        { OnRunner: true, Runner: { } runner } => $", in a session on {runner}",
+        { OnRunner: true } => ", waiting for the developer machine to start a session",
+        { Limited: true } => ", in a Job without code or production: no developer machine took it",
+        _ => string.Empty,
+    };
 
     private string Line => PlannerEndpoints.ExecuteLine(Repository, Number);
 
@@ -154,10 +170,15 @@
             return;
         }
 
-        var start = await Triage.StartAsync(Repository, Number, Actor.Trim(), CancellationToken.None);
+        var start = await Triage.StartAsync(Repository, Number, Actor.Trim(), CancellationToken.None, request: _request);
 
         _run = start.Run ?? _run;
         _message = (start.Outcome == TriageStartOutcome.Started, start.Message);
+
+        if (start.Outcome == TriageStartOutcome.Started)
+        {
+            _request = null;
+        }
     }
 
     private async Task CopyAsync()

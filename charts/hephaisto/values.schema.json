@@ -1548,6 +1548,20 @@
                 "maxConcurrentJobs": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "onRunner": {
+                  "type": "boolean",
+                  "description": "With github.agents on, ask the runner on the developer machine first; the coder Job is the fallback."
+                },
+                "pickUpWithin": {
+                  "type": "string",
+                  "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
+                  "description": "hh:mm:ss, between 30 seconds and 1 hour."
+                },
+                "runnerDeadline": {
+                  "type": "string",
+                  "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
+                  "description": "hh:mm:ss, between 2 minutes and 4 hours."
                 }
               }
             },

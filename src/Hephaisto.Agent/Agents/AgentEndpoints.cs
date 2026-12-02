@@ -47,6 +47,27 @@ public static class AgentEndpoints
             })
             .WithName("ReceiveRunnerStarted");
 
+        // What a session the runner started for an ask of Claude's answered (rc5): Hephaisto posts
+        // it on the issue as the analysis, from its own account - the session never writes there.
+        runner.MapPost("/analysis", async (RunnerAnalysis answer, HttpContext http, TriageRunner triage, CancellationToken ct) =>
+            {
+                if (answer is null || answer.AttemptId == Guid.Empty)
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["attemptId"] = ["attemptId is required."] });
+                }
+
+                var (outcome, message) = await triage.AnswerAsync(answer, (string)http.Items[LoginItem]!, ct).ConfigureAwait(false);
+
+                return outcome switch
+                {
+                    TriageAnswerOutcome.Posted => Results.Ok(new { message }),
+                    TriageAnswerOutcome.NotWaiting => Results.NotFound(new { message }),
+                    TriageAnswerOutcome.Invalid => Results.ValidationProblem(new Dictionary<string, string[]> { ["answer"] = [message] }),
+                    _ => Results.Conflict(new { message }),
+                };
+            })
+            .WithName("ReceiveRunnerAnalysis");
+
         return runner;
     }
 

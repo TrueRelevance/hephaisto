@@ -66,6 +66,15 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   check after the service's `settleFor`. The issue carries `not verified` until the settled check
   found that it works. Shown on `/pullrequests` and the planner card. `networkPolicy.webhookFromNamespaces`
   lets a CI's namespace reach the webhook port only. In memory; no incident is opened yet.
+- **Ask Claude on the developer machine** (rc5, `github.planner.triage.onRunner`, default on with
+  coding agents). The ask goes to the runner first: a session in the issue's checkout reads the
+  issue with its comments, the code, the memory and production's metrics and logs through
+  Grafana and the MCP endpoints, read-only, and answers into a file; the runner hands it to
+  `POST /api/runner/analysis` and Hephaisto posts it as before (the agent's account, the analysis
+  marker). A box beside the button (MCP: `analyse_planner_issue` `request`) says what to look at;
+  the comment quotes it. Analysis sessions do not count as the repository's agent and are
+  archived once answered. No runner, or none took it within `pickUpWithin` (3 min): the coder
+  Job answers as before, and its comment says *Limited analysis: no code or production access*.
 
 ## v0.15.0 — unreleased
 

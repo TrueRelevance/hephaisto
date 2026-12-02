@@ -805,7 +805,8 @@ public sealed class PlannerService(
     /// </summary>
     /// <param name="requestedBy">Who asked: the audit names them, since the agent's account is only the hand.</param>
     public async Task<(bool Done, string Message)> ApplyTriageAsync(
-        TriageIssue issue, Hephaisto.Agent.CodeFix.Contract.TriageResult result, IReadOnlyList<GitHubLabel> repositoryLabels, string requestedBy, CancellationToken ct)
+        TriageIssue issue, Hephaisto.Agent.CodeFix.Contract.TriageResult result, IReadOnlyList<GitHubLabel> repositoryLabels, string requestedBy, CancellationToken ct,
+        TriageNote? note = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(result);
@@ -830,7 +831,7 @@ public sealed class PlannerService(
         await AuditAsync(AuditTriaged, requestedBy,
             $"Claude analysed {issue.Repository}#{issue.Number}{(labels.Count > 0 ? $" and labelled it {string.Join(", ", labels)}" : string.Empty)}",
             issue.Repository, issue.Number, issue.Url, null,
-            new { attempt = result.AttemptId, labels, cost = result.CostUsd, billing = result.Billing }, ct).ConfigureAwait(false);
+            new { attempt = result.AttemptId, labels, cost = result.CostUsd, billing = result.Billing, runner = note?.Runner, limited = note?.Limited ?? false }, ct).ConfigureAwait(false);
 
         var refused = new List<string>();
 
@@ -844,7 +845,7 @@ public sealed class PlannerService(
             }
         }
 
-        var comment = await client.CreateCommentAsync(issue.Repository, issue.Number, TriageComment.Render(issue, result, labels, requestedBy), ct).ConfigureAwait(false);
+        var comment = await client.CreateCommentAsync(issue.Repository, issue.Number, TriageComment.Render(issue, result, labels, requestedBy, note), ct).ConfigureAwait(false);
 
         await gate.WaitAsync(ct).ConfigureAwait(false);
 

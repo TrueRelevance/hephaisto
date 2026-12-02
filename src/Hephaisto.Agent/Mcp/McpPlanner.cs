@@ -491,21 +491,23 @@ public sealed partial class McpPlanner(
             + "The agent is told it was relayed by an agent. /agents in the console shows the session.");
     }
 
-    public async Task<PlannerWriteResult> AnalyseAsync(McpCaller caller, string issue, string? onBehalfOf, CancellationToken ct)
+    public async Task<PlannerWriteResult> AnalyseAsync(McpCaller caller, string issue, string? onBehalfOf, CancellationToken ct, string? request = null)
     {
         var (actor, origin) = McpIncidentActions.Authorise(caller, onBehalfOf, approver: true, claimRequired: false, "Asking Claude for an analysis", http.HttpContext);
 
         var item = Resolve(await BoardAsync(refresh: false, ct).ConfigureAwait(false), issue, openOnly: true);
-        var start = await triage.StartAsync(item.Repository, item.Number, actor, ct, origin).ConfigureAwait(false);
+        var start = await triage.StartAsync(item.Repository, item.Number, actor, ct, origin, request).ConfigureAwait(false);
 
         if (start.Outcome != TriageStartOutcome.Started)
         {
             throw new McpException($"Claude was not asked ({start.Outcome}): {start.Message}.");
         }
 
-        return Answer([$"Claude is reading {item.Reference} in Job {start.Run!.JobName}"], null, actor, origin, item.ItemId,
-            "This spends the model budget. The analysis takes a minute or two; it is a comment on the issue by Hephaisto's GitHub account, "
-            + "and get_planner_issue shows it as analysis. A Job that fails leaves nothing on the issue: ask again.");
+        var where = start.Run!.OnRunner ? "on the developer machine" : $"in Job {start.Run.JobName}{(start.Run.Limited ? ", limited: without code or production" : string.Empty)}";
+
+        return Answer([$"Claude is reading {item.Reference} {where}"], null, actor, origin, item.ItemId,
+            "This spends the model budget. The analysis takes a few minutes; it is a comment on the issue by Hephaisto's GitHub account, "
+            + "and get_planner_issue shows it as analysis. One that fails leaves nothing on the issue: ask again.");
     }
 
     // --- the parts ------------------------------------------------------------------------

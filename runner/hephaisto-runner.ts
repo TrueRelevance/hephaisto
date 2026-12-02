@@ -9,14 +9,17 @@
 //      it, when the agent's turn is over - the reply loop between author and reviewer - and every
 //      message a person sent it from the planner (a comment of Hephaisto's account with the
 //      agent-message marker), once;
-//   3. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
+//   3. hands Hephaisto what an analysis session answered (POST /api/runner/analysis): a person asked
+//      Claude about an issue in the planner, a session here read it with the code, the memory and
+//      production's metrics and logs, and wrote its answer to a file; Hephaisto posts it (rc5);
+//   4. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
 //
 // It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
 // token`), which it checks with GitHub. Node 22.6+ runs this file as it is (type stripping); it has
 // no dependencies. runner/README.md says how to configure and start it.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -61,6 +64,26 @@ export interface WorkItem {
   auto: boolean;
   /** Not handed over: its merge is in production and the agent is asked to check it (#322). */
   check?: boolean;
+  /** Not handed over either: a person asked Claude about it (rc5). Its session answers, implements nothing. */
+  analyse?: AnalysisAsk | null;
+}
+
+/** An ask for Claude's analysis (AgentAnalysisAsk in src/Hephaisto.Agent/Agents/AgentBoard.cs). */
+export interface AnalysisAsk {
+  attemptId: string;
+  /** The session's title: `owner/repo#n analysis <attempt, 32 hex>`. */
+  title: string;
+  request: string | null;
+  requestedBy: string;
+}
+
+/** What an analysis session writes to its answer file, and the runner sends on. */
+export interface AnalysisAnswer {
+  summary: string;
+  analysis: string;
+  labels?: string[];
+  steps?: string[];
+  questions?: string[];
 }
 
 export interface Work {
@@ -153,6 +176,9 @@ export interface State {
 
 const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
 
+/** Where an analysis session writes its answer: <attempt id>.json. */
+export const ANALYSIS_DIR = join(CONFIG_DIR, 'analysis');
+
 // ---------------------------------------------------------------------------------------------
 // Pure: the tests are tables (runner/test/runner.test.ts)
 
@@ -160,6 +186,30 @@ const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
 export function parseTitle(title: string): { repository: string; number: number } | null {
   const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*)$/.exec(title.trim());
   return m ? { repository: m[1]!, number: Number(m[2]) } : null;
+}
+
+/** `owner/repo#12 analysis <32 hex>` -> its parts: the session of an ask for Claude's analysis. */
+export function parseAnalysisTitle(title: string): { repository: string; number: number; attempt: string } | null {
+  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) analysis ([0-9a-f]{32})$/.exec(title.trim());
+  return m ? { repository: m[1]!, number: Number(m[2]), attempt: m[3]! } : null;
+}
+
+/** An attempt id as Hephaisto sends it (with dashes) in the form a session title holds it. */
+export const attemptKey = (attemptId: string): string => attemptId.replace(/-/g, '').toLowerCase();
+
+/** The answer file is usable: a summary at least, everything else in its place or left out. */
+export function readAnswer(raw: unknown): AnalysisAnswer | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const a = raw as Record<string, unknown>;
+  const list = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+  if (typeof a.summary !== 'string' || !a.summary.trim()) return null;
+  return {
+    summary: a.summary,
+    analysis: typeof a.analysis === 'string' ? a.analysis : '',
+    labels: list(a.labels),
+    steps: list(a.steps),
+    questions: list(a.questions),
+  };
 }
 
 /**
@@ -279,13 +329,20 @@ export interface StartDecision {
  */
 export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null): StartDecision[] {
   const has = new Set(sessions.map((s) => s.title.trim().toLowerCase()));
+  const out: StartDecision[] = [];
+  // An analysis reads and answers: it needs a checkout, and never waits for the repository's agent.
+  for (const item of work.filter((w) => w.analyse)) {
+    if (has.has(item.analyse!.title.toLowerCase())) continue;
+    const path = pathOf(item.repository);
+    out.push({ item, path, skip: path ? null : `no checkout of ${item.repository} on this machine, so Claude's analysis goes to the coder Job` });
+  }
+  work = work.filter((w) => !w.analyse);
   const busyRepos = new Set(
     sessions
       .filter((s) => !s.archived && isBusy(s.status))
       .map((s) => parseTitle(s.title)?.repository.toLowerCase())
       .filter((r): r is string => !!r),
   );
-  const out: StartDecision[] = [];
   for (const item of work) {
     const title = `${item.repository}#${item.number}`.toLowerCase();
     if (has.has(title)) continue;
@@ -336,6 +393,32 @@ export function startPrompt(item: WorkItem, reviewer: string | null, messages: A
     'If the issue is unclear, ask on the issue (gh issue comment) and say so here, instead of guessing.',
     ...asked,
   ].join('\n').trimEnd();
+}
+
+/** What an analysis session is told (rc5): read, investigate, answer into a file - nothing else. */
+export function analysisPrompt(item: WorkItem, file: string): string {
+  const ask = item.analyse!;
+  const ref = `${item.repository}#${item.number}`;
+  return [
+    `${ask.requestedBy} asked for Claude's analysis of GitHub issue ${ref} (${item.url}) in Hephaisto's planner.`,
+    ...(ask.request ? ['', 'What they asked - answer this first:', '', ask.request] : []),
+    '',
+    `Read the issue with its comments: gh issue view ${item.number} -R ${item.repository} --comments`,
+    '',
+    'Investigate it with everything this machine has: the code in the checkouts, the memory, Grafana (metrics, logs, traces) and the other MCP endpoints.',
+    'Find out instead of guessing: look the numbers up, read the code that produces them, and say what you saw and where.',
+    ask.request ? 'Answer what was asked.' : 'Say what the issue is, whether it is real, where it lies, and what to do about it.',
+    '',
+    'This is read-only: change no code, open no pull request, commit nothing, and never kubectl, write, restart or scale anything in production.',
+    'Do not comment on GitHub yourself: Hephaisto posts your answer on the issue as Claude\'s analysis, from its own account.',
+    '',
+    `When you are done, write your answer as JSON to ${file} (write ${file}.tmp first, then mv it there):`,
+    '{"summary": "one or two sentences: the answer", "analysis": "markdown: what you found, with the numbers and where they come from", "labels": ["names from: gh label list -R ' +
+      item.repository +
+      '"], "steps": ["what to do, in order"], "questions": ["what only a person can answer"]}',
+    'Links and @-mentions show as plain text on the issue, so name dashboards, queries and files in words or code spans.',
+    'Then you are done: the runner hands the answer on and archives this session.',
+  ].join('\n');
 }
 
 /** What an agent is told when a review of its pull request arrives. */
@@ -519,6 +602,24 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       problems.push(`${ref}: ${d.skip}`);
       continue;
     }
+    if (d.item.analyse) {
+      const file = join(ANALYSIS_DIR, `${attemptKey(d.item.analyse.attemptId)}.json`);
+      log(`starting Claude's analysis of ${ref} in ${d.path}${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      try {
+        mkdirSync(ANALYSIS_DIR, { recursive: true });
+        await withMessageFile(analysisPrompt(d.item, file), (msg) =>
+          run(
+            'agent-deck',
+            ['launch', '-t', d.item.analyse!.title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', msg, '-q', d.path!],
+            { timeout: 180_000 },
+          ),
+        );
+      } catch (e) {
+        problems.push(`${ref}: Claude's analysis could not be started: ${(e as Error).message.split('\n')[0]}`);
+      }
+      continue;
+    }
     let asked: AgentMessage[] = [];
     try {
       asked = pendingMessages(agentMessages(await commentsOf(d.item.repository, d.item.number), work.reviewer), state.messages?.[ref.toLowerCase()] ?? []);
@@ -543,7 +644,52 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   }
   sessions = await deckSessions(cfg.group);
 
-  // --- 2. each session's pull request, and the reviews it has not been handed
+  // --- 2. the answers analysis sessions wrote: to Hephaisto, then the session is archived
+  if (existsSync(ANALYSIS_DIR)) {
+    for (const name of readdirSync(ANALYSIS_DIR).filter((f) => /^[0-9a-f]{32}\.json$/.test(f))) {
+      const attempt = name.slice(0, 32);
+      const file = join(ANALYSIS_DIR, name);
+      const session = sessions.find((x) => parseAnalysisTitle(x.title)?.attempt === attempt);
+      let answer: AnalysisAnswer | null = null;
+      try {
+        answer = readAnswer(JSON.parse(readFileSync(file, 'utf8')));
+      } catch {
+        answer = null;
+      }
+      if (!answer) {
+        problems.push(`${session?.title ?? attempt}: its answer file is not usable JSON with a summary; it is kept as ${file}.bad`);
+        renameSync(file, `${file}.bad`);
+        continue;
+      }
+      if (cfg.dryRun) {
+        log(`would hand the analysis ${attempt} to Hephaisto (dry run)`);
+        continue;
+      }
+      const id = `${attempt.slice(0, 8)}-${attempt.slice(8, 12)}-${attempt.slice(12, 16)}-${attempt.slice(16, 20)}-${attempt.slice(20)}`;
+      let final = true;
+      try {
+        await hephaisto(cfg, token, 'POST', '/api/runner/analysis', { attemptId: id, runner: cfg.runner, ...answer });
+        log(`handed the analysis ${attempt} to Hephaisto, which posted it`);
+      } catch (e) {
+        const msg = (e as Error).message;
+        // 404: nothing waits for it any more (ended, given to the Job, Hephaisto restarted); 400: it never will be taken.
+        final = /HTTP (404|400)/.test(msg);
+        problems.push(`${session?.title ?? attempt}: ${final ? 'Hephaisto did not take the answer' : 'the answer could not be handed on, tried again next pass'}: ${msg.split('\n')[0]}`);
+      }
+      if (!final) continue;
+      rmSync(file, { force: true });
+      if (session && !session.archived) {
+        try {
+          await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
+        } catch (e) {
+          problems.push(`${session.title}: answered, but could not be archived: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+    sessions = await deckSessions(cfg.group);
+  }
+
+  // --- 3. each session's pull request, and the reviews it has not been handed
   const prsByRepo = new Map<string, PullRequest[]>();
   const reports: SessionReport[] = [];
   for (const s of sessions.filter((x) => !x.archived)) {
@@ -562,6 +708,13 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     };
     reports.push(report);
     if (s.status === 'error') report.note = `the session ended in an error; agent-deck remove ${s.id} lets the runner start the issue again`;
+    const analysis = parseAnalysisTitle(s.title);
+    if (analysis) {
+      report.repository = analysis.repository;
+      report.number = analysis.number;
+      report.note ??= `Claude's analysis, asked in the planner; it answers into ${join(ANALYSIS_DIR, `${analysis.attempt}.json`)}`;
+      continue;
+    }
     if (!issue) continue;
     // A message from the planner first: it is a person asking now, a review can wait a turn.
     let handed = false;
@@ -634,7 +787,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     }
   }
 
-  // --- 3. report
+  // --- 4. report
   await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems });
 }
 

@@ -346,6 +346,20 @@ public sealed class GitHubPlannerTriageOptions
     /// <summary>At most this many triage Jobs at once; a click beyond it is refused and says so.</summary>
     public int MaxConcurrentJobs { get; set; } = 2;
 
+    /// <summary>
+    /// With coding agents on (<see cref="GitHubAgentOptions"/>), a click asks the runner on the
+    /// developer machine (v0.16.0-rc5): a session there reads the issue with its comments, the
+    /// code and production's metrics and logs, and answers. The coder Job is then only the
+    /// fallback, for when no runner reported lately or none took the ask in time.
+    /// </summary>
+    public bool OnRunner { get; set; } = true;
+
+    /// <summary>How long an ask waits for a runner to start a session for it, before the coder Job takes it.</summary>
+    public TimeSpan PickUpWithin { get; set; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>How long a runner's session has for its answer, once started.</summary>
+    public TimeSpan RunnerDeadline { get; set; } = TimeSpan.FromMinutes(30);
+
     public IReadOnlyList<string> Problems()
     {
         if (!Enabled)
@@ -373,6 +387,16 @@ public sealed class GitHubPlannerTriageOptions
         if (MaxConcurrentJobs < 1)
         {
             problems.Add("GitHub:Planner:Triage:MaxConcurrentJobs must be at least 1.");
+        }
+
+        if (PickUpWithin < TimeSpan.FromSeconds(30) || PickUpWithin > TimeSpan.FromHours(1))
+        {
+            problems.Add("GitHub:Planner:Triage:PickUpWithin must be between 30 seconds and 1 hour.");
+        }
+
+        if (RunnerDeadline < TimeSpan.FromMinutes(2) || RunnerDeadline > TimeSpan.FromHours(4))
+        {
+            problems.Add("GitHub:Planner:Triage:RunnerDeadline must be between 2 minutes and 4 hours.");
         }
 
         return problems;

@@ -7,6 +7,8 @@ import {
   type Review,
   type WorkItem,
   agentMessages,
+  analysisPrompt,
+  attemptKey,
   canTakeMessage,
   decideStarts,
   findPullRequest,
@@ -15,7 +17,9 @@ import {
   pendingMessages,
   nextHandOff,
   ourReviews,
+  parseAnalysisTitle,
   parseTitle,
+  readAnswer,
   reviewMessage,
   startPrompt,
 } from '../hephaisto-runner.ts';
@@ -142,4 +146,47 @@ test('a message for the agent is Hephaisto\'s comment with the marker, without i
   assert.match(start, /What you are asked, from Hephaisto's planner/);
   assert.match(start, /add a section with the last two days$/);
   assert.doesNotMatch(startPrompt(item('acme/api', 3), 'tr-agent-dev'), /What you are asked/);
+});
+
+// --- Claude's analysis on this machine (rc5)
+
+const ATTEMPT = '0193f5c2-7d1a-7b2e-9c4d-5e6f7a8b9c0d';
+const ask = (repository: string, number: number, request: string | null = null): WorkItem => ({
+  ...item(repository, number),
+  analyse: { attemptId: ATTEMPT, title: `${repository}#${number} analysis ${attemptKey(ATTEMPT)}`, request, requestedBy: 'florian' },
+});
+
+test('an analysis session title names the issue and the attempt; an issue session is not one', () => {
+  assert.deepEqual(parseAnalysisTitle(`acme/api#12 analysis ${attemptKey(ATTEMPT)}`), { repository: 'acme/api', number: 12, attempt: attemptKey(ATTEMPT) });
+  assert.equal(parseAnalysisTitle('acme/api#12'), null);
+  assert.equal(parseAnalysisTitle('acme/api#12 analysis nothex'), null);
+  assert.equal(parseTitle(`acme/api#12 analysis ${attemptKey(ATTEMPT)}`), null, 'so it is never followed for pull requests, nor counted as the repository\'s agent');
+});
+
+test('an analysis starts beside a busy repository, once per attempt, and only with a checkout', () => {
+  const busy = [session('acme/api#1', 'running')];
+  const started = decideStarts([ask('acme/api', 7, 'why the lag?'), item('acme/api', 2)], busy, () => '/dev/api');
+  assert.deepEqual(started.map((d) => [d.item.analyse ? 'analysis' : 'issue', d.skip === null ? 'start' : d.skip.split(' ').slice(0, 3).join(' ')]), [
+    ['analysis', 'start'],
+    ['issue', 'an agent already'],
+  ]);
+  assert.equal(decideStarts([ask('acme/api', 7)], [session(`acme/api#7 analysis ${attemptKey(ATTEMPT)}`, 'stopped', true)], () => '/x').length, 0, 'the attempt has its session');
+  assert.match(decideStarts([ask('acme/none', 7)], [], () => null)[0]!.skip!, /no checkout of acme\/none/);
+});
+
+test('the analysis prompt asks first, forbids changes and GitHub comments, and names the answer file', () => {
+  const text = analysisPrompt(ask('acme/api', 7, 'is the 9m lag a problem?'), '/tmp/a.json');
+  assert.match(text, /What they asked - answer this first:\n\nis the 9m lag a problem\?/);
+  assert.match(text, /gh issue view 7 -R acme\/api --comments/);
+  assert.match(text, /read-only: change no code, open no pull request/);
+  assert.match(text, /Do not comment on GitHub yourself/);
+  assert.match(text, /write your answer as JSON to \/tmp\/a\.json \(write \/tmp\/a\.json\.tmp first/);
+  assert.doesNotMatch(analysisPrompt(ask('acme/api', 7), '/tmp/a.json'), /What they asked/);
+});
+
+test('an answer needs a summary; lists keep only their strings', () => {
+  assert.equal(readAnswer(null), null);
+  assert.equal(readAnswer({ analysis: 'x' }), null);
+  assert.equal(readAnswer({ summary: '  ' }), null);
+  assert.deepEqual(readAnswer({ summary: 'fine', labels: ['bug', 3], steps: 'no' }), { summary: 'fine', analysis: '', labels: ['bug'], steps: undefined, questions: undefined });
 });
