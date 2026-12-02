@@ -714,6 +714,131 @@ jobs:
           cat /tmp/pf-mcp.log || true
           kubectl -n hephaisto-signin logs deploy/hephaisto-signin --tail=100 || true
 
+  # The console's pages (v0.17.0): today, planning, agents & pull requests and the navigation,
+  # against an agent on kind with the GitHub stand-in's board (infra/e2e/notification-receiver).
+  # Until v0.17.0 the UI suite ran only by hand against the dev stack; these four specs need
+  # nothing that stack has and kind lacks - no Prometheus tiles, no incidents, no coder Job - so
+  # they run on every push. The stand-in has no pull requests for the reviewer and no deployments
+  # (those ask GitHub's search and Grafana): their states are TodayBoardTests' and WorkStatesTests'.
+  e2e-ui:
+    runs-on: ubuntu-latest
+    needs: [version, chart]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.16.4
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: chart-package
+          path: /tmp/chart
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: hephaisto-ui
+
+      - name: Install the Prometheus Operator CRDs
+        run: |
+          BASE=https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.78.2/example/prometheus-operator-crd
+          for crd in monitoring.coreos.com_podmonitors monitoring.coreos.com_prometheusrules monitoring.coreos.com_prometheuses; do
+            kubectl apply --server-side -f "$BASE/${crd}.yaml"
+          done
+
+      - name: Create the namespaces and dummy secrets
+        run: |
+          kubectl create namespace hephaisto
+          kubectl create namespace hephaisto-chaos
+          kubectl create namespace hephaisto-obs
+          kubectl -n hephaisto create secret generic hephaisto-postgres \
+            --from-literal=POSTGRES_USER=hephaisto \
+            --from-literal=POSTGRES_PASSWORD=ci-not-a-real-password \
+            --from-literal=POSTGRES_DB=hephaisto
+          kubectl -n hephaisto create secret generic hephaisto-llm \
+            --from-literal=LLM_API_KEY=the-stand-in-accepts-anything
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the agent image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: hephaisto/agent:e2e
+          load: true
+          build-args: |
+            VERSION=${{ needs.version.outputs.semver }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=linux/amd64
+
+      - name: Build the stand-in image
+        run: docker build -q -f infra/e2e/notification-receiver/Dockerfile -t hephaisto/notification-receiver:dev .
+
+      - name: Load both into kind
+        run: |
+          kind load docker-image hephaisto/agent:e2e --name hephaisto-ui
+          kind load docker-image hephaisto/notification-receiver:dev --name hephaisto-ui
+
+      - name: The stand-ins
+        run: |
+          kubectl apply -f infra/e2e/teams-stand-in.yaml
+          kubectl -n hephaisto-obs rollout status deploy/teams-stand-in --timeout=120s
+
+      # The pager suite's values for the model and Teams stand-ins, and the dev stack's for the
+      # GitHub stand-in: its board, the planner and the agents' runner login.
+      - name: helm install, with the GitHub stand-in
+        run: |
+          helm install hephaisto \
+            "/tmp/chart/hephaisto-${{ needs.version.outputs.semver }}.tgz" \
+            --namespace hephaisto \
+            -f scripts/e2e/values-pager.yaml \
+            -f charts/hephaisto/values-dev-github.yaml \
+            --set cluster.name=ui-e2e \
+            --set image.repository=hephaisto/agent \
+            --set image.tag=e2e \
+            --set image.pullPolicy=Never \
+            --set postgres.embedded.enabled=true \
+            --set prometheusOperator.selectorLabels.release=kube-prometheus-stack \
+            --wait --timeout 6m
+
+      - name: Playwright and its browser
+        working-directory: scripts/e2e/ui
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: The UI suite
+        run: |
+          set -uo pipefail
+          kubectl -n hephaisto port-forward svc/hephaisto 18100:8080 >/tmp/pf-agent.log 2>&1 &
+          kubectl -n hephaisto-obs port-forward svc/teams-stand-in 18110:8080 >/tmp/pf-standin.log 2>&1 &
+          for i in $(seq 1 60); do
+            sleep 2
+            curl -sf localhost:18100/healthz >/dev/null && curl -sf localhost:18110/healthz >/dev/null \
+              && curl -sf localhost:18100/api/planner | grep -q '"state":"Read"' && break
+          done
+          export HEPHAISTO_URL=http://localhost:18100 GITHUB_STANDIN_URL=http://localhost:18110
+          scripts/e2e/ui/run.sh tests/navigation.spec.ts tests/today.spec.ts tests/work.spec.ts tests/planner.spec.ts
+
+      - name: The suite's report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-results
+          path: |
+            scripts/e2e/ui/playwright-report
+            scripts/e2e/ui/test-results
+          if-no-files-found: ignore
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n hephaisto get all
+          kubectl -n hephaisto logs -l app.kubernetes.io/name=hephaisto --tail=300 --all-containers || true
+          kubectl -n hephaisto-obs logs deploy/teams-stand-in --tail=200 || true
+
   # The safety net for the stylesheet. Nothing else in this workflow can see a visual
   # regression: the console suite asserts behaviour against a live agent, and every one of its
   # Both generated sites must still build.

@@ -28,7 +28,7 @@ test.describe('the console', () => {
     let open_incidents: { id: string; targetName: string }[] = [];
 
     await settle(async () => {
-      await open(page, '/');
+      await open(page, '/incidents');
       await expect(page.locator('h1')).toHaveText('incidents');
 
       const rows = page.getByTestId('incident-row');
@@ -85,7 +85,7 @@ test.describe('the console', () => {
     await open(page, `/incidents/${withDiagnosis[0].id}`);
 
     // The list must still link there, which is the navigation half of this test.
-    await open(page, '/');
+    await open(page, '/incidents');
     const link = page.getByTestId('incident-link').first();
     await expect(link).toBeVisible();
     await expect(link).toHaveAttribute('href', /^incidents\/[0-9a-f-]{36}$/);

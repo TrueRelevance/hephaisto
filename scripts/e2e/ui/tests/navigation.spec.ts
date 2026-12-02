@@ -1,35 +1,67 @@
 import { test, expect } from '@playwright/test';
 import { open } from './helpers';
 
-// The console's three areas (v0.16.0): planning, implementing, monitoring - each a label with its
-// pages, in that order, and the health page's numbers. The dev stack's values-dev.yaml names four
-// tiles on this stack's own Prometheus, so every one of them has an answer here.
+// The console's navigation (v0.17.0): four tabs - today, planning, agents & PRs, incidents - and
+// the rest (health, status, search, account) in a small menu. The code-fix and work-item pages are
+// gone; their old addresses lead somewhere. The health page's numbers: the dev stack's
+// values-dev.yaml names four tiles on this stack's own Prometheus, so every one has an answer here.
 
-test.describe('the three areas', () => {
-  test('the navigation groups every page under its area, in the order of a day', async ({ page }) => {
+test.describe('the navigation', () => {
+  test('four tabs, in the order of a day, and the rest behind "more"', async ({ page }) => {
     await open(page, '/status');
 
-    const areas = page.locator('.hp-navgroup-name');
-    await expect(areas).toHaveText(['planning', 'implementing', 'monitoring']);
+    const tabs = page.locator('.hp-tabs > li > a');
+    await expect(tabs).toHaveCount(4);
+    await expect(page.getByTestId('nav-today')).toHaveAttribute('href', '');
+    await expect(page.getByTestId('nav-planner')).toHaveAttribute('href', 'planner');
+    await expect(page.getByTestId('nav-agents')).toHaveAttribute('href', 'agents');
+    await expect(page.getByTestId('nav-incidents')).toHaveAttribute('href', 'incidents');
+    expect(await tabs.evaluateAll(els => els.map(e => e.getAttribute('data-testid')))).toEqual(['nav-today', 'nav-planner', 'nav-agents', 'nav-incidents']);
 
-    const planning = page.getByTestId('nav-area-planning');
-    await expect(planning.getByTestId('nav-planner')).toBeVisible();
-    await expect(planning.getByTestId('nav-review')).toBeVisible();
+    // Nothing of the removed pages is left.
+    for (const gone of ['nav-codefixes', 'nav-workitems', 'nav-pullrequests-link']) {
+      await expect(page.getByTestId(gone)).toHaveCount(0);
+    }
 
-    const implementing = page.getByTestId('nav-area-implementing');
-    await expect(implementing.getByTestId('nav-agents')).toBeVisible();
-    await expect(implementing.getByTestId('nav-pullrequests')).toBeVisible();
-    await expect(implementing.getByTestId('nav-codefixes')).toBeVisible();
-    await expect(implementing.getByTestId('nav-workitems')).toBeVisible();
+    // The small menu holds the rest.
+    const more = page.getByTestId('nav-more');
+    await expect(more.getByTestId('nav-health')).toBeHidden();
+    await page.getByTestId('nav-more-toggle').click();
+    for (const id of ['nav-health', 'nav-status', 'nav-search', 'nav-account']) {
+      await expect(more.getByTestId(id)).toBeVisible();
+    }
+  });
 
-    const monitoring = page.getByTestId('nav-area-monitoring');
-    await expect(monitoring.getByRole('link', { name: 'incidents' })).toBeVisible();
-    await expect(monitoring.getByTestId('nav-health')).toBeVisible();
-    await expect(monitoring.getByRole('link', { name: 'status' })).toBeVisible();
+  test('each tab opens its page and is marked as the current one', async ({ page }) => {
+    for (const [path, id, heading] of [['/', 'nav-today', 'today'], ['/planner', 'nav-planner', 'planning'], ['/agents', 'nav-agents', 'agents'], ['/incidents', 'nav-incidents', 'incidents']]) {
+      await open(page, path);
+      await expect(page.locator('h1')).toContainText(heading);
+      await expect(page.getByTestId(id)).toHaveClass(/\bactive\b/);
+    }
+  });
+
+  test('old addresses lead to where their content is now', async ({ page }) => {
+    // The work items and the code-fix list: today.
+    for (const old of ['/workitems', '/codefixes']) {
+      await open(page, old);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.locator('h1')).toContainText('today');
+    }
+
+    // The planner's today view (rc7-rc9): the today page.
+    await open(page, '/planner?view=today');
+    await expect(page).toHaveURL(/\/$/);
+
+    // /today is the same page; /pullrequests is the agents & PRs page.
+    await open(page, '/today');
+    await expect(page.locator('h1')).toContainText('today');
+    await open(page, '/pullrequests');
+    await expect(page.locator('h1')).toContainText('pull requests');
   });
 
   test('the health page shows a number and a level for every configured tile', async ({ page }) => {
     await open(page, '/health');
+    test.skip(await page.getByTestId('health-off').count() > 0, 'PRECONDITION: this install names no health tiles');
 
     const tiles = page.getByTestId('health-tile');
     await expect(tiles.first()).toBeVisible();
@@ -46,20 +78,5 @@ test.describe('the three areas', () => {
       expect(['ok', 'warning', 'critical']).toContain(level);
     }
     await expect(page.getByTestId('health-problem')).toHaveCount(0);
-  });
-
-  test('the pull requests page says whether reviews are on, and lists each open one with a state when they are', async ({ page }) => {
-    await open(page, '/pullrequests');
-
-    const off = page.getByTestId('pullrequests-off');
-    if (await off.count()) {
-      await expect(off).toContainText('github.pullRequestReview.enabled');
-      return;
-    }
-
-    await expect(page.getByTestId('pullrequests-read-at')).toBeVisible({ timeout: 60_000 });
-    for (const state of await page.getByTestId('pullrequest-row').evaluateAll(els => els.map(e => e.getAttribute('data-state')))) {
-      expect(['waiting', 'reviewing', 'reviewed', 'handedover', 'skipped', 'failed', 'ready', 'merged', 'closed']).toContain(state);
-    }
   });
 });

@@ -124,7 +124,7 @@ test.describe('planner through the MCP endpoint', () => {
     const today = (await call(request, 'list_planner_issues', { view: 'today' })).json;
     expect(today.issues.map((i: { issue: string }) => i.issue)).toContain(reference);
 
-    await open(page, '/planner?view=today');
+    await open(page, '/');
     await expect(page.getByText(title).first()).toBeVisible();
   });
 

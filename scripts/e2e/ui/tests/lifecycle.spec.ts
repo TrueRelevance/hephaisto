@@ -43,7 +43,7 @@ test.describe('the incident lifecycle', () => {
 
     // And the list says so (#165). It is where somebody decides which incident to open, and
     // until then an acknowledged row and an untouched one were identical there.
-    await open(page, '/');
+    await open(page, '/incidents');
     await expect(
       page.getByTestId('incident-row')
         .filter({ has: page.locator(`a[href="incidents/${incident.id}"]`) })
@@ -57,7 +57,7 @@ test.describe('the incident lifecycle', () => {
     const before = (await incidents(page)).length;
     expect(before).toBeGreaterThan(0);
 
-    await open(page, '/');
+    await open(page, '/incidents');
 
     await settle(async () => {
       await page.getByTestId('bulk-close-count').click();
@@ -73,7 +73,7 @@ test.describe('the incident lifecycle', () => {
   });
 
   test('acknowledge all issues counts first, and the count needs a name', async ({ page }) => {
-    await open(page, '/');
+    await open(page, '/incidents');
 
     await settle(async () => {
       await page.getByTestId('bulk-ack-count').click();

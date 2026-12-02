@@ -171,7 +171,7 @@ test.describe('planner', () => {
     await expect(link).toHaveAttribute('href', /planner$/);
 
     await open(page, '/planner');
-    await expect(page.locator('h1')).toContainText('planner');
+    await expect(page.locator('h1')).toContainText('planning');
 
     const board = await planner(page.request);
     const off = await page.getByTestId('planner-off').count();
@@ -183,9 +183,10 @@ test.describe('planner', () => {
     if (off === 1) {
       await expect(page.getByTestId('planner-off')).toContainText('github.planner.enabled');
     } else {
-      // Without a view the planner opens on today (rc7); planning the day is a click away.
-      await expect(page.getByTestId('planner-view-today')).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByTestId('planner-view-plan')).toHaveAttribute('aria-pressed', 'false');
+      // Planning opens on planning the day (v0.17.0); what happens today is the today page's, at /.
+      await expect(page.getByTestId('planner-view-plan')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('planner-view-backlog')).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByTestId('planner-view-today')).toHaveCount(0);
     }
   });
 
@@ -452,7 +453,8 @@ test.describe('planner', () => {
       }
 
       await expect(page.locator(`[data-testid="planner-rail-row"][data-list="today"][data-item="${target.itemId}"]`)).toHaveCount(1);
-      await expect(page.getByTestId('nav-planner-badge')).toBeVisible();
+      // The day's list below the walk has it too (v0.17.0; the nav's badge is the today page's now).
+      await expect(page.locator(`[data-testid="planner-today-row"][data-item="${target.itemId}"]`)).toHaveCount(1);
 
       card = await openItem(page, target.itemId);
       await expect(card).toHaveAttribute('data-day', 'Today');
@@ -598,9 +600,8 @@ test.describe('planner', () => {
       await card.locator('[data-testid="planner-day"][data-day="today"]').click();
       await said(page, `${ref(target)}: today`);
 
-      await page.getByTestId('planner-view-today').click();
-      // Today is /planner itself (rc7).
-      await expect(page).toHaveURL(/\/planner$/);
+      // The day's lists are below the walk (v0.17.0).
+      await open(page, '/planner');
 
       const board = await planner(page.request);
       const row = page.locator(`[data-testid="planner-today-row"][data-item="${target.itemId}"]`);
@@ -609,15 +610,14 @@ test.describe('planner', () => {
       const plannedToday = board.items.filter(i => i.day === 'Today' && !i.carriedOver);
       // What is worked on right now is above everything, and in neither list.
       await expect(page.getByTestId('planner-today-row')).toHaveCount(plannedToday.filter(i => !i.active).length);
-      await expect(page.locator('[data-testid="planner-stat"][data-stat="today"] .hp-stat-value')).toHaveText(String(plannedToday.length));
-      await expect(page.locator('[data-testid="planner-stat"][data-stat="leftover"] .hp-stat-value')).toHaveText(String(board.items.filter(i => i.day === 'Today' && i.carriedOver).length));
+      await expect(page.getByTestId('planner-today-count')).toHaveText(String(plannedToday.filter(i => !i.active).length));
+      await expect(page.getByTestId('planner-leftover-row')).toHaveCount(board.items.filter(i => i.day === 'Today' && i.carriedOver && !i.active).length);
 
       // A row reads by its title, which leads to the issue's details.
       const title = row.getByTestId('planner-row-title');
       await expect(title).toHaveText(target.title);
       await expect(title).toHaveAttribute('href', new RegExp(`detail=${encodeURIComponent(target.itemId)}`));
-      await expect(page.locator('[data-testid="planner-stat"][data-stat="away"] .hp-stat-value')).toHaveText(String(board.items.filter(i => i.day === 'NotToday').length));
-      await expect(page.locator('[data-testid="planner-stat"][data-stat="done"] .hp-stat-value')).toHaveText(String(board.closedToday.length));
+      await expect(page.getByTestId('planner-away-row')).toHaveCount(board.items.filter(i => i.day === 'NotToday').length);
 
       // Put away from the list, and brought back.
       await row.getByTestId('planner-today-away').click();
@@ -635,10 +635,13 @@ test.describe('planner', () => {
       await row.getByTestId('planner-today-close').click();
       await said(page, `${ref(target)}: closed as done`);
       await expect(row).toHaveCount(0);
-      await expect(page.locator(`[data-testid="planner-done-row"][data-item="${target.itemId}"]`)).toHaveCount(1);
 
       await expect.poll(async () => (await truth(page.request, ref(target))).state, { timeout: 30_000 }).toBe('closed');
       expect((await planner(page.request)).closedToday.map(ref)).toContain(ref(target));
+
+      // The today page counts it as done recently.
+      await open(page, '/');
+      await expect(page.locator(`[data-testid="today-row"][data-section="done"][data-reference="${ref(target)}"]`)).toHaveCount(1);
     });
 
     test('one issue is worked on at a time: started from today\'s list, shown at the top, switched, and stopped', async ({ page }) => {
@@ -648,20 +651,20 @@ test.describe('planner', () => {
       const second = await item(page.request, 'activeSecond');
       const hasActive = async (i: Item) => (await truth(page.request, ref(i))).labels.includes('active');
 
-      await open(page, '/planner?view=today');
+      await open(page, '/planner');
       const active = page.getByTestId('planner-active');
       await expect(active.getByTestId('planner-active-none')).toBeVisible();
 
-      // At the top: above the day's numbers and every list.
+      // At the top: above the day's lists.
       const top = async (testId: string) => (await page.getByTestId(testId).first().boundingBox())!.y;
-      expect(await top('planner-active')).toBeLessThan(await top('planner-stat'));
+      expect(await top('planner-active')).toBeLessThan(await top('planner-today'));
 
       const row = (i: Item) => page.locator(`[data-testid="planner-today-row"][data-item="${i.itemId}"]`);
       await expect(row(first).getByTestId('planner-today-start')).toBeEnabled();
       await row(first).getByTestId('planner-today-start').click();
       await said(page, `${ref(first)}: worked on now`);
       await expect(active).toHaveAttribute('data-item', first.itemId);
-      await expect(active.getByTestId('planner-row-title')).toHaveText(first.title);
+      await expect(active.getByTestId('planner-active-item')).toHaveText(first.title);
       await expect(row(first)).toHaveCount(0);
       await expect.poll(() => hasActive(first), { timeout: 30_000 }).toBe(true);
 
@@ -673,6 +676,11 @@ test.describe('planner', () => {
       await expect.poll(() => hasActive(first), { timeout: 30_000 }).toBe(false);
       expect(await hasActive(second)).toBe(true);
       expect((await planner(page.request)).items.filter(i => i.active).map(ref)).toEqual([ref(second)]);
+
+      // The today page says it at its top too.
+      await open(page, '/');
+      await expect(page.getByTestId('planner-active')).toHaveAttribute('data-item', second.itemId);
+      await open(page, '/planner');
 
       // Stopped: back in the day's list, still planned for today.
       await active.getByTestId('planner-active-stop').click();
@@ -699,7 +707,7 @@ test.describe('planner', () => {
       test.skip(LIVE, 'PRECONDITION: the stand-in seeds the long description');
 
       const target = await item(page.request, 'activeSecond');
-      await open(page, `/planner?view=today&detail=${encodeURIComponent(target.itemId)}`);
+      await open(page, `/?detail=${encodeURIComponent(target.itemId)}`);
 
       const description = page.getByTestId('planner-detail').getByTestId('planner-item-description');
       await expect(description).toContainText('Step 80');
@@ -730,7 +738,7 @@ test.describe('planner', () => {
       const older = await item(page.request, 'leftoverOlder');
       expect([yesterday.carriedOver, older.carriedOver]).toEqual([true, true]);
 
-      await open(page, '/planner?view=today');
+      await open(page, '/planner');
       const section = page.getByTestId('planner-leftover');
       await expect(section.getByTestId('planner-leftover-row')).toHaveCount(leftovers.length);
 
@@ -789,7 +797,7 @@ test.describe('planner', () => {
       expect(await item(page.request, 'later')).toMatchObject({ day: 'Later', plannedFor: daysFromNow(1) });
 
       // The today view lists it under the later days, and "today" brings it forward: label on, date off.
-      await open(page, '/planner?view=today');
+      await open(page, '/planner');
       const laterRow = page.locator(`[data-testid="planner-later-row"][data-item="${target.itemId}"]`);
       await expect(laterRow.getByTestId('planner-later-on')).not.toHaveText('--');
       await expect(page.locator(`[data-testid="planner-today-row"][data-item="${today.itemId}"]`)).toHaveCount(1);
@@ -924,7 +932,7 @@ test.describe('planner', () => {
       const item = (await opened.json()).item as Item;
       expect((await page.request.post(`${STANDIN}/github/control/repos/${repo}/issues/${item.number}/assign`, { data: { login: 'flou21' } })).ok()).toBeTruthy();
 
-      await open(page, `/planner?view=today&detail=${encodeURIComponent(item.itemId)}`);
+      await open(page, `/?detail=${encodeURIComponent(item.itemId)}`);
       const work = page.getByTestId('planner-detail').getByTestId('planner-work');
 
       // The plan arrives; the buttons are the issue's commands.
@@ -973,7 +981,7 @@ test.describe('planner', () => {
 
       const board = await planner(page.request, true);
       const epic = board.items.find(i => ref(i) === 'acme/planning#17')!;
-      await open(page, `/planner?view=today&detail=${encodeURIComponent(epic.itemId)}`);
+      await open(page, `/?detail=${encodeURIComponent(epic.itemId)}`);
       const card = page.getByTestId('planner-detail').getByTestId('planner-item');
       await expect(card).toHaveAttribute('data-reference', 'acme/planning#17');
 
@@ -981,10 +989,10 @@ test.describe('planner', () => {
       // does not hold goes to GitHub.
       const description = card.getByTestId('planner-item-description');
       const inside = description.locator('a', { hasText: 'acme/api#431' });
-      await expect(inside).toHaveAttribute('href', 'planner?view=today&detail=PVTI_acme_api_431');
+      await expect(inside).toHaveAttribute('href', './?detail=PVTI_acme_api_431');
       expect(await inside.getAttribute('target')).toBeNull();
-      await expect(description.locator('a', { hasText: '#21' })).toHaveAttribute('href', 'planner?view=today&detail=PVTI_acme_planning_21');
-      await expect(description.locator('a', { hasText: 'https://github.com/acme/api/issues/440' })).toHaveAttribute('href', 'planner?view=today&detail=PVTI_acme_api_440');
+      await expect(description.locator('a', { hasText: '#21' })).toHaveAttribute('href', './?detail=PVTI_acme_planning_21');
+      await expect(description.locator('a', { hasText: 'https://github.com/acme/api/issues/440' })).toHaveAttribute('href', './?detail=PVTI_acme_api_440');
       const outside = description.locator('a', { hasText: 'acme/unknown#5' });
       await expect(outside).toHaveAttribute('href', 'https://github.com/acme/unknown/issues/5');
       await expect(outside).toHaveAttribute('target', '_blank');
@@ -1132,49 +1140,59 @@ test.describe('planner', () => {
       await expect(claude.getByTestId('planner-execute-line')).toHaveText(`Execute github issue ${reference}`);
     });
 
-    test('the today view puts each issue at one stage, what needs the person first, and marks a merged one done', async ({ page }) => {
+    test('the today page puts each issue at one state, what needs the person first, and marks a merged one done', async ({ page }) => {
       test.skip(LIVE, 'PRECONDITION: the stand-in seeds a merged issue planned for today');
 
       const board = await planner(page.request, true);
       const merged = board.items.find(i => ref(i) === ITEMS.stagedDone);
       test.skip(!merged || merged.day !== 'Today', `PRECONDITION: the stand-in seeds ${ITEMS.stagedDone}, merged and planned for today`);
 
-      await open(page, '/planner');
-      const rows = page.getByTestId('planner-today-row');
+      await open(page, '/');
+      const rows = page.getByTestId('today-row');
       await expect(rows.first()).toBeVisible();
 
-      // Every row has exactly one stage, and the parts come in the person's order.
-      const order = ['you', 'agents', 'open'];
-      const groups = await rows.evaluateAll(els => els.map(e => e.querySelector('[data-testid="planner-stage"]')?.getAttribute('data-group') ?? 'none'));
-      expect(groups).not.toContain('none');
-      expect([...groups].sort((a, b) => order.indexOf(a) - order.indexOf(b))).toEqual(groups);
-      const headings = await page.getByTestId('planner-stage-group').evaluateAll(els => els.map(e => e.getAttribute('data-group')));
-      expect(headings).toEqual(order.filter(g => groups.includes(g)));
+      // Every row has one state, who is up and since when; the parts come in the person's order.
+      const order = ['needs-you', 'running', 'planned', 'done'];
+      await expect(page.getByTestId('today-section')).toHaveCount(4);
+      expect(await page.getByTestId('today-section').evaluateAll(els => els.map(e => e.getAttribute('data-section')))).toEqual(order);
+      for (const row of await rows.all()) {
+        await expect(row.getByTestId('today-state')).not.toBeEmpty();
+        await expect(row.getByTestId('today-turn')).not.toBeEmpty();
+        await expect(row.getByTestId('today-since')).not.toBeEmpty();
+      }
 
-      // Nobody works on a plain issue of the day: open, and Claude can be asked for a plan.
-      const plain = board.items.find(i => i.day === 'Today' && !i.carriedOver && !i.active && i.pullRequests.length === 0 && !i.labels.includes('agent'));
+      // Every issue of the day is on it once.
+      for (const i of board.items.filter(i => i.day === 'Today')) {
+        await expect(page.locator(`[data-testid="today-row"][data-reference="${ref(i)}"]`)).toHaveCount(1);
+      }
+
+      // Nobody works on a plain issue of the day: not started, and Claude can be asked for a plan.
+      const plain = board.items.find(i => i.day === 'Today' && !i.active && i.pullRequests.length === 0 && !i.labels.includes('agent') && !i.labels.includes(FAKE_LABEL));
       if (plain) {
-        const row = page.locator(`[data-testid="planner-today-row"][data-item="${plain.itemId}"]`);
+        const row = page.locator(`[data-testid="today-row"][data-item="${plain.itemId}"]`);
+        await expect(row).toHaveAttribute('data-section', 'planned');
         await expect(row).toHaveAttribute('data-stage', 'open');
-        await expect(row.getByTestId('planner-stage-words')).toHaveText('open');
+        await expect(row.getByTestId('today-state')).toHaveText('not started');
         if (board.triage) {
-          await expect(row.getByTestId('planner-stage-analyse')).toHaveText('analyse and plan');
+          await expect(row.getByTestId('today-action')).toHaveAttribute('data-action', 'analyse');
         }
       }
 
       // Merged with nothing deployed to follow: the person's, to mark done, with the pull request linked.
-      const row = page.locator(`[data-testid="planner-today-row"][data-item="${merged!.itemId}"]`);
+      const row = page.locator(`[data-testid="today-row"][data-item="${merged!.itemId}"]`);
+      await expect(row).toHaveAttribute('data-section', 'needs-you');
       await expect(row).toHaveAttribute('data-stage', 'can-be-done');
-      await expect(row.getByTestId('planner-stage')).toHaveAttribute('data-group', 'you');
-      await expect(row.getByTestId('planner-stage-link')).toHaveText('#271');
-      await expect(row.getByTestId('planner-today-close')).toHaveCount(0);
+      await expect(row).toHaveAttribute('data-turn', 'you');
+      await expect(row.getByTestId('today-state')).toHaveText('merged');
+      await expect(row.getByTestId('today-link')).toHaveText('#271');
 
       // The circuit first: the button is enabled once the page is live and knows the name.
-      await expect(row.getByTestId('planner-stage-done')).toBeEnabled({ timeout: 30_000 });
-      await row.getByTestId('planner-stage-done').click();
+      const done = row.getByTestId('today-action');
+      await expect(done).toHaveAttribute('data-action', 'mark-done');
+      await expect(done).toBeEnabled({ timeout: 30_000 });
+      await done.click();
       await said(page, `${ref(merged!)}: closed as done`);
-      await expect(row).toHaveCount(0);
-      await expect(page.locator(`[data-testid="planner-done-row"][data-item="${merged!.itemId}"]`)).toHaveCount(1);
+      await expect(row).toHaveAttribute('data-section', 'done', { timeout: 30_000 });
       await expect.poll(async () => (await truth(page.request, ref(merged!))).state, { timeout: 30_000 }).toBe('closed');
       await expect.poll(async () => (await truth(page.request, ref(merged!))).fields.Status, { timeout: 30_000 }).toBe('Done');
     });
@@ -1191,7 +1209,7 @@ test.describe('planner', () => {
       const posted = await page.request.post(`${STANDIN}/github/control/repos/${owner}/${repo}/issues/${target!.number}/comments`, { data: { body: 'A comment with a time.', login: 'somebody' } });
       expect(posted.ok()).toBeTruthy();
 
-      await open(page, `/planner?view=today&detail=${encodeURIComponent(target!.itemId)}`);
+      await open(page, `/?detail=${encodeURIComponent(target!.itemId)}`);
       const times = page.getByTestId('planner-comment-time');
       await expect(times.first()).toBeVisible({ timeout: 30_000 });
       // Written just now: today's, so the time alone.
@@ -1205,7 +1223,7 @@ test.describe('planner', () => {
       }
     });
 
-    test('the today view shows an issue in detail with every button, Claude is asked from there, and the line for Claude Code is copied', async ({ page }) => {
+    test('the day\'s plan shows an issue in detail with every button, Claude is asked from there, and the line for Claude Code is copied', async ({ page }) => {
       test.skip(LIVE, 'PRECONDITION: asking Claude on github.com is not part of the live tier');
 
       const board = await planner(page.request, true);
@@ -1213,7 +1231,7 @@ test.describe('planner', () => {
       const target = board.items.find(i => i.day === 'Today' && !i.carriedOver && !i.active && i.pullRequests.length === 0);
       test.skip(!target, 'PRECONDITION: nothing is planned for today on this board');
 
-      await open(page, '/planner?view=today');
+      await open(page, '/planner');
       const row = page.locator(`[data-testid="planner-today-row"][data-item="${target!.itemId}"]`);
 
       // The circuit first: a link followed before the page is interactive changes the address

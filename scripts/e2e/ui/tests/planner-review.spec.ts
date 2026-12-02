@@ -267,7 +267,7 @@ test.describe('weekly review', () => {
     const r = await ready(page.request);
     expect(first, 'R01 ran the review').toBeTruthy();
 
-    await open(page, '/');
+    await open(page, '/planner');
     const nav = page.getByTestId('nav-review');
     await expect(nav).toBeVisible();
     await expect(nav).toHaveAttribute('href', /planner\/review$/);
