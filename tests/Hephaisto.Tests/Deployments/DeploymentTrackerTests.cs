@@ -1,0 +1,201 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Hephaisto.Agent.Agents;
+using Hephaisto.Agent.CodeFix;
+using Hephaisto.Agent.Deployments;
+using Hephaisto.Agent.GitHub;
+using Hephaisto.Agent.Health;
+using Hephaisto.Agent.Investigations;
+using Hephaisto.Agent.Planner;
+using Hephaisto.Agent.Reviews;
+using Hephaisto.Tests.Eval;
+using Hephaisto.Tests.Investigations;
+using Hephaisto.Tests.Planner;
+using Hephaisto.Tests.TestData;
+
+namespace Hephaisto.Tests.Deployments;
+
+/// <summary>
+/// Following a merge into production (#322): the CI's stages, the merged pull request and its
+/// issue, the rollout from the metrics, and the two checks the coding agent is asked for.
+/// </summary>
+public class DeploymentTrackerTests
+{
+    private const string Sha = "f32dc1d9406a55ce2ec65a34cf55d6ab140d70c0";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void A_ci_event_is_refused_while_it_is_off_and_when_it_is_not_one()
+    {
+        var (tracker, _, options, _, _) = Parts();
+        options.Deployments.Enabled = false;
+
+        tracker.Receive(Event("build")).Should().Be("following deployments is off on this install");
+
+        options.Deployments.Enabled = true;
+        tracker.Receive(Event("build") with { Repository = "acme" }).Should().Be("repository must be owner/repo");
+        tracker.Receive(Event("build") with { Sha = "main" }).Should().Be("sha must be 7 to 64 hex digits");
+        tracker.Receive(Event("deployed")).Should().Be("stage must be build, failed or promoted");
+        tracker.Recent.Should().BeEmpty();
+
+        tracker.Receive(Event("build")).Should().BeNull();
+        tracker.Recent.Should().ContainSingle().Which.Should().Match<DeploymentView>(v => v.Repository == "acme/api" && v.State == "building" && v.Short == "f32dc1d");
+    }
+
+    [Fact]
+    public async Task A_merge_is_followed_to_its_issue_through_the_rollout_and_both_checks_and_the_closed_issue_stays_the_agents_work()
+    {
+        var (tracker, github, options, clock, planner) = Parts(pods: (3, 3));
+        options.Deployments.Services.Add(new GitHubDeploymentServiceOptions { Repository = "acme/api", SettleFor = TimeSpan.FromMinutes(45), Checks = ["the upload ran"] });
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Closes #431"));
+        github.Calls.Clear();
+
+        tracker.Receive(Event("build"));
+        tracker.Receive(Event("promoted") with { DeployCommit = "b89d945" });
+        await tracker.TickAsync(Ct);
+
+        var view = tracker.ForIssue("acme/api#431").Should().ContainSingle().Subject;
+        view.State.Should().Be("rolled out");
+        view.Pods.Should().Be("3 of 3");
+        view.PullRequests.Should().ContainSingle().Which.Number.Should().Be(433);
+        github.Calls.Should().StartWith($"commit pulls acme/api@{Sha}");
+        ActivityLines(github).Should().Contain(l => l.Contains("CI builds f32dc1d", StringComparison.Ordinal))
+            .And.Contain(l => l.Contains("CI promoted f32dc1d, deploy commit b89d945", StringComparison.Ordinal))
+            .And.Contain(l => l.Contains("rolled out: every pod of the image runs f32dc1d (3)", StringComparison.Ordinal));
+        AgentMessages(github).Should().BeEmpty("the startup check waits for the first minutes of logs");
+
+        clock.UtcNow += TimeSpan.FromMinutes(5);
+        await tracker.TickAsync(Ct);
+
+        var startup = AgentMessages(github).Should().ContainSingle().Subject;
+        startup.Should().StartWith("<!-- hephaisto:agent-message from=Hephaisto deployments relayed=false -->\nStartup check of the deployment of acme/api@f32dc1d");
+        startup.Should().Contain("`tr-svc-api`").And.Contain("Never kubectl").And.Contain("- the upload ran").And.NotContain("--remove-label");
+        github.Calls.Should().Contain("label acme/api#431 not verified").And.NotContain("label acme/api#431 agent", "a check is the agent's work without handing the issue over");
+        tracker.ForIssue("acme/api#431").Single().State.Should().Be("startup check asked");
+        tracker.Verifying("acme/api#431").Should().BeTrue();
+
+        clock.UtcNow += TimeSpan.FromMinutes(20);
+        await tracker.TickAsync(Ct);
+        AgentMessages(github).Should().ContainSingle("this service settles for 45 minutes, not the default 20");
+
+        clock.UtcNow += TimeSpan.FromMinutes(20);
+        await tracker.TickAsync(Ct);
+
+        var settled = AgentMessages(github).Should().HaveCount(2).And.Subject.Last();
+        settled.Should().Contain("Settled check of the deployment").And.Contain("--remove-label \"not verified\"");
+        ActivityLines(github).Should().Contain(l => l.Contains("startup check asked", StringComparison.Ordinal))
+            .And.Contain(l => l.Contains("settled check asked", StringComparison.Ordinal));
+        tracker.ForIssue("acme/api#431").Single().State.Should().Be("settled check asked");
+
+        // Without the agent label, and after the merge closed the issue: still the agent's work, so the runner can start a session for the check.
+        var board = new AgentBoard(new PlannerServiceTests.StaticOptions<GitHubOptions>(options), planner, Reviews(options), clock, tracker);
+        board.Work().Issues.Should().ContainSingle(i => i.Number == 431 && i.Check);
+        await planner.CloseAsync("PVTI_431", notPlanned: false, "flo", Ct);
+        board.Work().Issues.Should().ContainSingle(i => i.Number == 431);
+
+        clock.UtcNow += DeploymentTracker.VerifyingFor;
+        board.Work().Issues.Should().BeEmpty();
+
+        github.Calls.Clear();
+        await tracker.TickAsync(Ct);
+        github.Calls.Should().BeEmpty("a finished commit is not looked at again");
+    }
+
+    [Fact]
+    public async Task A_lost_promote_is_no_stuck_commit_and_a_rollout_that_never_comes_is_given_up_on()
+    {
+        var (tracker, github, options, clock, planner) = Parts(pods: (2, 5));
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Part of acme/api#431"));
+
+        tracker.Receive(Event("build"));
+        await tracker.TickAsync(Ct);
+        tracker.Recent.Single().Pods.Should().BeNull("without a promote the metrics are not read yet");
+
+        clock.UtcNow += options.Deployments.PromotedWithin;
+        await tracker.TickAsync(Ct);
+        tracker.Recent.Single().Should().Match<DeploymentView>(v => v.State == "rolling out" && v.Pods == "2 of 5");
+
+        clock.UtcNow += options.Deployments.GiveUpAfter;
+        await tracker.TickAsync(Ct);
+        tracker.Recent.Single().State.Should().Be("given up");
+        ActivityLines(github).Should().Contain(l => l.Contains("not rolled out 6 h after the first event (pods on f32dc1d: 2 of 5)", StringComparison.Ordinal));
+        AgentMessages(github).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_failed_build_is_written_on_the_issue_and_ends_the_following()
+    {
+        var (tracker, github, _, _, planner) = Parts();
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Closes acme/api#431"));
+
+        tracker.Receive(Event("build"));
+        tracker.Receive(Event("failed") with { Step = "build-image <b>", Url = "https://argo.example/workflows/argo/ci-api-x" });
+        await tracker.TickAsync(Ct);
+
+        tracker.Recent.Single().State.Should().Be("failed");
+        ActivityLines(github).Should().Contain(l => l.Contains("CI failed for f32dc1d, at build-image b (https://argo.example/workflows/argo/ci-api-x)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_service_slug_is_the_repository_name_without_cait_in_kebab_case_and_a_service_can_name_its_own()
+    {
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitCsvExporter").Should().Be("csv-exporter");
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitApiExport").Should().Be("api-export");
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitMatchingService").Should().Be("matching-service");
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/hephaisto").Should().Be("hephaisto");
+
+        var d = new GitHubDeploymentOptions { Services = [new() { Repository = "TrueRelevance/CaitWebsite3", Dashboard = "tr-svc-website-3" }] };
+        d.DashboardOf("TrueRelevance/CaitWebsite3").Should().Be("tr-svc-website-3");
+        d.DashboardOf("TrueRelevance/CaitCsvExporter").Should().Be("tr-svc-csv-exporter");
+        d.SettleForOf("TrueRelevance/CaitCsvExporter").Should().Be(d.SettleFor);
+    }
+
+    [Fact]
+    public void The_rollout_counts_running_containers_of_the_image_on_the_commit() =>
+        DeploymentTracker.RolloutQuery("caitcsvexporter", "f32dc1d[0-9a-f]*").Should().Be(
+            "count(kube_pod_container_info{image=~\".*/caitcsvexporter:f32dc1d[0-9a-f]*\"} * on(cluster,namespace,pod,container) group_left() (kube_pod_container_status_running == 1)) or vector(0)");
+
+    private static DeploymentEvent Event(string stage) => new("acme/api", Sha, stage, null, null);
+
+    private static GitHubOpenPullRequest Pull(int number, string body) => new(
+        number, $"PR_{number}", "the change", body, $"https://github.com/acme/api/pull/{number}", new GitHubAccount("flo", 2), false,
+        "main", "base", "feature", Sha, "acme/api", Given.Now.AddDays(-1), Given.Now, MergedAt: Given.Now.AddMinutes(-5));
+
+    private static List<string> AgentMessages(PlannerServiceTests.FakeGitHub github) =>
+        [.. github.Comments.Select(c => c.Comment.Body).Where(b => b.StartsWith(PlannerComment.AgentMessagePrefix, StringComparison.Ordinal))];
+
+    private static List<string> ActivityLines(PlannerServiceTests.FakeGitHub github) =>
+        [.. github.Comments.Select(c => c.Comment.Body).Where(b => b.StartsWith(PlannerActivity.Marker, StringComparison.Ordinal))
+            .SelectMany(b => b.Split('\n'))];
+
+    private static (DeploymentTracker Tracker, PlannerServiceTests.FakeGitHub GitHub, GitHubOptions Options, Given.FixedClock Clock, PlannerService Planner) Parts((int On, int All)? pods = null)
+    {
+        var (planner, github, clock, _, scopes, options) = PlannerServiceTests.Parts(true, [], triage: false, activity: true);
+        options.Agents.Enabled = true;
+        options.Agents.Logins.Add("Flou21");
+        options.Deployments.Enabled = true;
+
+        var (on, all) = pods ?? (0, 0);
+        var query = AIFunctionFactory.Create(
+            (string datasourceUid, string expr, string queryType, string endTime) =>
+                $$"""{"data":[{"metric":{},"value":[1,"{{(expr.Contains(":f32dc1d", StringComparison.Ordinal) ? on : all)}}"]}]}""",
+            HealthBoard.ToolName);
+        var environment = new EnvironmentCardOptions();
+        environment.DatasourceUids["prometheus"] = "mimir";
+
+        var tracker = new DeploymentTracker(
+            scopes, planner, new StubGrafanaTools(query), new PlannerServiceTests.StaticOptions<GitHubOptions>(options),
+            new PlannerServiceTests.StaticOptions<EnvironmentCardOptions>(environment), clock, NullLogger<DeploymentTracker>.Instance);
+
+        return (tracker, github, options, clock, planner);
+    }
+
+    private static PullRequestReviewRunner Reviews(GitHubOptions options) =>
+        new(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), new PlannerServiceTests.StaticOptions<GitHubOptions>(options),
+            new PlannerServiceTests.StaticOptions<CodeFixOptions>(new CodeFixOptions()), new RefusingCodeFixJobLauncher(), new TestClock(), NullLogger<PullRequestReviewRunner>.Instance);
+}

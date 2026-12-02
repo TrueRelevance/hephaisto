@@ -4,6 +4,7 @@
 @using Hephaisto.Agent.Planner
 @using Hephaisto.Core.Planning
 @inject PlannerService Service
+@inject Hephaisto.Agent.Deployments.DeploymentTracker DeploymentTracker
 @inject TriageRunner Triage
 @inject NavigationManager Nav
 @inject IJSRuntime Js
@@ -180,7 +181,7 @@ else
                     @if (shown is not null)
                     {
                         <PlannerItemCard @key="id" Entry="shown" Board="board" Open="@(entry is not null)" ClosedHow="@closed.How"
-                                         Parent="@ParentOf(shown)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+                                         Parent="@ParentOf(shown)" Deployments="DeploymentTracker.ForIssue(shown.Item.Reference)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="_showDescription" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(id, day, thenNext: day != PlannerDay.Undecided)"
@@ -1362,7 +1363,7 @@ else
                 <div class="hp-planner">
                     <div>
                         <PlannerItemCard @key="detailId" Entry="detailShown" Board="board" Open="@(detailEntry is not null)" ClosedHow="@closedHow"
-                                         Parent="@ParentOf(detailShown)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(detailShown.Item.Reference)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="true" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(detailId, day, thenNext: false)"

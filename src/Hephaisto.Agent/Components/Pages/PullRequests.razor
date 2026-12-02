@@ -1,6 +1,7 @@
 @page "/pullrequests"
 @using Hephaisto.Agent.Reviews
 @inject PullRequestReviewRunner Runner
+@inject Hephaisto.Agent.Deployments.DeploymentTracker Deployments
 @implements IDisposable
 
 @*
@@ -121,10 +122,67 @@ else
     }
 }
 
+@if (Deployments.Enabled)
+{
+    @* Following a merge into production (#322): every commit the CI told Hephaisto about, newest first. *@
+    <section class="hp-section" data-testid="pullrequests-deployments">
+        <h2>deployments <span class="hp-muted">@Deployments.Recent.Count</span></h2>
+        @if (Deployments.Recent.Count == 0)
+        {
+            <p class="hp-muted">No CI has said anything since the agent started. The CI posts to /webhooks/deployments.</p>
+        }
+        else
+        {
+            <table class="hp-table">
+                <thead><tr><th>commit</th><th>pull request</th><th>issue</th><th>state</th><th>pods on it</th><th>last</th></tr></thead>
+                <tbody>
+                    @foreach (var d in Deployments.Recent)
+                    {
+                        <tr data-testid="pullrequests-deployment" data-state="@d.State">
+                            <td class="mono">@($"{d.Repository}@{d.Short}")</td>
+                            <td>
+                                @foreach (var pr in d.PullRequests)
+                                {
+                                    if (Display.HttpUrl(pr.Url) is { } prUrl)
+                                    {
+                                        <a class="mono" href="@prUrl" target="_blank" rel="noopener noreferrer">@pr.Reference</a>
+                                    }
+                                    else
+                                    {
+                                        <span class="mono">@pr.Reference</span>
+                                    }
+                                }
+                            </td>
+                            <td class="mono">@(d.Issues.Count == 0 ? "—" : string.Join(", ", d.Issues))</td>
+                            <td>
+                                @d.State
+                                @if (d.Problem is not null)
+                                {
+                                    <span class="hp-muted" title="@d.Problem"> · @Display.Truncate(d.Problem, 80)</span>
+                                }
+                            </td>
+                            <td class="mono">@(d.Pods ?? "—")</td>
+                            <td class="mono">@(d.Steps.Count == 0 ? "—" : Display.Timestamp(d.Steps[^1].At))</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+}
+
 @code {
-    protected override void OnInitialized() => Runner.Changed += OnChanged;
+    protected override void OnInitialized()
+    {
+        Runner.Changed += OnChanged;
+        Deployments.Changed += OnChanged;
+    }
 
     private void OnChanged() => _ = InvokeAsync(StateHasChanged);
 
-    public void Dispose() => Runner.Changed -= OnChanged;
+    public void Dispose()
+    {
+        Runner.Changed -= OnChanged;
+        Deployments.Changed -= OnChanged;
+    }
 }

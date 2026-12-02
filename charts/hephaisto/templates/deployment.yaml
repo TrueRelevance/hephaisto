@@ -866,6 +866,51 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .deployments }}
+            {{- if .enabled }}
+            # Following a merge into production (#322): POST /webhooks/deployments from the CI.
+            - name: GitHub__Deployments__Enabled
+              value: "true"
+            - name: GitHub__Deployments__Image
+              value: {{ .image | default "{repo}" | quote }}
+            {{- with .datasourceUid }}
+            - name: GitHub__Deployments__DatasourceUid
+              value: {{ . | quote }}
+            {{- end }}
+            - name: GitHub__Deployments__CheckEvery
+              value: {{ .checkEvery | default "00:01:00" | quote }}
+            - name: GitHub__Deployments__PromotedWithin
+              value: {{ .promotedWithin | default "00:30:00" | quote }}
+            - name: GitHub__Deployments__Dashboard
+              value: {{ .dashboard | default "tr-svc-{service}" | quote }}
+            - name: GitHub__Deployments__StartupAfter
+              value: {{ .startupAfter | default "00:05:00" | quote }}
+            - name: GitHub__Deployments__SettleFor
+              value: {{ .settleFor | default "00:20:00" | quote }}
+            - name: GitHub__Deployments__VerifyLabel
+              value: {{ (hasKey . "verifyLabel") | ternary .verifyLabel "not verified" | quote }}
+            {{- range $i, $svc := .services }}
+            - name: GitHub__Deployments__Services__{{ $i }}__Repository
+              value: {{ $svc.repository | quote }}
+            {{- with $svc.dashboard }}
+            - name: GitHub__Deployments__Services__{{ $i }}__Dashboard
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $svc.settleFor }}
+            - name: GitHub__Deployments__Services__{{ $i }}__SettleFor
+              value: {{ . | quote }}
+            {{- end }}
+            {{- range $j, $c := $svc.checks }}
+            - name: GitHub__Deployments__Services__{{ $i }}__Checks__{{ $j }}
+              value: {{ $c | quote }}
+            {{- end }}
+            {{- end }}
+            - name: GitHub__Deployments__GiveUpAfter
+              value: {{ .giveUpAfter | default "06:00:00" | quote }}
+            - name: GitHub__Deployments__Verify
+              value: {{ (hasKey . "verify") | ternary .verify true | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .pullRequestReview }}
             {{- if .enabled }}
             # Pull request reviews (v0.16.0): a read-only coder Job per new head, one review posted.

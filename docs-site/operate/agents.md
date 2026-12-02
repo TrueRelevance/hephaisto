@@ -33,6 +33,9 @@ only from that account, like a review, and hands it to the session once. The MCP
 told an agent relayed it. A message is not a planner comment: a replan never takes it as a
 person's answer.
 
+After a merge, [deployments](./deployments) uses the same messages for the startup and settled
+checks of the new version - from *Hephaisto deployments*, also on an issue the merge closed.
+
 With `autoStart`, a person can also say in advance that an agent may take an issue: a **Ready**
 issue that carries `agent-ready` is handed over unasked, while fewer than `maxActive` issues are
 with an agent, highest priority first. The runner reports the start, and Hephaisto puts the

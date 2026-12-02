@@ -40,7 +40,11 @@ public sealed record AgentRunnerView(string Runner, string Login, DateTimeOffset
 
 /// <summary>An issue for an agent: on the board, open, and labelled.</summary>
 /// <param name="Auto">Handed over by <see cref="GitHubAgentOptions.AutoStart"/>, not by a person's click.</param>
-public sealed record AgentWorkItem(string ItemId, string Repository, int Number, string Title, string Url, string? Body, bool Auto);
+/// <param name="Check">
+/// Not handed over: its merge is in production and the agent is asked to check it (#322). A
+/// session the runner starts for it is told to check, read only, not to implement.
+/// </param>
+public sealed record AgentWorkItem(string ItemId, string Repository, int Number, string Title, string Url, string? Body, bool Auto, bool Check = false);
 
 /// <summary>What <c>GET /api/runner/work</c> answers.</summary>
 /// <param name="Reviewer">The account whose reviews the runner hands on: Hephaisto's.</param>
@@ -57,7 +61,8 @@ public sealed class AgentBoard(
     IOptionsMonitor<GitHubOptions> github,
     PlannerService planner,
     PullRequestReviewRunner reviews,
-    IClock clock)
+    IClock clock,
+    Deployments.DeploymentTracker? deployments = null)
 {
     private readonly ConcurrentDictionary<string, AgentRunnerView> runners = new(StringComparer.OrdinalIgnoreCase);
 
@@ -104,6 +109,16 @@ public sealed class AgentBoard(
 
         var open = kept.Entries.Select(e => e.Item).Where(i => i.Open).ToList();
         var handed = open.Where(i => Has(i, agents.Label)).Select(i => Item(i, auto: false)).ToList();
+
+        // An issue whose deployment Hephaisto asked the agent to check (#322) is its work for a
+        // while, labelled or not, and closed by the merge or not: the runner starts a session
+        // for the check where there is none. Hephaisto does not hand it over by the label.
+        if (deployments is not null)
+        {
+            handed.AddRange(board.Items
+                .Where(i => (!i.Open || !Has(i, agents.Label)) && deployments.Verifying(i.Reference))
+                .Select(i => Item(i, auto: false) with { Check = true }));
+        }
 
         if (agents.AutoStart.Enabled)
         {

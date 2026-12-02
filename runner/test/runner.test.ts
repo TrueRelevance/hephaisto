@@ -99,6 +99,14 @@ test('the prompts name the issue, the closing keyword, the reviewer and what not
   assert.match(m, /a person takes over/);
 });
 
+test('a deployment check starts a read-only session that implements nothing', () => {
+  const p = startPrompt({ ...item('acme/api', 3), check: true }, 'tr-agent-dev', [{ id: 1, from: 'Hephaisto deployments', relayed: false, text: 'Startup check of acme/api@f32dc1d', url: 'https://x' }]);
+  assert.match(p, /merged and running in production/);
+  assert.match(p, /change no code, open no pull request/);
+  assert.match(p, /Startup check of acme\/api@f32dc1d/);
+  assert.doesNotMatch(p, /Closes acme\/api#3/);
+});
+
 test('an epic is followed through pull requests in other repositories, which must name it in full', () => {
   const prs = [
     pr(403, 'OPEN', 'Part of TrueRelevance/planning#187', '2026-12-01T09:00:00Z', 'TrueRelevance/Cait'),

@@ -7,7 +7,9 @@ Every `intervalSeconds` it
 
 1. asks Hephaisto which issues an agent should work on (`GET /api/runner/work`): the open board
    issues carrying the agents' label (`agent`), which the planner's **hand to an agent** puts on -
-   and, with `github.agents.autoStart`, Ready issues labelled `agent-ready`;
+   and, with `github.agents.autoStart`, Ready issues labelled `agent-ready`; and, with
+   `github.deployments`, an issue whose merge is in production and is to be checked (`check: true`,
+   open or closed): a session started for one is told to check it read only, not to implement;
 2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto-agents` for each issue
    that has none, in the repository's checkout - one agent per repository at a time;
 3. hands each session the messages sent to its agent from the planner (comments of Hephaisto's

@@ -1025,6 +1025,15 @@ public sealed class PlannerServiceTests
                 GitHubOutcome.Ok, [.. Comments.Where(c => c.Repository == repository && c.Number == number).Select(c => c.Comment)]));
         }
 
+        /// <summary>What <c>commits/{sha}/pulls</c> answers (#322), for every commit.</summary>
+        public List<GitHubOpenPullRequest> CommitPulls { get; } = [];
+
+        public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListPullRequestsOfCommitAsync(string repository, string sha, CancellationToken ct)
+        {
+            Calls.Add($"commit pulls {repository}@{sha}");
+            return Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Ok, [.. CommitPulls]));
+        }
+
         public Task<GitHubResult<GitHubComment>> CreateCommentAsync(string repository, int number, string body, CancellationToken ct)
         {
             OnWrite?.Invoke();

@@ -199,6 +199,37 @@
             </span>
         </dd>
 
+        @if (Deployments is { Count: > 0 })
+        {
+            @* Following a merge into production (#322): what the CI said, the rollout, the verification. *@
+            <dt>deployments</dt>
+            <dd data-testid="planner-item-deployments">
+                @foreach (var d in Deployments.Take(3))
+                {
+                    <span class="hp-planner-ids" data-testid="planner-item-deployment" data-state="@d.State">
+                        <span class="mono">@($"{d.Repository}@{d.Short}")</span>
+                        <span>@d.State</span>
+                        @if (d.Pods is not null && d.RolledOutAt is null)
+                        {
+                            <span class="hp-muted">pods on it: @d.Pods</span>
+                        }
+                        @if (d.Steps.LastOrDefault(s => s.Url is not null)?.Url is { } run && Display.HttpUrl(run) is { } runUrl)
+                        {
+                            <a href="@runUrl" target="_blank" rel="noopener">CI run</a>
+                        }
+                        @if (d.Problem is not null)
+                        {
+                            <span class="hp-muted" title="@d.Problem">@Display.Truncate(d.Problem, 80)</span>
+                        }
+                        @if (d.Steps.Count > 0)
+                        {
+                            <span class="hp-muted">@Display.Ago(d.Steps[^1].At, Now)</span>
+                        }
+                    </span>
+                }
+            </dd>
+        }
+
         <dt>sub-issues</dt>
         <dd>
             @if (Item.SubIssues == 0)
@@ -364,6 +395,10 @@
 @code {
     [Parameter, EditorRequired]
     public PlannerEntry Entry { get; set; } = null!;
+
+    /// <summary>The deployments of the issue's merged pull requests (#322), newest first; null or empty shows nothing.</summary>
+    [Parameter]
+    public IReadOnlyList<Hephaisto.Agent.Deployments.DeploymentView>? Deployments { get; set; }
 
     [Parameter, EditorRequired]
     public Board Board { get; set; } = null!;

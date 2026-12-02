@@ -56,6 +56,16 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   agent with this*) posts what is written in the comment box as a comment with the agent-message
   marker; the runner hands it to the issue's session once - in its first message, or when its
   turn is over - before any review. MCP: `message_planner_agent`, approver role, marked as relayed.
+- **Following a merge into production** (rc4, `github.deployments`, [#322](https://github.com/TrueRelevance/hephaisto/issues/322);
+  [Following a merge into production](https://docs.hephaisto.dev/operate/deployments)). A CI posts
+  `build`, `failed` or `promoted` for a commit to `POST /webhooks/deployments` on the webhook port;
+  Hephaisto finds the merged pull request and its board issue, writes each stage on the issue's
+  activity comment, sees the rollout in `kube_pod_container_info` (every running container of the
+  image on the commit, all clusters), and then asks the coding agent for two read-only checks
+  from the service's `tr-svc-*` dashboard and Loki: a startup check after `startupAfter`, a settled
+  check after the service's `settleFor`. The issue carries `not verified` until the settled check
+  found that it works. Shown on `/pullrequests` and the planner card. `networkPolicy.webhookFromNamespaces`
+  lets a CI's namespace reach the webhook port only. In memory; no incident is opened yet.
 
 ## v0.15.0 — unreleased
 

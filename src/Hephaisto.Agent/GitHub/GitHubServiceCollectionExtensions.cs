@@ -58,6 +58,9 @@ public static class GitHubServiceCollectionExtensions
         // Coding agents on a developer machine (v0.16.0), registered always: the runner's door
         // answers 404 and the page says "off" while they are off.
         services.TryAddSingleton<Agents.AgentBoard>();
+
+        // Following a merge into production (#322), registered always: the webhook answers 404 while it is off.
+        services.TryAddSingleton<Deployments.DeploymentTracker>();
         services.TryAddSingleton<Agents.RunnerIdentity>();
         services.AddHttpClient(Agents.RunnerIdentity.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
             .ConfigurePrimaryHttpMessageHandler(sp => PrimaryHandler(sp.GetRequiredService<IOptions<GitHubOptions>>().Value));
@@ -93,6 +96,9 @@ public static class GitHubServiceCollectionExtensions
 
         // The pull request reviewer (v0.16.0). Asks nothing while it is off.
         services.AddHostedService(sp => sp.GetRequiredService<Reviews.PullRequestReviewRunner>());
+
+        // The deployments it follows (#322). Reads nothing while it follows none.
+        services.AddHostedService(sp => sp.GetRequiredService<Deployments.DeploymentTracker>());
 
         return services;
     }

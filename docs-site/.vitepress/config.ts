@@ -111,6 +111,7 @@ export default defineConfig({
                     { text: 'The health page', link: '/operate/health' },
                     { text: 'Pull request reviews', link: '/operate/pull-request-reviews' },
                     { text: 'Coding agents', link: '/operate/agents' },
+                    { text: 'Following a merge into production', link: '/operate/deployments' },
                 ],
             },
             {

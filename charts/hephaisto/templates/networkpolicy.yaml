@@ -78,6 +78,21 @@ spec:
         - protocol: TCP
           port: 5432
 
+    {{- with .Values.networkPolicy.webhookFromNamespaces }}
+    # Other senders of the webhooks (#322): a CI's namespace posting /webhooks/deployments. To
+    # the webhook port only, when it is split - the console stays out of their reach - and with
+    # the webhook token as the credential on top.
+    - from:
+        {{- range . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.webhookPort | default 8080 }}
+    {{- end }}
+
     {{- with include "hephaisto.teamsActionsPort" . }}
     # The Teams bot's buttons (#124). From ANYWHERE, and that is deliberate: Microsoft's Bot
     # Connector reaches this through whatever ingress you point the bot at, from addresses that

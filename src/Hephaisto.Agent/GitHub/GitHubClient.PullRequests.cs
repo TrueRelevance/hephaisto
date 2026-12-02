@@ -76,6 +76,15 @@ public sealed partial class GitHubClient
             (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
             ct);
 
+    public Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListPullRequestsOfCommitAsync(string repository, string sha, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<GitHubOpenPullRequest>>(
+            HttpMethod.Get,
+            $"repos/{repository}/commits/{Uri.EscapeDataString(sha)}/pulls?per_page=10",
+            null,
+            null,
+            (json, _) => [.. json.EnumerateArray().Select(OpenPullRequest)],
+            ct);
+
     /// <summary>Ten pages of a hundred: GitHub's search answers a thousand results at most.</summary>
     public const int MaxSearchPages = 10;
 

@@ -59,6 +59,8 @@ export interface WorkItem {
   url: string;
   body: string | null;
   auto: boolean;
+  /** Not handed over: its merge is in production and the agent is asked to check it (#322). */
+  check?: boolean;
 }
 
 export interface Work {
@@ -306,6 +308,18 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
 export function startPrompt(item: WorkItem, reviewer: string | null, messages: AgentMessage[] = []): string {
   const ref = `${item.repository}#${item.number}`;
   const asked = messages.length === 0 ? [] : ['', 'What you are asked, from Hephaisto\'s planner - it comes before the issue\'s own text where they differ:', '', ...quoteMessages(messages)];
+  if (item.check) {
+    // A deployment check (#322): the change is merged and in production. Nothing to implement.
+    return [
+      `The change for GitHub issue ${ref} (${item.url}) is merged and running in production. Hephaisto asks you to check it.`,
+      '',
+      `Read the issue and its pull request first: gh issue view ${item.number} -R ${item.repository} --comments`,
+      '',
+      'This is a read-only check: change no code, open no pull request, and never kubectl, write, restart or scale anything in production.',
+      'Do what the message below asks, and answer on the issue. Later checks of the same deployment come here too.',
+      ...asked,
+    ].join('\n').trimEnd();
+  }
   return [
     `Work on GitHub issue ${ref}: ${item.url}`,
     '',

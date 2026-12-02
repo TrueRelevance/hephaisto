@@ -1030,6 +1030,46 @@ github:
       label: agent-ready
       maxActive: 2
 
+  # Following a merge into production (#322, v0.16.0-rc4). The CI posts what it did with a
+  # commit to POST /webhooks/deployments on the webhook port, with the webhook token:
+  #   {"repository":"owner/repo","sha":"<commit>","stage":"build|failed|promoted","url":"<run>",
+  #    "at":"<time>","step":"<failed step>","deployCommit":"<deploy repo commit>"}
+  # Hephaisto finds the merged pull request of the commit and the board issue it is for, writes
+  # every stage on the issue's activity comment, and reads the rollout from the metrics: every
+  # running container of `image` (with `{repo}` the repository's name in lower case) on the
+  # commit's tag, in every cluster the Prometheus datasource sees. A lost `promoted` is no stuck
+  # commit: after promotedWithin the metrics are read anyway.
+  #
+  # verify: after the rollout the coding agent (agents above; the runner starts a session for it
+  # on the developer machine) gets two read-only checks as messages on the issue - a startup
+  # check after startupAfter (restarts, OOM, readiness, the first minutes of logs) and a settled
+  # check after the service's settleFor (its metrics before and after, what the change should
+  # move, errors, alerts). Both start from the service's dashboard - `dashboard`, `{service}` is
+  # the repository's name without `Cait` in kebab case: CaitCsvExporter -> tr-svc-csv-exporter -
+  # and each leaves an evidence comment on the issue. The issue carries verifyLabel until the
+  # settled check found that it works. services: per repository, a dashboard of another name, a
+  # settle time of its own (an exporter: one upload cycle), checks of its own.
+  #
+  # In memory: a restart forgets the commits it followed. The NetworkPolicy must let the CI's
+  # namespace reach the webhook port (networkPolicy.webhookFromNamespaces).
+  deployments:
+    enabled: false
+    image: "{repo}"
+    dashboard: "tr-svc-{service}"
+    datasourceUid: ""
+    checkEvery: "00:01:00"
+    promotedWithin: "00:30:00"
+    startupAfter: "00:05:00"
+    settleFor: "00:20:00"
+    giveUpAfter: "06:00:00"
+    verify: true
+    verifyLabel: not verified
+    services: []
+    # - repository: TrueRelevance/CaitCsvExporter
+    #   settleFor: "00:45:00"
+    #   checks:
+    #     - the prex upload after the rollout finished, and its row count is near the one before
+
   # The planner (v0.15.0) - OFF by default
   # ---------------------------------------------------------------------------------------
   # /planner in the console: the open issues of ONE project of an organisation, walked through
@@ -1366,6 +1406,11 @@ networkPolicy:
   # fails and the pod is killed in a loop by its own protection. If that happens, prefer the
   # node CIDR over 0.0.0.0/0.
   extraIngressCIDRs: []
+
+  # Namespaces besides the observability one that may reach the WEBHOOK port, and only that
+  # port when webhookPort is set: a CI posting /webhooks/deployments (#322), e.g. [argo]. The
+  # webhook token (secrets.webhookToken) is still required of them.
+  webhookFromNamespaces: []
 
   # ---------------------------------------------------------------------------------------
   # Egress - OFF by default, and the default is load-bearing

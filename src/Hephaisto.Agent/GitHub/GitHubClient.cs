@@ -297,6 +297,13 @@ public interface IGitHubClient
     Task<GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>> SearchFinishedPullRequestsAsync(string owner, DateTimeOffset since, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubFoundPullRequest>>(GitHubOutcome.Rejected, null, "this client does not search closed pull requests"));
 
+    /// <summary>
+    /// The pull requests a commit belongs to (#322): for a merge commit on the default branch, the
+    /// one that was merged. GitHub's <c>commits/{sha}/pulls</c>, one page.
+    /// </summary>
+    Task<GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>> ListPullRequestsOfCommitAsync(string repository, string sha, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubOpenPullRequest>>(GitHubOutcome.Rejected, null, "this client does not read a commit's pull requests"));
+
     /// <summary>The reviews of one pull request, oldest first, one page of <see cref="GitHubClient.PageSize"/>.</summary>
     Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReview>>(GitHubOutcome.Rejected, null, "this client does not read reviews"));

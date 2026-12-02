@@ -65,6 +65,9 @@ public sealed partial class GitHubOptions
     /// <summary>Coding agents on a developer machine (v0.16.0), started by a runner there.</summary>
     public GitHubAgentOptions Agents { get; set; } = new();
 
+    /// <summary>Following a merge into production (#322): the CI's stages, the rollout, a verification.</summary>
+    public GitHubDeploymentOptions Deployments { get; set; } = new();
+
     /// <summary>The approvers as numbers. Only meaningful once <see cref="Problems"/> is empty.</summary>
     public IReadOnlySet<long> ApproverIds() =>
         Approvers

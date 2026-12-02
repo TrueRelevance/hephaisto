@@ -136,6 +136,7 @@ public static class HephaistoWebExtensions
         // Map* method having to return one.
         var webhooks = app.MapGroup(string.Empty);
         webhooks.MapAlertmanagerEndpoints();
+        Deployments.DeploymentEndpoints.MapDeploymentEndpoints(webhooks);
 
         var console = app.MapGroup(string.Empty);
         console.MapIncidentEndpoints();

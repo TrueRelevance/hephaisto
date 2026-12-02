@@ -81,7 +81,10 @@ public sealed class GitHubClientTests
         // The one exception (v0.16.0-rc3): the pull request reviewer keeps its own ready label
         // (GitHub:PullRequestReview:ReadyLabel) on pull requests, the label only - owner's decision
         // of 2026-12-01, so that what is ready for a person shows on GitHub and in gh-dash.
-        callers.Should().BeEquivalentTo("PlannerService.cs", "PullRequestReviewRunner.cs");
+        // And the second (v0.16.0-rc4, #322): the deployment tracker puts `not verified`
+        // (GitHub:Deployments:VerifyLabel) on an issue whose merge was rolled out - the label only,
+        // the owner's design of 2026-12-02: the issue shows as not verified until its settled check.
+        callers.Should().BeEquivalentTo("PlannerService.cs", "PullRequestReviewRunner.cs", "DeploymentTracker.cs");
     }
 
     // --- pull request reviews (v0.16.0) ------------------------------------------------------
