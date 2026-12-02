@@ -77,6 +77,8 @@ test.describe('the design language', () => {
     // #312: the weekly review - its run line, the four tabs with the chosen one washed, the bar
     // that closes what was agreed, an open, a decided and an archived card with its evidence.
     ['review', 'Weekly review'],
+    // v0.17.0: the four tabs, the today page's bar and its rows in every turn, and a done row.
+    ['today', 'Today page and tabs'],
   ] as const;
 
   /**

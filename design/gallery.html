@@ -1469,6 +1469,71 @@ The receipt is white at night.</textarea>
       </section>
     </section>
 
+    <section class="g-sec">
+      <h2>Today page and tabs</h2>
+      <p class="g-note">
+        v0.17.0. The four tabs, the rest behind <em>more</em>, and the today page's rows: one state
+        word washed by whose turn it is, the turn as a glyph and a word, since when, one action. A
+        turn is never colour alone: <code>!</code> you, <code>&gt;</code> agent, <code>?</code> Claude,
+        <code>~</code> Hephaisto, <code>=</code> CI, <code>&lt;</code> author, <code>-</code> nobody.
+        A done row is quieter. The same rows are the agents &amp; PRs page.
+      </p>
+      <nav style="display:flex;align-items:center;gap:1rem;margin-bottom:.8rem">
+        <ul class="hp-navlinks hp-tabs">
+          <li><a href="#" class="active">today <span class="hp-nav-badge">2</span></a></li>
+          <li><a href="#">planning <span class="hp-nav-badge">3</span></a></li>
+          <li><a href="#">agents &amp; PRs</a></li>
+          <li><a href="#">incidents</a></li>
+        </ul>
+        <details class="hp-navmore"><summary>more</summary></details>
+      </nav>
+      <div class="hp-filters hp-today-bar">
+        <a class="hp-today-count" href="#">needs you<span class="hp-count">2</span></a>
+        <a class="hp-today-count" href="#">running now<span class="hp-count">2</span></a>
+        <a class="hp-today-count" href="#">planned today, not started<span class="hp-count">1</span></a>
+        <a class="hp-today-count" href="#">done recently<span class="hp-count">1</span></a>
+        <span class="hp-filter-status"><span class="hp-today-live">live &middot; board read 14:05</span></span>
+      </div>
+      <div class="hp-tlist">
+        <article class="hp-trow">
+          <div class="hp-trow-state"><span class="hp-tstate turn-you">ready for review</span><span class="hp-turn"><span class="glyph">!</span> you</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Retry the invoice webhook with backoff</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/api#461</span><span class="hp-chip">issue</span><a href="#">#463</a></span><span class="hp-trow-detail hp-muted">Hephaisto's review found nothing blocking, round 2 of 5</span></div>
+          <div class="hp-trow-since">since 13:40</div>
+          <div class="hp-trow-act"><a class="hp-linkbutton hp-submit" href="#">review #463</a></div>
+        </article>
+        <article class="hp-trow">
+          <div class="hp-trow-state"><span class="hp-tstate turn-you">waiting for you</span><span class="hp-turn"><span class="glyph">!</span> you</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Refund webhook is retried after a 200</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/billing#88</span><span class="hp-chip">agent session</span></span><span class="hp-trow-detail hp-muted">its turn ended without a pull request: it may ask something</span></div>
+          <div class="hp-trow-since">since 13:52</div>
+          <div class="hp-trow-act"><a class="hp-linkbutton hp-submit" href="#">answer the agent</a></div>
+        </article>
+        <article class="hp-trow">
+          <div class="hp-trow-state"><span class="hp-tstate turn-agent">implementing</span><span class="hp-turn"><span class="glyph">&gt;</span> agent</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Fill the store by replaying every active account</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/planning#21</span><span class="hp-chip">issue</span></span><span class="hp-trow-detail hp-muted">the agent implements it (running)</span></div>
+          <div class="hp-trow-since">since 13:31</div>
+          <div class="hp-trow-act"><a class="hp-planner-details" href="#">details</a></div>
+        </article>
+        <article class="hp-trow">
+          <div class="hp-trow-state"><span class="hp-tstate turn-hephaisto">rolled out</span><span class="hp-turn"><span class="glyph">~</span> Hephaisto</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Checkout button hides behind the cookie banner</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/web#262</span><span class="hp-chip">issue</span></span><span class="hp-trow-detail hp-muted">commit 4f2a9c1 &middot; startup check due 14:12 (in 7 min)</span></div>
+          <div class="hp-trow-since">since 14:02</div>
+          <div class="hp-trow-act"><a class="hp-linkbutton" href="#">open CI</a></div>
+        </article>
+        <article class="hp-trow">
+          <div class="hp-trow-state"><span class="hp-tstate turn-nobody">not started</span><span class="hp-turn"><span class="glyph">-</span> nobody</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Rotate the export signing key</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/api#452</span><span class="hp-chip">issue</span><span class="hp-chip">from an earlier day</span></span><span class="hp-trow-detail hp-muted">open: nobody works on it</span></div>
+          <div class="hp-trow-since"><span class="hp-faint">from an earlier day</span></div>
+          <div class="hp-trow-act"><button type="button" class="hp-submit">analyse and plan</button></div>
+        </article>
+        <article class="hp-trow is-done">
+          <div class="hp-trow-state"><span class="hp-tstate turn-nobody">closed</span><span class="hp-turn"><span class="glyph">-</span> nobody</span></div>
+          <div class="hp-trow-main"><a class="hp-trow-title" href="#">Footer shows last year's copyright</a><span class="hp-trow-ref hp-planner-ids"><span class="mono">acme/web#270</span><span class="hp-chip">issue</span></span></div>
+          <div class="hp-trow-since">at 11:38</div>
+          <div class="hp-trow-act"><a class="hp-linkbutton" href="#">details</a></div>
+        </article>
+      </div>
+    </section>
+
 </main>
 </div>
 </body>
