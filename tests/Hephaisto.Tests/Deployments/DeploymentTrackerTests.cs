@@ -9,6 +9,7 @@ using Hephaisto.Agent.Health;
 using Hephaisto.Agent.Investigations;
 using Hephaisto.Agent.Planner;
 using Hephaisto.Agent.Reviews;
+using Hephaisto.Core.Planning;
 using Hephaisto.Tests.Eval;
 using Hephaisto.Tests.Investigations;
 using Hephaisto.Tests.Planner;
@@ -105,6 +106,57 @@ public class DeploymentTrackerTests
     }
 
     [Fact]
+    public async Task A_merge_is_on_its_way_into_production_until_the_settled_check_took_the_label_off_and_meanwhile_is_no_decision_nor_finished_work()
+    {
+        var (tracker, github, options, clock, planner) = Parts(pods: (1, 3));
+        options.Agents.Enabled = true;
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Part of acme/api#431"));
+        BoardItem Issue() => planner.BoardItem("PVTI_431")!;
+
+        tracker.Receive(Event("build"));
+        await tracker.TickAsync(Ct);
+        tracker.Deploying(Issue()).Should().BeTrue("CI builds it: the merge is the deployment's");
+
+        // While it is followed the merge is no "merged, still open" decision, and closing does not archive the agent's session.
+        var board = new AgentBoard(new PlannerServiceTests.StaticOptions<GitHubOptions>(options), planner, Reviews(options), clock, tracker);
+        var rules = new PlannerRules([], TimeSpan.FromDays(5), Deploying: tracker.Deploying);
+        PlannerQueue.Build(planner.Kept!.Board!, rules, clock.UtcNow).Single(e => e.Item.Number == 431).Reason.Should().NotBe(PlannerReason.MergedStillOpen);
+        PlannerQueue.Build(planner.Kept!.Board!, rules with { Deploying = null }, clock.UtcNow).Single(e => e.Item.Number == 431).Reason.Should().Be(PlannerReason.MergedStillOpen);
+        await planner.CloseAsync("PVTI_431", notPlanned: false, "flo", Ct);
+        board.Work().Finished.Should().NotContain("acme/api#431", "its merge is still followed: the agent keeps its session");
+
+        // Settled check asked; the label it takes off when the change works is what ends it.
+        var item = Issue() with { Labels = [new BoardLabel("not verified", clock.UtcNow)] };
+        tracker.AllFollowed().Single().StartupAskedAt = clock.UtcNow;
+        tracker.AllFollowed().Single().SettledAskedAt = clock.UtcNow;
+        tracker.AllFollowed().Single().FinishedAt = clock.UtcNow;
+        tracker.Deploying(item).Should().BeTrue("the settled check has not said works");
+        tracker.Deploying(item with { Labels = [] }).Should().BeFalse("the settled check took the label off");
+    }
+
+    [Fact]
+    public async Task A_repository_whose_image_runs_nowhere_is_not_followed_and_a_build_said_again_is_nothing_new()
+    {
+        var (tracker, github, _, _, planner) = Parts(image: 0);
+        await planner.ReadAsync(false, Ct);
+        github.CommitPulls.Add(Pull(433, "Part of acme/api#431"));
+
+        // A build said three times, as dev-context's CI did on 2026-12-02: one step.
+        tracker.Receive(Event("build")).Should().BeNull();
+        tracker.Receive(Event("build")).Should().BeNull();
+        tracker.Receive(Event("build")).Should().BeNull();
+        tracker.Recent.Should().ContainSingle().Which.Steps.Should().ContainSingle();
+
+        // Its image runs nowhere: no deployed service, no longer followed, and its next events are taken quietly.
+        await tracker.TickAsync(Ct);
+        tracker.Recent.Should().BeEmpty();
+        tracker.Receive(Event("promoted")).Should().BeNull("the CI is not refused");
+        tracker.Recent.Should().BeEmpty();
+        ActivityLines(github).Should().BeEmpty("nothing is written on an issue for it");
+    }
+
+    [Fact]
     public async Task A_lost_promote_is_no_stuck_commit_and_a_rollout_that_never_comes_is_given_up_on()
     {
         var (tracker, github, options, clock, planner) = Parts(pods: (2, 5));
@@ -175,7 +227,7 @@ public class DeploymentTrackerTests
         [.. github.Comments.Select(c => c.Comment.Body).Where(b => b.StartsWith(PlannerActivity.Marker, StringComparison.Ordinal))
             .SelectMany(b => b.Split('\n'))];
 
-    private static (DeploymentTracker Tracker, PlannerServiceTests.FakeGitHub GitHub, GitHubOptions Options, Given.FixedClock Clock, PlannerService Planner) Parts((int On, int All)? pods = null)
+    private static (DeploymentTracker Tracker, PlannerServiceTests.FakeGitHub GitHub, GitHubOptions Options, Given.FixedClock Clock, PlannerService Planner) Parts((int On, int All)? pods = null, int image = 1)
     {
         var (planner, github, clock, _, scopes, options) = PlannerServiceTests.Parts(true, [], triage: false, activity: true);
         options.Agents.Enabled = true;
@@ -185,7 +237,7 @@ public class DeploymentTrackerTests
         var (on, all) = pods ?? (0, 0);
         var query = AIFunctionFactory.Create(
             (string datasourceUid, string expr, string queryType, string endTime) =>
-                $$"""{"data":[{"metric":{},"value":[1,"{{(expr.Contains(":f32dc1d", StringComparison.Ordinal) ? on : all)}}"]}]}""",
+                $$"""{"data":[{"metric":{},"value":[1,"{{(!expr.Contains("status_running", StringComparison.Ordinal) ? image : expr.Contains(":f32dc1d", StringComparison.Ordinal) ? on : all)}}"]}]}""",
             HealthBoard.ToolName);
         var environment = new EnvironmentCardOptions();
         environment.DatasourceUids["prometheus"] = "mimir";

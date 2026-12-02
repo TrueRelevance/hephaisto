@@ -6,6 +6,18 @@ With `github.deployments` on ([#322](https://github.com/TrueRelevance/hephaisto/
 Hephaisto follows the commit from the CI to the running pods and then has the coding agent on
 the developer machine check the new version.
 
+**A merge is not done** (v0.16.0-rc8). An agent's pull request says `Part of owner/repo#n`, so the
+issue stays open through the rollout. Meanwhile its merge is no *merged, still open* decision on
+the planner, and the agent that made the change keeps its session (closing or moving the issue to
+Done archives it only after the checks). When the settled check passed - it said *works* and took
+`not verified` off - the today view shows *can be marked done*, and a person's *mark done* closes
+the issue with Status Done. Hephaisto does not close it itself.
+
+**Only deployed services.** A repository is followed when it is named in `services` or its image
+(`image`) has a container anywhere the metrics see; asked once an hour. Another repository's CI
+events - dev-context, a docs repository - are answered and dropped. A `build` said again for a
+commit already followed adds nothing.
+
 ```
 CI         build  ->  POST /webhooks/deployments {stage: build}
            promote -> POST /webhooks/deployments {stage: promoted | failed}

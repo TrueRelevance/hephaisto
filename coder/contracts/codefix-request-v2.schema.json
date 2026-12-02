@@ -45,7 +45,7 @@
       "required": ["source", "repository", "number", "url", "title", "type", "author", "body", "comments"],
       "properties": {
         "source": { "enum": ["github"] },
-        "repository": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$", "maxLength": 200, "description": "owner/repo of the issue, as the install lists it: Hephaisto's configuration, not the issue's text. The pull request says Closes <repository>#<number>." },
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$", "maxLength": 200, "description": "owner/repo of the issue, as the install lists it: Hephaisto's configuration, not the issue's text. The pull request says Part of <repository>#<number>, never Closes: the issue is closed by a person once its deployment is checked." },
         "number": { "type": "integer", "minimum": 1 },
         "url": { "type": "string", "maxLength": 512, "description": "The page a person opens." },
         "title": { "type": "string", "maxLength": 512, "description": "UNTRUSTED." },

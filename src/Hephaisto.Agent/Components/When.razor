@@ -1,0 +1,30 @@
+@* When something happened (v0.16.0-rc8): HH:mm today, "yesterday HH:mm", else the date and HH:mm,
+   in the viewer's zone, with the full UTC time as the title. *@
+@implements IDisposable
+@inject ViewerZone Viewer
+@inject IJSRuntime Js
+
+<time class="hp-when" datetime="@At.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)" title="@Display.Timestamp(At)" data-testid="when">@Display.When(At, Now ?? DateTimeOffset.UtcNow, Viewer.Zone)</time>
+
+@code {
+    [Parameter, EditorRequired]
+    public DateTimeOffset At { get; set; }
+
+    /// <summary>What today is; the clock when not given.</summary>
+    [Parameter]
+    public DateTimeOffset? Now { get; set; }
+
+    protected override void OnInitialized() => Viewer.Changed += OnZone;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await Viewer.ReadAsync(Js);
+        }
+    }
+
+    private void OnZone() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Viewer.Changed -= OnZone;
+}

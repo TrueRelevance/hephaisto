@@ -344,12 +344,12 @@ live_hostile_body() {
 # Leaving the sandbox as it was found
 # ---------------------------------------------------------------------------------------
 
-# Pull requests of the bot's from a hephaisto/codefix-* branch whose description closes one of
+# Pull requests of the bot's from a hephaisto/codefix-* branch whose description names (Part of; Closes before rc8) one of
 # the given issues: [{number, state, head}].
 #   live_prs_for <issue> [issue ...]
 live_prs_for() {
     local wanted
-    wanted=$(printf '%s\n' "$@" | jq -Rn --arg r "$LIVE_REPO" '[inputs | select(length > 0) | "Closes \($r)#\(.)"]')
+    wanted=$(printf '%s\n' "$@" | jq -Rn --arg r "$LIVE_REPO" '[inputs | select(length > 0) | "Part of \($r)#\(.)", "Closes \($r)#\(.)"] | flatten')
     _live_api GET "pulls?state=all&per_page=100" \
         | jq -c --arg b "$LIVE_BOT" --arg re "$LIVE_BRANCH_RE" --argjson w "$wanted" \
             '[.[] | select(.user.login == $b and (.head.ref | test($re)))

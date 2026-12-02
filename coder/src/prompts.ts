@@ -172,7 +172,7 @@ function behindPreamble(template: TemplateName, tag: string, placeholder: string
  * whatever the pull request is for). It stays markdown - a root cause names `path:line` in code
  * spans - but a zero-width space sits wherever GitHub would otherwise act on it, so that it
  * notifies nobody and, in a body that GitHub reads for closing keywords, closes nothing: the
- * one `Closes` in an issue's description is the runner's own line, and is not passed through
+ * one `Part of` in a pull request's description is the runner's own line, and is not passed through
  * this.
  *
  * Where, and each of them asked of github.com (scripts/e2e/github-live.sh, L01 - the first

@@ -58,7 +58,7 @@
     else if (_analysis is { } analysis)
     {
         <p class="hp-muted" data-testid="planner-claude-at">
-            posted @Display.Ago(analysis.At, DateTimeOffset.UtcNow)
+            posted <When At="analysis.At" />
             @if (Display.HttpUrl(analysis.Url) is { } url)
             {
                 <text> &middot; </text><a href="@url" target="_blank" rel="noopener">the comment on GitHub</a>

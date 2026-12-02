@@ -75,6 +75,41 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   the comment quotes it. Analysis sessions do not count as the repository's agent and are
   archived once answered. No runner, or none took it within `pickUpWithin` (3 min): the coder
   Job answers as before, and its comment says *Limited analysis: no code or production access*.
+- **The today view is the person's view** (rc8). Every issue of the day shows ONE stage, derived
+  from what Hephaisto already knows (board, agent label, the runner's sessions and reasons,
+  Claude's analysis comments, the pull request reviewer, the deployment tracker): *open*,
+  *Claude analyses it*, *Claude's plan to review*, *the agent implements it* / *queued*, *needs
+  your review* (Hephaisto's review found nothing blocking or used up its rounds - linked - or
+  the agent's session waits), *Hephaisto reviews it*, the deployment (CI, promoted, rolling out,
+  startup and settled check, with times; a failed one is the person's, with the finding), and
+  *can be marked done* (settled check passed, or nothing to follow: no deployment of the
+  repository followed lately, or none within an hour of the merge). The list comes in three
+  parts: needs you, agents at it, open; each stage brings its buttons (*analyse and plan*, *hand
+  to an agent*, *mark done* = close + Status Done). Pull requests ready for a person that link no
+  issue of the day are *ready for you* on top. An issue closed today whose deployment is still
+  followed stays in the stages until it is done. One function, `TodayStages.Of`; the page
+  follows the runner, the reviewer and Claude as they change, and every 30 s.
+- **A merge is not done** (rc8; the owner's decision). Agents' pull requests say `Part of
+  owner/repo#n`, never `Closes` (runner start prompt, the coder's pull request template, the
+  contract's description, dev-context d1f3456): `Closes` closed planning#194 at the merge, 12:20
+  UTC, and rc7 archived its agent's session at 12:21, before the rollout. While a merge is
+  followed into production (CI, promote, rollout, the checks until the settled one took
+  `not verified` off) it is no *merged, still open* decision, and closing it or moving it to Done
+  does not archive its sessions. The person closes it with *mark done* once the today view says
+  *can be marked done*.
+- **A check reaches the agent that made the change** (rc8). planning#194's startup checks (12:33
+  UTC) reached nobody: rc7 had archived its session when the merge closed the issue, and the
+  runner gave an issue with a session (archived ones too) no new one. The runner now brings an
+  archived or stopped session back (unarchive, start) when its issue is work again - a deployment
+  check at once, any other issue when messages from the planner wait.
+- **Only deployed services are followed** (rc8). A repository whose image runs nowhere the
+  metrics see (dev-context, a docs repository; asked once an hour) is not followed: its CI's
+  events are taken and dropped. A build said again for a commit already followed is nothing new
+  (dev-context's d1f3456 was logged three times).
+- **Comments say when** (rc8): every comment, analysis, pull request and deployment step in an
+  issue's details reads `14:05` today, `yesterday 14:05`, else `2026-11-28 14:05`, in the
+  browser's time zone (Europe/Berlin until it said), with the full UTC time as its title. They
+  all read "today" before.
 - **The planner follows the agents** (rc7). An open planner page shows a hand-over, a take-back,
   a message or a board change at once and without a reload (it follows the kept board), and an
   issue with an agent shows where it stands as the runner reports it: the session and its pull

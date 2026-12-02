@@ -88,6 +88,9 @@ builder.Services.AddSingleton<IEnumerable<AIFunction>>(sp =>
 // Replaces the escalate-only placeholder registered by AddHephaistoPipeline.
 builder.Services.AddScoped<IIncidentInvestigator, InvestigationCoordinator>();
 
+// The viewer's time zone, one per circuit (v0.16.0-rc8).
+builder.Services.AddScoped<Hephaisto.Agent.Components.ViewerZone>();
+
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 

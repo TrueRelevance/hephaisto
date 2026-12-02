@@ -97,7 +97,7 @@ public sealed class CodeFixNotifier(
                     + "because GitHub:Approvers is empty.",
             NotificationEvent.CodeFixPrOpened =>
                 $"A pull request for {issue} is open{(attempt.PrUrl is { Length: > 0 } url ? $": {url}" : string.Empty)}. "
-                + "A person reviews and merges it; merging closes the issue.",
+                + "A person reviews and merges it. The pull request says Part of, so the issue stays open until its deployment is checked; then a person marks it done.",
             _ => $"The code fix for {issue} ended without a pull request"
                 + (string.IsNullOrWhiteSpace(reason) ? "." : $": {reason}"),
         };

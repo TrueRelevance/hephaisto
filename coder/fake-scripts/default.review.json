@@ -130,6 +130,17 @@
               "priority": "P1"
             },
             {
+              "issue": "acme/web#270",
+              "group": "close",
+              "close_reason": "done",
+              "related": "acme/web#271",
+              "confidence": "high",
+              "summary": "FAKE SDK review: the footer fix is merged.",
+              "reason": "Its one pull request is merged.",
+              "evidence": ["acme/web#271 merged"],
+              "priority": null
+            },
+            {
               "issue": "acme/web#262",
               "group": "bug",
               "close_reason": null,

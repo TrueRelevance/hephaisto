@@ -33,7 +33,8 @@ scenario() {
         || fail "the agent asks what became of its pull request" "fewer than two reads of pulls/$pr in ${ISSUES_SEEN_WAIT}s"
     want "an open pull request does not end the work" "$(wi_state "$ISSUES_REPO" "$n")" != "$WI_DONE"
 
-    # Merged - and, as GitHub does for a body that says Closes, the issue closes with it.
+    # Merged, and the issue closed - by a person since rc8 (Part of): the order a merge then
+    # a close happens in either way.
     gh_pr_merge "$ISSUES_REPO" "$pr"
     gh_issue_close "$ISSUES_REPO" "$n"
 

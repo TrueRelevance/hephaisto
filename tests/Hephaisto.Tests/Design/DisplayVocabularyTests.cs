@@ -99,6 +99,28 @@ public class DisplayVocabularyTests
             .Should().Be(expected);
     }
 
+    // Berlin is UTC+1 in December: 23:30Z on the 1st is already 00:30 on the 2nd there.
+    [Theory]
+    [InlineData("2026-12-02T09:05:00Z", "10:05")]
+    [InlineData("2026-12-01T23:30:00Z", "00:30")]
+    [InlineData("2026-12-01T22:59:00Z", "yesterday 23:59")]
+    [InlineData("2026-12-01T06:00:00Z", "yesterday 07:00")]
+    [InlineData("2026-11-30T12:00:00Z", "2026-11-30 13:00")]
+    [InlineData("2025-12-02T12:00:00Z", "2025-12-02 13:00")]
+    public void When_a_comment_was_written_reads_as_a_time_today_yesterday_and_a_date_before_in_the_viewers_zone(string at, string expected)
+    {
+        Display.When(DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture), new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero), ViewerZone.Fallback)
+            .Should().Be(expected);
+    }
+
+    [Fact]
+    public void When_reads_in_utc_for_a_viewer_in_utc_and_the_fallback_zone_is_berlin()
+    {
+        ViewerZone.Fallback.Id.Should().Be(ViewerZone.FallbackName);
+        Display.When(new DateTimeOffset(2026, 12, 1, 23, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc)
+            .Should().Be("yesterday 23:30");
+    }
+
     [Theory]
     [InlineData("https://github.com/acme/api/issues/12", "acme/api#12")]
     [InlineData("https://github.example/acme/api/issues/12", "acme/api#12")]

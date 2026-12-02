@@ -1,6 +1,6 @@
 {{summary}}
 
-Closes {{issue_ref}}
+Part of {{issue_ref}}
 
 | | |
 |---|---|

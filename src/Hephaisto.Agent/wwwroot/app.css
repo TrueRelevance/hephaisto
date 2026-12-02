@@ -2865,3 +2865,21 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 .hp-planner-agent-state {
     font-size: var(--text-sm);
 }
+
+/* The today view by stage (v0.16.0-rc8): one stage per issue, in three parts. */
+.hp-planner-stage {
+    font-size: var(--text-sm);
+}
+
+.hp-planner-stage-words {
+    font-weight: 600;
+}
+
+.hp-planner-stage-group {
+    margin-top: 0.9rem;
+}
+
+/* A comment's or a step's time; its title is the full UTC time. */
+.hp-when {
+    white-space: nowrap;
+}

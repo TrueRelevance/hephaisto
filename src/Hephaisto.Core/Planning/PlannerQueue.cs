@@ -49,7 +49,12 @@ public enum PlannerSchedule
 /// <param name="RequiredFields">Names of fields an item should not leave empty. A name the board does not have is ignored.</param>
 /// <param name="StaleAfter">How long an open pull request may be quiet.</param>
 /// <param name="DayField">The board's date field an item is planned for a day by. Null, or a name the board does not have: only the labels count.</param>
-public sealed record PlannerRules(IReadOnlyList<string> RequiredFields, TimeSpan StaleAfter, string? DayField = null)
+/// <param name="Deploying">
+/// An item whose merged pull requests are still on their way into production (v0.16.0-rc8): its
+/// merge is no <see cref="PlannerReason.MergedStillOpen"/> decision until the deployment's checks
+/// passed. Null where nothing follows deployments.
+/// </param>
+public sealed record PlannerRules(IReadOnlyList<string> RequiredFields, TimeSpan StaleAfter, string? DayField = null, Func<BoardItem, bool>? Deploying = null)
 {
     public static readonly PlannerRules Default = new([], TimeSpan.FromDays(5));
 }
@@ -300,7 +305,7 @@ public static class PlannerQueue
         var reason = item.SubIssues > 0
             ? item.SubIssuesDone >= item.SubIssues ? PlannerReason.SubIssuesDone
                 : empty.Count > 0 ? PlannerReason.FieldEmpty : PlannerReason.None
-            : merged && !open ? PlannerReason.MergedStillOpen
+            : merged && !open && rules.Deploying?.Invoke(item) != true ? PlannerReason.MergedStillOpen
             : open && now - lastActivity >= rules.StaleAfter ? PlannerReason.PullRequestQuiet
             : empty.Count > 0 ? PlannerReason.FieldEmpty
             : PlannerReason.None;

@@ -44,8 +44,10 @@ board, as the day is the board's. A left-over issue is planned for today again w
 The active issue is in no list below it. Then what is **left over**: planned on an earlier day and still open, the oldest
 first, each saying when it was planned (*yesterday*, or the day) with *today* (keep it for today),
 *not today* (until tomorrow), *off the plan* (neither label), *close: done* and *details*. Then
-what is planned today, by priority, with *close* and *not today* on each row; what was closed
-today; what was put away, each with *back to today*. A row reads by the issue's title, which
+what is planned today, by stage (below), with *close* and *not today* on each row; what was closed
+today; what was put away, each with *back to today*. Every comment, analysis and step in the
+details says when: `14:05` today, `yesterday 14:05`, else `2026-11-28 14:05`, in the browser's
+time zone (Europe/Berlin until the browser said its own), with the full UTC time as its title. A row reads by the issue's title, which
 leads to its details; the reference, type and reason are small beneath it. *Details* on a row opens the issue beside the
 list: its description, its labels, the same buttons as *plan the day*, Claude's newest analysis of
 it, and the line that hands it to Claude Code - `Execute github issue owner/repo#n` - with a copy
@@ -227,6 +229,30 @@ An open planner page shows what changes the kept board without a reload: a click
 details panel or on another page, the warm read seeing a pull request or a Status, an issue
 handed to an agent or taken back. A card with an agent also follows the runner's reports
 ([coding agents](./agents)): its session, its pull request, or why it is queued.
+
+#### One stage per issue of the day (v0.16.0-rc8)
+
+The today view is the person's view: each issue of the day shows where it stands, in one line,
+with what the person can do there. The stage is derived from what Hephaisto already knows, by one
+function (`TodayStages.Of`); the comments it needs - Claude's newest analysis, the newest
+check after a rollout - are read once per change of the issue.
+
+| part | stage | when | buttons |
+|---|---|---|---|
+| needs you | **needs your review** | a linked pull request Hephaisto's review found nothing blocking on, or whose rounds are used up (linked); review remarks with no agent at the issue; the agent's session waits, stopped or failed with no pull request | the link, *details* |
+| | **a check found something** | the CI failed, the deployment was given up, or the startup or settled check said anything but *works* (the finding, linked) | |
+| | **Claude's plan to review** | the newest analysis has an implementation plan and nothing happened since (no pull request, Status not moved) | *hand to an agent*, *with a message*, *analyse and plan again* |
+| | **can be marked done** | merged and the settled check passed (it said *works*, or took `not verified` off); or merged and nothing follows it - no deployment of the repository followed lately, or none within an hour | *mark done*: close, Status Done |
+| agents at it | **Claude analyses it** | an analysis runs, on the developer machine or in a Job | |
+| | **the agent implements it** | handed over: the session runs, is *queued* (with the reason), or waits for a runner; also the agent answering review remarks | *take back* |
+| | **Hephaisto reviews it** | a linked pull request waits for, or is in, a review round | the link |
+| | **deploying** | merged: CI builds it, promoted, rolling out, rolled out, the startup and the settled check asked - each with its time | the CI run |
+| open | **open** | none of the above | *analyse and plan*, *hand to an agent* |
+
+An issue closed today whose deployment is still followed stays in the stages until the settled
+check; then it is in *done today*. **Ready for you**, above everything: pull requests the reviewer
+passed on to a person that link no issue of the day. The page follows the runner, the reviewer
+and Claude as they change, and every 30 seconds for the deployments.
 
 #### The implementation plan (v0.16.0-rc6)
 

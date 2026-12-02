@@ -210,6 +210,12 @@ public static partial class GitHubStandIn
                 body: "## Retry plan\n\n" + string.Join("\n", Enumerable.Range(1, 80).Select(i => $"{i}. Step {i}: wait {i * 2} s, then post the invoice again.")));
             Label("acme/api", 461, "today", now.AddHours(-2));
 
+            // Planned for today and merged, with no deployment followed: the today view's "can be
+            // marked done" (v0.16.0-rc8).
+            Add("acme/web", 270, "Bug", "Footer shows last year's copyright", "In review", "P2", "Web", null,
+                [new("acme/web", 271, "MERGED", now.AddHours(-3), "Closes #270", Closing: true)], updatedDaysAgo: 0);
+            board[("acme/web", 270)].Dates["Planned for"] = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
             Add("acme/infra", 31, "Bug", "mongo-3 cannot keep up with replication", "Backlog", "P1", "Infra");
             Label("acme/infra", 31, "not today", now);
 

@@ -111,7 +111,7 @@ describe('emitResult', () => {
 // The pull request's description, beside the result (v0.14.0). Not in the contract: a block of
 // its own, which Hephaisto keeps with the attempt and decides nothing by.
 describe('the pull request body block', () => {
-  const BODY = 'The total is null for an empty cart.\n\nCloses octo/shop#12\n\n| Issue | https://github.com/octo/shop/issues/12 |\n';
+  const BODY = 'The total is null for an empty cart.\n\nPart of octo/shop#12\n\n| Issue | https://github.com/octo/shop/issues/12 |\n';
 
   it('is three lines, whatever the text holds: a begin line with sha and bytes, the text as ONE JSON string, an end line', () => {
     const block = framePrBody(BODY);

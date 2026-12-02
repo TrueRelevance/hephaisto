@@ -572,6 +572,23 @@ public static class Display
                     : $"{span.TotalSeconds:F1}s";
     }
 
+    /// <summary>
+    /// When something happened, in the viewer's zone (v0.16.0-rc8): <c>14:05</c> today,
+    /// <c>yesterday 14:05</c>, else <c>2026-11-28 14:05</c>. <see cref="Timestamp"/> is its title.
+    /// </summary>
+    public static string When(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+
+        var local = TimeZoneInfo.ConvertTime(at, zone);
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        var time = local.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        return local.Date == today ? time
+            : local.Date == today.AddDays(-1) ? $"yesterday {time}"
+            : local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    }
+
     public static string Millis(long ms) =>
         ms >= 1000 ? $"{ms / 1000.0:F2}s" : $"{ms}ms";
 

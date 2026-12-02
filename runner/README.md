@@ -15,7 +15,7 @@ Every `intervalSeconds` it
 3. hands each session the messages sent to its agent from the planner (comments of Hephaisto's
    account with the agent-message marker) that it has not handed on yet - once, when the agent's
    turn is over, or in the first message of a session it starts;
-4. finds each session's pull request (the one whose description says `Closes owner/repo#n`) and,
+4. finds each session's pull request (the one whose description says `Part of owner/repo#n`; older ones `Closes`) and,
    when the agent's turn is over, hands it the newest review Hephaisto posted there - once;
 5. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
 

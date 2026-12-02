@@ -57,9 +57,13 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    none - only where the repository is checked out on the machine, and one agent per repository
    at a time (`~/dev` holds one checkout per repository), except in a planning repository
    (`sharedRepositories`, default `TrueRelevance/planning`), whose issues are worked on in other
-   repositories. Before that it **archives** the sessions of issues that are done (rc7). The agent is told to branch, implement,
-   verify, and open ONE pull request ready for review that says `Closes owner/repo#n` - and never
-   to merge. Messages for the agent already on the issue are part of that first message.
+   repositories. Before that it **archives** the sessions of issues that are done (rc7) - not while
+   the issue's merge is followed into production - and **brings back** an archived or stopped
+   session whose issue is work again: a deployment check at once, any other issue when messages
+   from the planner wait (rc8). The agent is told to branch, implement,
+   verify, and open ONE pull request ready for review that says `Part of owner/repo#n` - never
+   `Closes`: a merge is not done; the issue is closed by a person once its deployment is checked
+   (rc8) - and never to merge. Messages for the agent already on the issue are part of that first message.
 2. **Hands on reviews.** It finds the session's pull request by its closing keyword, reads
    Hephaisto's reviews of it (account and marker, as Hephaisto reads them), and when the agent's
    turn is over sends it the newest one it has not handed on - unless it is an approval. The

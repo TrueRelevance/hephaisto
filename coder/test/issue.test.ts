@@ -248,7 +248,7 @@ describe('the issue templates', () => {
 
     const body = used('pr-body-issue');
     for (const v of body) expect(ISSUE_PR_BODY_VARS as readonly string[], `pr-body-issue.md uses {{${v}}}`).toContain(v);
-    expect(loadTemplate('pr-body-issue', null).text).toMatch(/^Closes \{\{issue_ref\}\}$/m);
+    expect(loadTemplate('pr-body-issue', null).text).toMatch(/^Part of \{\{issue_ref\}\}$/m);
     expect(loadTemplate('pr-body-issue', null).text).toContain('## Verification — what the runner actually ran');
     expect(loadTemplate('pr-body-issue', null).text).toContain('Opened by hephaisto-coder; a human reviews, merges and deploys.');
   });
@@ -489,9 +489,10 @@ describe('implement for an issue, end to end', () => {
     expect(ghLog(w)).toMatch(/gh pr create .*--draft --base main --head hephaisto\/codefix-0192a6f00000 .*--assignee Flou21 --label hephaisto/);
 
     const body = prBody(w);
-    // Closes, once, on a line of its own, with the repository spelled out
-    expect(body.match(/^Closes octo\/shop#12$/gm)?.length).toBe(1);
-    expect(body.startsWith('greet() prints the wrong thing under load; make it deterministic.\n\nCloses octo/shop#12\n')).toBe(true);
+    // Part of, once, on a line of its own, with the repository spelled out - never Closes: the
+    // issue is closed by a person once the deployment is checked (v0.16.0-rc8)
+    expect(body.match(/^Part of octo\/shop#12$/gm)?.length).toBe(1);
+    expect(body.startsWith('greet() prints the wrong thing under load; make it deterministic.\n\nPart of octo/shop#12\n')).toBe(true);
     expect(body).toContain('| Issue | https://github.com/octo/shop/issues/12 |');
     expect(body).toContain(`| Planned on | \`main\` at \`${w.firstSha}\` |`);
     expect(body).toContain('src/app.sh:2 prints without a guard.');
@@ -513,7 +514,8 @@ describe('implement for an issue, end to end', () => {
     const outsideFence = body.replace(/^```+text\n[\s\S]*?\n```+$/m, '');
     expect(outsideFence).not.toMatch(/(^|[^A-Za-z0-9/])@[A-Za-z0-9_]/);
     expect(outsideFence.match(/#\d+/g)).toEqual(['#12']);
-    expect(outsideFence.match(CLOSING)).toEqual(['Closes octo/shop#12']);
+    expect(outsideFence.match(CLOSING)).toBeNull();
+    expect(outsideFence.match(/^Part of octo\/shop#12$/gm)).toHaveLength(1);
     // and nothing of an incident's pull request
     expect(body).not.toMatch(/Hephaisto incident|Workload|Image analysed|Evidence \(verbatim/);
 
@@ -540,7 +542,7 @@ describe('implement for an issue, end to end', () => {
     expect(await runRole(w, 'prepare', req, TOKENS)).toMatchObject({ stdout: '', doc: null, exitCode: 0 });
     const sealed = readPrepareHandoff(sealDir(w))!;
     expect(sealed).toMatchObject({ phase: 'implement', attempt_id: ATTEMPT, terminal: null, base_commit: w.mainSha });
-    expect(sealed.pr!.template).toMatch(/^Closes \{\{issue_ref\}\}$/m);
+    expect(sealed.pr!.template).toMatch(/^Part of \{\{issue_ref\}\}$/m);
 
     expect(await runRole(w, 'coder', req)).toMatchObject({ stdout: '', doc: null, exitCode: 0 });
     expect(remoteBranches(w)).not.toContain(BRANCH);
@@ -550,7 +552,7 @@ describe('implement for an issue, end to end', () => {
     expect(publish.exitCode).toBe(0);
     expect(validate('implement', publish.doc!).errors).toEqual([]);
     expect(publish.doc).toMatchObject({ outcome: 'pr_opened', pr_number: 1, branch: BRANCH, cost_usd: 1.25, error: null });
-    expect(prBody(w)).toMatch(/^Closes octo\/shop#12$/m);
+    expect(prBody(w)).toMatch(/^Part of octo\/shop#12$/m);
     expect(pr(w).title).toBe('fix: greet() prints the wrong thing under load; make it deterministic');
     expect(prBody(w)).not.toContain(TOKENS.GITHUB_TOKEN);
   });
@@ -596,8 +598,9 @@ describe('implement for an issue, end to end', () => {
     expect(doc.outcome).toBe('pr_opened');
 
     const body = prBody(w);
-    // GitHub reads a body for "<keyword> #n" and "@name": the only pair left is the runner's own line
-    expect(body.match(CLOSING)).toEqual(['Closes octo/shop#12']);
+    // GitHub reads a body for "<keyword> #n" and "@name": none is left; the runner's own line says Part of
+    expect(body.match(CLOSING)).toBeNull();
+    expect(body).toMatch(/^Part of octo\/shop#12$/m);
     expect(body).not.toMatch(/(^|[^A-Za-z0-9/])@[A-Za-z0-9_]/);
     expect(body).not.toMatch(/GH-\d/);
     // and it reads as it was written
@@ -770,7 +773,7 @@ describe('inert', () => {
     expect(outsideFence).not.toMatch(/GH-\d/i);
     expect(outsideFence.match(/\/(?:issues|pull|discussions)\/\d+/gi)).toEqual(['/issues/12']);
     expect(outsideFence.match(/\S+:\/\/\S+/g)).toEqual(['https://github.com/octo/shop/issues/12']);
-    expect(body.match(/^Closes octo\/shop#12$/gm)).toHaveLength(1);
+    expect(body.match(/^Part of octo\/shop#12$/gm)).toHaveLength(1);
     // and the title, which GitHub reads the same way
     expect(prTitle(req, { ...req.plan, summary: 'Fixes /issues/7 for @octocat.' })).toBe('fix: fixes /issues/​7 for @​octocat');
   });

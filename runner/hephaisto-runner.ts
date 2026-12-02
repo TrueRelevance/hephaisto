@@ -385,6 +385,25 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
   return out;
 }
 
+/**
+ * Sessions to bring back (rc8): the issue is work again and its only sessions are archived or
+ * stopped - rc7 archived #194's when the merge closed it, and the startup check then reached
+ * nobody, since an issue with a session (archived ones too) gets no new one. The newest is
+ * unarchived and started, so the agent that made the change checks it. For a deployment check at
+ * once; for any other issue only when messages from the planner wait (`waiting`), a person asking.
+ */
+export function sessionsToRevive(work: WorkItem[], sessions: DeckSession[], waiting: (ref: string) => boolean): DeckSession[] {
+  const out: DeckSession[] = [];
+  for (const item of work.filter((w) => !w.analyse)) {
+    const title = `${item.repository}#${item.number}`.toLowerCase();
+    const mine = sessions.filter((s) => s.title.trim().toLowerCase() === title);
+    if (mine.length === 0 || mine.some((s) => !s.archived && s.status !== 'stopped')) continue;
+    if (!item.check && !waiting(title)) continue;
+    out.push([...mine].sort((a, b) => (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? ''))[0]!);
+  }
+  return out;
+}
+
 /** What a new agent is told. The issue's own text it reads from GitHub itself. */
 export function startPrompt(item: WorkItem, reviewer: string | null, messages: AgentMessage[] = []): string {
   const ref = `${item.repository}#${item.number}`;
@@ -410,7 +429,7 @@ export function startPrompt(item: WorkItem, reviewer: string | null, messages: A
     `1. Pull the default branch and branch from it: agent/${item.number}-<a few words>.`,
     '2. Implement what the issue asks. Keep the change to what it asks.',
     '3. Run the repository\'s tests and checks, and verify the change the way its CLAUDE.md says.',
-    `4. Commit, push, and open ONE pull request, ready for review (not a draft), assigned to you, whose description says "Closes ${ref}" and what you verified.`,
+    `4. Commit, push, and open ONE pull request, ready for review (not a draft), assigned to you, whose description says "Part of ${ref}" - never "Closes" or "Fixes": the issue is closed by a person once the deployment is checked - and what you verified.`,
     '',
     `The pull request is reviewed independently by Hephaisto${reviewer ? ` (GitHub account ${reviewer})` : ''}. When its review arrives you will be told here; answer every comment then - fix and push, or reply on the thread why not.`,
     'Never merge the pull request and never push to the default branch: a person merges.',
@@ -661,6 +680,31 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     }
   }
   if (done.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
+
+  // --- 0b. bring back the session of an issue that is work again: a check, or messages (rc8)
+  const waiting = new Set<string>();
+  for (const item of work.issues.filter((w) => !w.analyse && !w.check)) {
+    const ref = `${item.repository}#${item.number}`.toLowerCase();
+    const dead = sessions.filter((s) => s.title.trim().toLowerCase() === ref);
+    if (dead.length === 0 || dead.some((s) => !s.archived && s.status !== 'stopped')) continue;
+    try {
+      if (pendingMessages(agentMessages(await commentsOf(item.repository, item.number), work.reviewer), state.messages?.[ref] ?? []).length) waiting.add(ref);
+    } catch (e) {
+      problems.push(`${ref}: its messages could not be read: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  const revived = sessionsToRevive(work.issues, sessions, (ref) => waiting.has(ref));
+  for (const s of revived) {
+    log(`bringing back ${s.title}: its issue is work again${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      if (s.archived) await run('agent-deck', ['session', 'unarchive', s.id], { timeout: 60_000 });
+      await run('agent-deck', ['session', 'start', s.id], { timeout: 120_000 });
+    } catch (e) {
+      problems.push(`${s.title}: its issue is work again, but the session could not be brought back: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  if (revived.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
 
   // --- 1. start what has no session
   const queued: QueuedReport[] = [];

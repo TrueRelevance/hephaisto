@@ -39,7 +39,7 @@
             <span class="mono @Display.PlannerPriorityClass(PlannerQueue.PriorityRank(Board, Item))">@priority</span>
         }
 
-        <span class="hp-muted">opened by <span class="mono">@Item.Author</span> @Display.Ago(Item.CreatedAt, Now)</span>
+        <span class="hp-muted">opened by <span class="mono">@Item.Author</span> <When At="Item.CreatedAt" Now="Now" /></span>
 
         @if (Display.HttpUrl(Item.Url) is { } url)
         {
@@ -193,7 +193,7 @@
                             <span class="mono">@pull.Reference</span>
                         }
                         <span class="hp-state @Display.PullStateClass(pull.State)"><span class="glyph">@Display.PullStateGlyph(pull.State)</span> @Display.PullStateWord(pull.State)</span>
-                        <span class="hp-muted">@Display.Ago(pull.At, Now)</span>
+                        <span class="hp-muted"><When At="pull.At" Now="Now" /></span>
                     </span>
                 }
             </span>
@@ -223,7 +223,7 @@
                         }
                         @if (d.Steps.Count > 0)
                         {
-                            <span class="hp-muted">@Display.Ago(d.Steps[^1].At, Now)</span>
+                            <span class="hp-muted"><When At="d.Steps[^1].At" Now="Now" /></span>
                         }
                     </span>
                 }
@@ -268,7 +268,7 @@
         </dd>
 
         <dt>last activity</dt>
-        <dd><span class="mono">@Display.Timestamp(Entry.LastActivity)</span> <span class="hp-muted">&middot; @Display.Ago(Entry.LastActivity, Now)</span></dd>
+        <dd><When At="Entry.LastActivity" Now="Now" /> <span class="hp-muted">&middot; @Display.Ago(Entry.LastActivity, Now)</span></dd>
     </dl>
 
     <div class="hp-cf-decide" data-testid="planner-item-actions">

@@ -164,6 +164,9 @@ public sealed class PlannerService(
     private PlannerSnapshot? kept;
     private string? botLogin;
 
+    /// <summary><see cref="Notes"/>: by issue reference, with the issue's UpdatedAt when they were read.</summary>
+    private readonly ConcurrentDictionary<string, (DateTimeOffset UpdatedAt, IssueNotes Notes)> notes = new(StringComparer.OrdinalIgnoreCase);
+
     // The activity comment of each issue it was written on, with its body: so a click edits it
     // without reading the issue's comments first. Lost on a restart; then they are read once.
     private readonly ConcurrentDictionary<string, (long Id, string Body)> activity = new(StringComparer.OrdinalIgnoreCase);
@@ -918,6 +921,56 @@ public sealed class PlannerService(
             .Select(c => new PlannerAnalysis(TriageComment.WithoutMarker(c.Body), c.CreatedAt, c.Url))
             .FirstOrDefault();
     }
+
+    /// <summary>
+    /// What an issue's comments say for its stage on the today view (rc8): Claude's newest
+    /// analysis and the newest check after a rollout. Kept per issue and read again only when
+    /// GitHub's <see cref="BoardItem.UpdatedAt"/> moved - a comment moves it - or after
+    /// <see cref="ForgetNotes"/>. Null while it was not read; <see cref="IssueNotes.None"/> when
+    /// it could not be.
+    /// </summary>
+    public IssueNotes? Notes(BoardItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        return notes.TryGetValue(item.Reference, out var kept) && kept.UpdatedAt >= item.UpdatedAt ? kept.Notes : null;
+    }
+
+    /// <summary>Reads <see cref="Notes"/> for the items that have none, one issue after another. True when any was read.</summary>
+    public async Task<bool> ReadNotesAsync(IEnumerable<BoardItem> items, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        var read = false;
+        var missing = items.Where(i => Notes(i) is null).DistinctBy(i => i.Reference).ToList();
+
+        if (!Enabled || missing.Count == 0)
+        {
+            return read;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+
+        if (scope.ServiceProvider.GetService<IGitHubClient>() is not { } client)
+        {
+            return read;
+        }
+
+        botLogin ??= await BotLoginAsync(client, ct).ConfigureAwait(false);
+
+        foreach (var item in missing)
+        {
+            var comments = await client.ListCommentsAsync(item.Repository, item.Number, since: null, etag: null, ct).ConfigureAwait(false);
+
+            notes[item.Reference] = (item.UpdatedAt, comments.Ok ? TodayStages.Read(comments.Value!, botLogin) : IssueNotes.None);
+            read = true;
+        }
+
+        return read;
+    }
+
+    /// <summary>Lets <see cref="ReadNotesAsync"/> read an issue's comments again: an analysis was just posted on it.</summary>
+    public void ForgetNotes(string reference) => notes.TryRemove(reference, out _);
 
     /// <summary>An audit row for what the planner starts beside a click on an item: asking Claude.</summary>
     public Task RecordAsync(string type, string actor, string summary, string repository, int number, string? url, object detail, CancellationToken ct, AuditOrigin? origin = null) =>
@@ -1903,8 +1956,14 @@ public sealed class PlannerService(
     {
         var planner = options.CurrentValue.Planner;
         var now = clock.UtcNow;
+        // The deployment tracker writes through this service, so it is asked for here and not taken in the constructor.
+        using var scope = scopes.CreateScope();
+        var deployments = scope.ServiceProvider.GetService<Deployments.DeploymentTracker>();
         var entries = PlannerQueue.Build(
-            board, new PlannerRules(planner.RequiredFields, TimeSpan.FromDays(planner.StaleAfterDays), planner.DayField), now);
+            board,
+            new PlannerRules(planner.RequiredFields, TimeSpan.FromDays(planner.StaleAfterDays), planner.DayField,
+                deployments is { Enabled: true } ? deployments.Deploying : null),
+            now);
 
         var assignees = new[] { botLogin }
             .Concat(planner.Assignees)

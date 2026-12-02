@@ -203,14 +203,16 @@ public sealed class AgentBoard(
                 .Select(i => Item(i, auto: true)));
         }
 
-        // Done lately, and not being checked after its rollout: its sessions can go (rc7).
+        // Done lately, and not on its way into production nor being checked after its rollout:
+        // its sessions can go (rc7). Since rc8 also not while its merge is followed - CI, rollout,
+        // the checks - so the agent that made the change keeps its session through them.
         var since = clock.UtcNow - AgentWork.FinishedFor;
         var asked = handed.Select(h => $"{h.Repository}#{h.Number}").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var finished = board.Items
             .Where(i => !i.Open
                 ? (i.ClosedAt ?? i.UpdatedAt) >= since
                 : stages.Stage(i.Field(PlannerQueue.StatusField)) == BoardStage.Done && (i.FieldChangedAt(PlannerQueue.StatusField) ?? i.UpdatedAt) >= since)
-            .Where(i => !asked.Contains(i.Reference) && deployments?.Verifying(i.Reference) != true)
+            .Where(i => !asked.Contains(i.Reference) && deployments?.Verifying(i.Reference) != true && deployments?.Deploying(i) != true)
             .Select(i => i.Reference)
             .ToList();
 

@@ -1,4 +1,4 @@
-# issues: G03 | kubectl | exclusive | /approve from an approver starts exactly one implementing Job: the branch is pushed, and the pull request says Closes
+# issues: G03 | kubectl | exclusive | /approve from an approver starts exactly one implementing Job: the branch is pushed, and the pull request says Part of (rc8: a merge is not done)
 #
 # The whole road (#243): assigned, planned, approved in a comment, implemented, and a draft pull
 # request whose body closes the issue - so that merging it is what finishes the work, in GitHub
@@ -36,9 +36,9 @@ scenario() {
         || fail "the branch was pushed" "${branch:-no branch on the attempt}"
 
     impl=$(jq -r '.implementJobName // empty' <<<"$attempt")
-    issues_pr_body "$impl" | grep -qF "Closes $ISSUES_REPO#$n" \
-        && pass "the pull request's body says Closes $ISSUES_REPO#$n" \
-        || fail "the pull request's body says Closes $ISSUES_REPO#$n" "not found in what $impl published"
+    issues_pr_body "$impl" | grep -qF "Part of $ISSUES_REPO#$n" \
+        && pass "the pull request's body says Part of $ISSUES_REPO#$n" \
+        || fail "the pull request's body says Part of $ISSUES_REPO#$n" "not found in what $impl published"
 
     # PrOpened is the database's word, written by the loop that collects a Job; the issue is told
     # by the poller's next pass, up to a poll interval later - as with the plan (lib/issues.sh,

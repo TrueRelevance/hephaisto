@@ -242,7 +242,7 @@ export function renderPrBody(i: PrBodyInput): string {
     notes: bullets([...plan.notes, ...i.notes].map(inert), '- none'),
   };
   if (isWorkItem(req)) {
-    // This one is for an issue anybody may have opened. So: the one `Closes` is the template's
+    // This one is for an issue anybody may have opened. So: the one `Part of` is the template's
     // line, built from issue_ref - the runner's own, and not made inert; the issue's title is
     // in a fence, where nothing is linked; and its body is not here at all.
     return render(i.template, {

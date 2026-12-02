@@ -15,6 +15,15 @@ window.hephaisto = {
         }
     },
 
+    // The browser's IANA zone, for the times of comments (v0.16.0-rc8). Null when it has none.
+    timeZone() {
+        try {
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+        } catch {
+            return null;
+        }
+    },
+
     storageSet(key, value) {
         try {
             window.localStorage.setItem(key, value);

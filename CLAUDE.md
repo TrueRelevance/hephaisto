@@ -679,6 +679,28 @@ minutes - so a red live run is read request by request before it is believed.
   belief did not widen. No session reported within `pickUpWithin` -> the same attempt becomes a
   Job, `Limited`, and its comment says so; a session that took it has `runnerDeadline`. The
   session itself never writes on GitHub.
+- **The today view's stages (rc8).** ONE pure function, `TodayStages.Of(TodayFacts)` in
+  `Planner/TodayStage.cs`, says where an issue of the day stands; the enum's order IS the view's
+  order (needs you, agents at it, open) - add a stage there, with its test in
+  `TodayStageTests`, never a second rule in the page. Its inputs: the board item, `AgentBoard.StateOf`,
+  `TriageRunner.Run`, `PlannerService.Notes` (newest bot analysis + newest `Startup/Settled check:`
+  comment, read via `ReadNotesAsync` and kept until the issue's `UpdatedAt` moves or
+  `ForgetNotes` after Claude answered), the reviewer's rows of its pull requests, and
+  `DeploymentTracker.ForIssue`. "Followed" means the tracker followed a commit of the
+  repository lately; otherwise a merge is done after `MergedUnfollowedAfter`. Times of comments
+  and steps go through `<When>` (`Display.When`, the browser's zone via `ViewerZone`, Europe/Berlin
+  until it said), never `Display.Ago` alone.
+- **A merge is not done (rc8, the owner).** Agents' pull requests say `Part of owner/repo#n`,
+  never `Closes` - runner `startPrompt`, `coder/prompts/pr-body-issue.md`, the v2 request schema's
+  description (dev-context). `DeploymentTracker.Deploying(item)` (a followed commit not finished,
+  or checks asked within `VerifyingFor` and the settled one not passed: not asked, or the verify
+  label still on) suppresses `MergedStillOpen` (`PlannerRules.Deploying`, resolved lazily in
+  `PlannerService.Present` - the tracker takes the planner in its constructor) and keeps
+  `AgentWork.Finished` from archiving the agent's session. Hephaisto never closes the issue; *mark
+  done* on the today view does.
+  The runner's `sessionsToRevive` unarchives + starts an issue's dead session for a check (or
+  waiting planner messages); `DeploymentTracker.DeployedAsync` drops repositories whose image runs
+  nowhere (`ImageQuery`, cached `ImageKnownFor`), and a repeated `build` of a followed commit is a no-op.
 - **The planner page follows the board and the agents (rc7).** `Planner.razor` subscribes to
   `PlannerService.Changed` and takes `Kept` (not while its own click runs; the walk keeps its
   order). `PlannerAgentState.razor` follows `AgentBoard.Changed` by itself: session/PR, else the

@@ -49,7 +49,7 @@
             <article class="hp-planner-comment" @key="comment.Id" data-testid="planner-comment">
                 <div class="hp-planner-ids">
                     <span class="mono">@comment.Author.Login</span>
-                    <span class="hp-muted">@Display.Ago(comment.CreatedAt, DateTimeOffset.UtcNow)</span>
+                    <span class="hp-muted" data-testid="planner-comment-time"><When At="comment.CreatedAt" /></span>
                     @if (Display.HttpUrl(comment.Url) is { } url)
                     {
                         <a class="hp-muted" href="@url" target="_blank" rel="noopener">on GitHub</a>

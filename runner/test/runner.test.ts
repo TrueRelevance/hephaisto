@@ -13,6 +13,7 @@ import {
   decideStarts,
   finishedSessions,
   sessionIssue,
+  sessionsToRevive,
   findPullRequest,
   findPullRequests,
   messageText,
@@ -93,9 +94,11 @@ test('one agent per repository, none for an issue that has a session, none witho
   assert.equal(decideStarts([item('acme/web', 5)], [session('acme/web#5', 'stopped', true)], () => '/x').length, 0, 'an archived session was a person\'s decision');
 });
 
-test('the prompts name the issue, the closing keyword, the reviewer and what not to do', () => {
+test('the prompts name the issue as Part of, the reviewer and what not to do', () => {
   const p = startPrompt(item('acme/api', 3), 'tr-agent-dev');
-  assert.match(p, /Closes acme\/api#3/);
+  // A merge is not done (rc8): the issue is closed by a person once the deployment is checked.
+  assert.match(p, /"Part of acme\/api#3"/);
+  assert.match(p, /never "Closes"/);
   assert.match(p, /gh issue view 3 -R acme\/api --comments/);
   assert.match(p, /tr-agent-dev/);
   assert.match(p, /Never merge/);
@@ -112,7 +115,7 @@ test('a deployment check starts a read-only session that implements nothing', ()
   assert.match(p, /merged and running in production/);
   assert.match(p, /change no code, open no pull request/);
   assert.match(p, /Startup check of acme\/api@f32dc1d/);
-  assert.doesNotMatch(p, /Closes acme\/api#3/);
+  assert.doesNotMatch(p, /Part of acme\/api#3/);
 });
 
 test('an epic is followed through pull requests in other repositories, which must name it in full', () => {
@@ -220,4 +223,15 @@ test('a planning repository\'s issues do not wait for each other', () => {
     [2, 'acme/api', false],
   ]);
   assert.equal(decideStarts([item('acme/planning', 2)], busy, () => '/x')[0]!.skip, 'an agent already works in acme/planning; one at a time', 'without the setting it waits');
+});
+
+test('an archived or stopped session comes back for a deployment check, or for messages from the planner (rc8)', () => {
+  const archived = { ...session('acme/api#3', 'stopped', true), id: 'old', last_activity_at: '2026-12-01T10:00:00Z' };
+  const newer = { ...session('acme/api#3', 'stopped', true), id: 'new', last_activity_at: '2026-12-02T12:21:56Z' };
+  const check = { ...item('acme/api', 3), check: true };
+  assert.deepEqual(sessionsToRevive([check], [archived, newer], () => false).map((s) => s.id), ['new'], 'the newest, at once for a check');
+  assert.deepEqual(sessionsToRevive([item('acme/api', 3)], [archived], () => false), [], 'nothing asks for it');
+  assert.deepEqual(sessionsToRevive([item('acme/api', 3)], [archived], (r) => r === 'acme/api#3').map((s) => s.id), ['old'], 'a message from the planner waits');
+  assert.deepEqual(sessionsToRevive([check], [archived, session('acme/api#3', 'waiting')], () => true), [], 'a live session takes it as it is');
+  assert.deepEqual(sessionsToRevive([check], [], () => true), [], 'no session at all: decideStarts starts one');
 });

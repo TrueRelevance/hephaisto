@@ -97,6 +97,16 @@ public sealed partial class DeploymentTracker(
     private static readonly string[] Stages = ["build", "failed", "promoted"];
 
     private readonly ConcurrentDictionary<string, Followed> followed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a repository's image runs anywhere the metrics see, as last asked (rc8): a repository
+    /// without one - dev-context, a docs repository - is no deployed service, and its CI's events
+    /// are taken and not followed.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (bool Deployed, DateTimeOffset At)> images = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How long a repository's answer to "does its image run anywhere" holds.</summary>
+    public static readonly TimeSpan ImageKnownFor = TimeSpan.FromHours(1);
     private readonly SemaphoreSlim tick = new(1, 1);
 
     public event Action? Changed;
@@ -115,6 +125,30 @@ public sealed partial class DeploymentTracker(
     public bool Verifying(string reference) =>
         followed.Values.Any(f => (f.SettledAskedAt ?? f.StartupAskedAt) is { } at && clock.UtcNow - at < VerifyingFor
             && f.Issues.Any(i => string.Equals(i.Reference, reference, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// The issue's merge is still on its way into production (v0.16.0-rc8): a commit of its pull
+    /// request is followed and not finished (CI, promote, rollout, waiting for the checks), or its
+    /// checks were asked within <see cref="VerifyingFor"/> and the settled one has not passed yet -
+    /// not asked, or the issue still carries <see cref="GitHubDeploymentOptions.VerifyLabel"/>, which
+    /// it takes off when the change works. Then the merge is the deployment's, not a decision,
+    /// and the agent that made it keeps its session.
+    /// </summary>
+    public bool Deploying(BoardItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        var label = github.CurrentValue.Deployments.VerifyLabel?.Trim() ?? string.Empty;
+        var unverified = label.Length == 0 || item.Labels.Any(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase));
+        var now = clock.UtcNow;
+
+        return followed.Values.Any(f => f.Issues.Any(i => string.Equals(i.Reference, item.Reference, StringComparison.OrdinalIgnoreCase))
+            && (f.FinishedAt is null
+                || ((f.SettledAskedAt ?? f.StartupAskedAt) is { } at && now - at < VerifyingFor && (f.SettledAskedAt is null || unverified))));
+    }
+
+    /// <summary>The commits followed, for tests.</summary>
+    internal IReadOnlyList<Followed> AllFollowed() => [.. followed.Values];
 
     /// <summary>Takes a CI event in. Reads nothing: the next tick does. Null when it was taken, else why not.</summary>
     public string? Receive(DeploymentEvent e)
@@ -154,10 +188,24 @@ public sealed partial class DeploymentTracker(
             _ => null,
         };
 
+        // A repository whose image runs nowhere is no deployed service: taken, not followed (rc8).
+        if (images.TryGetValue(repository, out var known) && !known.Deployed && clock.UtcNow - known.At < ImageKnownFor)
+        {
+            logger.LogDebug("Deployment of {Repository}@{Sha}: {Stage}; not followed, its image runs nowhere.", repository, sha, stage);
+            return null;
+        }
+
         var f = followed.GetOrAdd($"{repository}@{sha}", _ => new Followed(repository, sha, clock.UtcNow));
 
         lock (f)
         {
+            // The same build of a commit followed now, said again (a re-run CI step): nothing new.
+            if (stage == "build" && f.FinishedAt is null && f.Steps.Any(s => s.Stage == "build"))
+            {
+                logger.LogDebug("Deployment of {Repository}@{Sha}: build again; already followed.", repository, f.Short);
+                return null;
+            }
+
             f.Steps.Add(new DeploymentStep(stage, at, url, detail));
             f.Pending.Add(Line(stage, f.Short, url, detail));
 
@@ -213,6 +261,13 @@ public sealed partial class DeploymentTracker(
 
             foreach (var f in followed.Values.Where(f => f.FinishedAt is null).ToList())
             {
+                if (!await DeployedAsync(f.Repository, o.Deployments, ct).ConfigureAwait(false))
+                {
+                    followed.TryRemove($"{f.Repository}@{f.Sha}", out _);
+                    logger.LogInformation("{Repository} runs no image {Image} anywhere: no deployed service, its commits are not followed.", f.Repository, ImageOf(o.Deployments, f.Repository));
+                    continue;
+                }
+
                 await PassAsync(f, client, o, ct).ConfigureAwait(false);
             }
 
@@ -331,6 +386,59 @@ public sealed partial class DeploymentTracker(
             || merged.Any(m => PullRequestMention.Names(m.Body, i.Repository, i.Number, f.Repository)))];
         f.Problem = f.Issues.Count == 0 ? "its pull request is for no issue on the board" : null;
     }
+
+    /// <summary>
+    /// Whether the repository is a deployed service (rc8): named in <see cref="GitHubDeploymentOptions.Services"/>,
+    /// or its image has a container anywhere the metrics see. Not knowing - no metrics, a failed
+    /// query - is following it, as before.
+    /// </summary>
+    private async Task<bool> DeployedAsync(string repository, GitHubDeploymentOptions d, CancellationToken ct)
+    {
+        if (d.Services.Any(s => string.Equals(s.Repository?.Trim(), repository, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (images.TryGetValue(repository, out var known) && clock.UtcNow - known.At < ImageKnownFor)
+        {
+            return known.Deployed;
+        }
+
+        if (await QueryToolAsync(d, ct).ConfigureAwait(false) is not ({ } query, { } uid))
+        {
+            return true;
+        }
+
+        var any = await CountAsync(query, uid, ImageQuery(Regex.Escape(ImageOf(d, repository))), ct).ConfigureAwait(false);
+
+        if (any.Problem is not null)
+        {
+            return true;
+        }
+
+        var deployed = (any.Value ?? 0) > 0;
+        images[repository] = (deployed, clock.UtcNow);
+        return deployed;
+    }
+
+    private async Task<(AIFunction? Query, string? Uid)> QueryToolAsync(GitHubDeploymentOptions d, CancellationToken ct)
+    {
+        var uid = d.DatasourceUid is { Length: > 0 } own
+            ? own
+            : environment.CurrentValue.DatasourceUids.TryGetValue("prometheus", out var p) && !string.IsNullOrWhiteSpace(p) ? p : null;
+
+        if (uid is null)
+        {
+            return (null, null);
+        }
+
+        var tools = await grafana.GetToolsAsync(ct).ConfigureAwait(false);
+        return (tools.FirstOrDefault(t => t.Name == HealthBoard.ToolName), uid);
+    }
+
+    /// <summary>Containers of the image with any tag, in any state: whether the repository runs anywhere at all.</summary>
+    internal static string ImageQuery(string image) =>
+        $"count(kube_pod_container_info{{image=~\".*/{image}:.*\"}}) or vector(0)";
 
     private async Task<(int On, int All, string? Problem)> RolloutAsync(Followed f, GitHubDeploymentOptions d, CancellationToken ct)
     {

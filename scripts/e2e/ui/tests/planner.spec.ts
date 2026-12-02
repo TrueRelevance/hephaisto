@@ -38,6 +38,7 @@ const ITEMS: Record<string, string> = {
   row: 'acme/planning#9',
   activeFirst: 'acme/web#262',
   activeSecond: 'acme/api#461',
+  stagedDone: 'acme/web#270',
   ...JSON.parse(process.env.PLANNER_E2E_ITEMS ?? '{}'),
 };
 
@@ -598,7 +599,8 @@ test.describe('planner', () => {
       await said(page, `${ref(target)}: today`);
 
       await page.getByTestId('planner-view-today').click();
-      await expect(page).toHaveURL(/view=today/);
+      // Today is /planner itself (rc7).
+      await expect(page).toHaveURL(/\/planner$/);
 
       const board = await planner(page.request);
       const row = page.locator(`[data-testid="planner-today-row"][data-item="${target.itemId}"]`);
@@ -1130,11 +1132,85 @@ test.describe('planner', () => {
       await expect(claude.getByTestId('planner-execute-line')).toHaveText(`Execute github issue ${reference}`);
     });
 
+    test('the today view puts each issue at one stage, what needs the person first, and marks a merged one done', async ({ page }) => {
+      test.skip(LIVE, 'PRECONDITION: the stand-in seeds a merged issue planned for today');
+
+      const board = await planner(page.request, true);
+      const merged = board.items.find(i => ref(i) === ITEMS.stagedDone);
+      test.skip(!merged || merged.day !== 'Today', `PRECONDITION: the stand-in seeds ${ITEMS.stagedDone}, merged and planned for today`);
+
+      await open(page, '/planner');
+      const rows = page.getByTestId('planner-today-row');
+      await expect(rows.first()).toBeVisible();
+
+      // Every row has exactly one stage, and the parts come in the person's order.
+      const order = ['you', 'agents', 'open'];
+      const groups = await rows.evaluateAll(els => els.map(e => e.querySelector('[data-testid="planner-stage"]')?.getAttribute('data-group') ?? 'none'));
+      expect(groups).not.toContain('none');
+      expect([...groups].sort((a, b) => order.indexOf(a) - order.indexOf(b))).toEqual(groups);
+      const headings = await page.getByTestId('planner-stage-group').evaluateAll(els => els.map(e => e.getAttribute('data-group')));
+      expect(headings).toEqual(order.filter(g => groups.includes(g)));
+
+      // Nobody works on a plain issue of the day: open, and Claude can be asked for a plan.
+      const plain = board.items.find(i => i.day === 'Today' && !i.carriedOver && !i.active && i.pullRequests.length === 0 && !i.labels.includes('agent'));
+      if (plain) {
+        const row = page.locator(`[data-testid="planner-today-row"][data-item="${plain.itemId}"]`);
+        await expect(row).toHaveAttribute('data-stage', 'open');
+        await expect(row.getByTestId('planner-stage-words')).toHaveText('open');
+        if (board.triage) {
+          await expect(row.getByTestId('planner-stage-analyse')).toHaveText('analyse and plan');
+        }
+      }
+
+      // Merged with nothing deployed to follow: the person's, to mark done, with the pull request linked.
+      const row = page.locator(`[data-testid="planner-today-row"][data-item="${merged!.itemId}"]`);
+      await expect(row).toHaveAttribute('data-stage', 'can-be-done');
+      await expect(row.getByTestId('planner-stage')).toHaveAttribute('data-group', 'you');
+      await expect(row.getByTestId('planner-stage-link')).toHaveText('#271');
+      await expect(row.getByTestId('planner-today-close')).toHaveCount(0);
+
+      // The circuit first: the button is enabled once the page is live and knows the name.
+      await expect(row.getByTestId('planner-stage-done')).toBeEnabled({ timeout: 30_000 });
+      await row.getByTestId('planner-stage-done').click();
+      await said(page, `${ref(merged!)}: closed as done`);
+      await expect(row).toHaveCount(0);
+      await expect(page.locator(`[data-testid="planner-done-row"][data-item="${merged!.itemId}"]`)).toHaveCount(1);
+      await expect.poll(async () => (await truth(page.request, ref(merged!))).state, { timeout: 30_000 }).toBe('closed');
+      await expect.poll(async () => (await truth(page.request, ref(merged!))).fields.Status, { timeout: 30_000 }).toBe('Done');
+    });
+
+    test('every comment of an issue says when it was written, the full UTC time as its title', async ({ page }) => {
+      test.skip(LIVE, 'PRECONDITION: the stand-in seeds comments');
+
+      const board = await planner(page.request, true);
+      const target = board.items.find(i => i.day === 'Today' && !i.carriedOver);
+      test.skip(!target, 'PRECONDITION: nothing is planned for today on this board');
+
+      // Somebody comments on it now, on the other side.
+      const [owner, repo] = target!.repository.split('/');
+      const posted = await page.request.post(`${STANDIN}/github/control/repos/${owner}/${repo}/issues/${target!.number}/comments`, { data: { body: 'A comment with a time.', login: 'somebody' } });
+      expect(posted.ok()).toBeTruthy();
+
+      await open(page, `/planner?view=today&detail=${encodeURIComponent(target!.itemId)}`);
+      const times = page.getByTestId('planner-comment-time');
+      await expect(times.first()).toBeVisible({ timeout: 30_000 });
+      // Written just now: today's, so the time alone.
+      await expect(times.last().locator('time')).toHaveText(/^\d{2}:\d{2}$/);
+
+      for (const time of await times.locator('time').all()) {
+        // 14:05 today, "yesterday 14:05", else the date and the time - never just "today".
+        await expect(time).toHaveText(/^(\d{2}:\d{2}|yesterday \d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2})$/);
+        await expect(time).toHaveAttribute('title', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z$/);
+        await expect(time).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+      }
+    });
+
     test('the today view shows an issue in detail with every button, Claude is asked from there, and the line for Claude Code is copied', async ({ page }) => {
       test.skip(LIVE, 'PRECONDITION: asking Claude on github.com is not part of the live tier');
 
       const board = await planner(page.request, true);
-      const target = board.items.find(i => i.day === 'Today' && !i.carriedOver);
+      // One with no pull request: a merged one's row says "mark done" instead (rc8).
+      const target = board.items.find(i => i.day === 'Today' && !i.carriedOver && !i.active && i.pullRequests.length === 0);
       test.skip(!target, 'PRECONDITION: nothing is planned for today on this board');
 
       await open(page, '/planner?view=today');

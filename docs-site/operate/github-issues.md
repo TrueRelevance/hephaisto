@@ -15,7 +15,7 @@ nothing.
 | Ask GitHub, every `github.pollInterval`, which open issues are assigned to its account in the repositories you listed | Take an issue from a repository that is not listed, however it is assigned |
 | Plan a taken issue with a read-only coder Job, under `codeFix.mode` and every `codeFix` cap | Investigate anything: there is no incident, no alert and no running image behind an issue |
 | Post the plan on the issue, and say there how to answer it | Act on a comment's text. What is approved is the plan as Hephaisto stored it |
-| After an approval, push **one** branch and open a **draft** pull request whose description says `Closes owner/repo#n` | Merge, review, deploy, or open anything but a draft |
+| After an approval, push **one** branch and open a **draft** pull request whose description says `Part of owner/repo#n` (since v0.16.0-rc8; `Closes` before: the issue stays open until its deployment is checked) | Merge, review, deploy, or open anything but a draft |
 | Follow that pull request until it is merged (the work item is done) or closed | Plan the same issue twice. To have it planned again, hand it over again |
 | Stop — and delete a running Job — when the account is unassigned or the issue is closed | Read an edit of the issue made after it was taken: the text travels as it was then |
 
