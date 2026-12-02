@@ -179,16 +179,28 @@ public static class SignalMapper
     /// A Job that exhausted its backoffLimit. The Job object records only that it failed -
     /// the JobFailed runbook sends the investigation to a failed pod's previous logs for why.
     /// </summary>
+    /// <param name="notBefore">
+    /// A Job that failed before this is dropped (#323). A failed Job object stays for its
+    /// CronJob's failedJobsHistoryLimit, and every ten-minute relist handed it in again: one
+    /// failure opened an incident every ten minutes, and an incident that healed was reopened by
+    /// the next relist. As with events, the failure is reported when it happens.
+    /// </param>
     public static Signal? FromJob(
         V1Job job,
         string cluster,
         DateTimeOffset now,
-        OwnerLookup? lookup = null)
+        OwnerLookup? lookup = null,
+        DateTimeOffset? notBefore = null)
     {
         ArgumentNullException.ThrowIfNull(job);
 
         var failed = job.Status?.Conditions?.FirstOrDefault(c => c.Type == "Failed" && IsTrue(c.Status));
         if (failed is null)
+        {
+            return null;
+        }
+
+        if (notBefore is { } cutoff && Timestamp(failed.LastTransitionTime) is { } failedAt && failedAt < cutoff)
         {
             return null;
         }
@@ -485,8 +497,10 @@ public static class SignalMapper
     /// <paramref name="pods"/> are the pods of the target's namespace. A workload with an owner
     /// is every pod that owner controls, so a crash-looping pod that a rollout replaced counts as
     /// healed and one healthy replica beside a broken one does not. No pod at all is not healed:
-    /// the workload was deleted or scaled to nothing, which is the sweeper's to expire. A Job is
-    /// never healed here, because its pods finish rather than keep running.
+    /// the workload was deleted or scaled to nothing, which is the sweeper's to expire. A bare Job
+    /// is never healed here, because its pods finish rather than keep running. A CronJob's is
+    /// once its newest finished run succeeded (#323): the failure was followed by a good run,
+    /// while a CronJob that fails again keeps its incident.
     /// </remarks>
     public static string? HealedWorkload(
         TargetRef target,
@@ -513,12 +527,34 @@ public static class SignalMapper
                 : string.Equals(p.Metadata?.Name, target.Name, StringComparison.Ordinal))
             .ToList();
 
+        if (owned && string.Equals(target.OwnerKind, "CronJob", StringComparison.Ordinal))
+        {
+            return NewestRunSucceeded(target, its);
+        }
+
         if (its.Count == 0 || !its.TrueForAll(p => IsHealed(p, now, quiet)))
         {
             return null;
         }
 
         return $"{its.Count} pod(s) of {target.WorkloadKey} running and ready, none restarted for {quiet}";
+    }
+
+    /// <summary>
+    /// A CronJob's runs finish, so "running cleanly" cannot be asked. Its newest finished pod
+    /// answers instead: Succeeded means a run after the failure went through. A run still in
+    /// progress says nothing yet, and no finished pod at all is not healed.
+    /// </summary>
+    private static string? NewestRunSucceeded(TargetRef target, List<V1Pod> pods)
+    {
+        var newest = pods
+            .Where(p => p.Metadata?.DeletionTimestamp is null
+                && p.Status?.Phase is "Succeeded" or "Failed")
+            .MaxBy(p => p.Metadata?.CreationTimestamp ?? DateTime.MinValue);
+
+        return newest is not null && string.Equals(newest.Status?.Phase, "Succeeded", StringComparison.Ordinal)
+            ? $"the newest finished run of CronJob {target.OwnerName} ({newest.Metadata?.Name}) succeeded"
+            : null;
     }
 
     private static bool RunsCleanly(V1ContainerStatus status, DateTimeOffset now, TimeSpan quiet) =>

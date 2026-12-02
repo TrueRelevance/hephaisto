@@ -382,6 +382,40 @@ public class SignalMapperTests
         SignalMapper.FromJob(job, K8sFixtures.Cluster, K8sFixtures.Now).Should().BeNull();
     }
 
+    /// <summary>
+    /// A failed Job stays for its CronJob's failedJobsHistoryLimit, and the ten-minute relist
+    /// reported it every time: one failure opened an incident every ten minutes, and a healed one
+    /// was reopened (#323).
+    /// </summary>
+    [Fact]
+    public void A_Job_that_failed_before_the_quiet_period_is_dropped()
+    {
+        var job = new V1Job
+        {
+            Metadata = K8sFixtures.Meta("hourly-29935260", K8sFixtures.OwnedBy("CronJob", "hourly")),
+            Status = new V1JobStatus
+            {
+                Failed = 1,
+                Conditions =
+                [
+                    new V1JobCondition
+                    {
+                        Type = "Failed",
+                        Status = "True",
+                        Reason = "BackoffLimitExceeded",
+                        LastTransitionTime = K8sFixtures.Now.AddMinutes(-30).UtcDateTime,
+                    },
+                ],
+            },
+        };
+
+        SignalMapper.FromJob(job, K8sFixtures.Cluster, K8sFixtures.Now, notBefore: K8sFixtures.Now.AddMinutes(-10))
+            .Should().BeNull();
+        SignalMapper.FromJob(job, K8sFixtures.Cluster, K8sFixtures.Now, notBefore: K8sFixtures.Now.AddMinutes(-40))
+            .Should().NotBeNull();
+        SignalMapper.FromJob(job, K8sFixtures.Cluster, K8sFixtures.Now).Should().NotBeNull("no cut-off without healing");
+    }
+
     [Fact]
     public void A_FailedScheduling_event_maps_to_Unschedulable()
     {
@@ -580,6 +614,42 @@ public class SignalMapperTests
         SignalMapper.HealedWorkload(
                 new TargetRef { Namespace = K8sFixtures.Namespace, Kind = "Job", Name = "nightly" }, [pod], null, K8sFixtures.Now, Quiet)
             .Should().BeNull();
+    }
+
+    /// <summary>
+    /// A CronJob's pods finish, so they never "run cleanly": its JobFailed incidents stayed open
+    /// after every later run succeeded (#323). Its newest finished run answers instead.
+    /// </summary>
+    [Fact]
+    public void A_CronJob_is_healed_once_its_newest_finished_run_succeeded()
+    {
+        var lookup = K8sFixtures.LookupOf(
+            K8sFixtures.Meta("hourly-1", K8sFixtures.OwnedBy("CronJob", "hourly")),
+            K8sFixtures.Meta("hourly-2", K8sFixtures.OwnedBy("CronJob", "hourly")),
+            K8sFixtures.Meta("hourly-3", K8sFixtures.OwnedBy("CronJob", "hourly")));
+        var target = new TargetRef { Namespace = K8sFixtures.Namespace, Kind = "Job", Name = "hourly-1", OwnerKind = "CronJob", OwnerName = "hourly" };
+
+        V1Pod Run(string job, string phase, int hoursAgo)
+        {
+            var pod = K8sFixtures.Pod($"{job}-x", phase: phase, owners: [K8sFixtures.OwnedBy("Job", job)]);
+            pod.Metadata.CreationTimestamp = K8sFixtures.Now.AddHours(-hoursAgo).UtcDateTime;
+            return pod;
+        }
+
+        var failed = Run("hourly-1", "Failed", 3);
+
+        SignalMapper.HealedWorkload(target, [failed, Run("hourly-2", "Succeeded", 2)], lookup, K8sFixtures.Now, Quiet)
+            .Should().Contain("hourly-2-x");
+
+        // Failed again after a good run: still broken.
+        SignalMapper.HealedWorkload(target, [failed, Run("hourly-2", "Succeeded", 2), Run("hourly-3", "Failed", 1)], lookup, K8sFixtures.Now, Quiet)
+            .Should().BeNull();
+
+        // A run in progress says nothing yet; only the failure has finished.
+        SignalMapper.HealedWorkload(target, [failed, Run("hourly-2", "Running", 0)], lookup, K8sFixtures.Now, Quiet)
+            .Should().BeNull();
+
+        SignalMapper.HealedWorkload(target, [], lookup, K8sFixtures.Now, Quiet).Should().BeNull();
     }
 
     /// <summary>

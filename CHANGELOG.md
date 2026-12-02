@@ -45,6 +45,15 @@ everything happening now.
   and the weekly review linked. The planner's former today view is the today page;
   `/planner?view=today` redirects there.
 
+### Fixed
+- **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded
+  ([#323](https://github.com/TrueRelevance/hephaisto/issues/323)). Its pods finish, so the
+  "running and ready" check never applied, and every such incident stayed open until closed by
+  hand (19 for one hourly job). A CronJob that fails again keeps its incident.
+- **A failed Job is reported once**, when it fails. The ten-minute relist handed every failed Job
+  that still exists in again; one failure of cait-daily-job-hourly opened three incidents ten minutes apart, and it would have
+  reopened a healed one. As with warnings, a failure older than `healedAfter` is not reported.
+
 ### Removed
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no
   longer in the console. The coder Job, an incident's code fix (on the incident page), a work

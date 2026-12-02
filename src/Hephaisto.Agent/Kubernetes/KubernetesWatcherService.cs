@@ -437,7 +437,11 @@ public sealed class KubernetesWatcherService : BackgroundService
     private async Task HandleJobAsync(V1Job job, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        if (SignalMapper.FromJob(job, options.ClusterName, now) is null)
+
+        // See FromJob: a relist hands every failed Job that still exists in again.
+        DateTimeOffset? notBefore = HealingOn ? now - options.HealedAfter : null;
+
+        if (SignalMapper.FromJob(job, options.ClusterName, now, notBefore: notBefore) is null)
         {
             return;
         }
@@ -445,7 +449,7 @@ public sealed class KubernetesWatcherService : BackgroundService
         var ns = job.Metadata?.NamespaceProperty ?? string.Empty;
         await owners.WarmAsync(job.Metadata, ns, ct).ConfigureAwait(false);
 
-        if (SignalMapper.FromJob(job, options.ClusterName, now, owners.Lookup) is { } signal)
+        if (SignalMapper.FromJob(job, options.ClusterName, now, owners.Lookup, notBefore) is { } signal)
         {
             Enqueue(signal);
         }
