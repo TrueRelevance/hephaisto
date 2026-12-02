@@ -97,6 +97,8 @@ test('the prompts name the issue, the closing keyword, the reviewer and what not
   assert.match(p, /gh issue view 3 -R acme\/api --comments/);
   assert.match(p, /tr-agent-dev/);
   assert.match(p, /Never merge/);
+  assert.match(p, /start from the newest one/, 'the analysis\'s implementation plan is where an agent starts (rc6)');
+  assert.match(p, /where you deviated from it and why/);
   const m = reviewMessage(pr(9, 'OPEN', ''), 'acme/api', { id: 4, sha: H2, verdict: 'request_changes', round: 3, url: 'https://x' }, true);
   assert.match(m, /changes requested/);
   assert.match(m, /pulls\/9\/comments/);
@@ -180,6 +182,9 @@ test('the analysis prompt asks first, forbids changes and GitHub comments, and n
   assert.match(text, /gh issue view 7 -R acme\/api --comments/);
   assert.match(text, /read-only: change no code, open no pull request/);
   assert.match(text, /Do not comment on GitHub yourself/);
+  assert.match(text, /implementation plan a coding agent will start from/);
+  assert.match(text, /Cait first when a shared model changes/);
+  assert.match(text, /"plan": "markdown: the implementation plan"/);
   assert.match(text, /write your answer as JSON to \/tmp\/a\.json \(write \/tmp\/a\.json\.tmp first/);
   assert.doesNotMatch(analysisPrompt(ask('acme/api', 7), '/tmp/a.json'), /What they asked/);
 });
@@ -188,5 +193,6 @@ test('an answer needs a summary; lists keep only their strings', () => {
   assert.equal(readAnswer(null), null);
   assert.equal(readAnswer({ analysis: 'x' }), null);
   assert.equal(readAnswer({ summary: '  ' }), null);
-  assert.deepEqual(readAnswer({ summary: 'fine', labels: ['bug', 3], steps: 'no' }), { summary: 'fine', analysis: '', labels: ['bug'], steps: undefined, questions: undefined });
+  assert.deepEqual(readAnswer({ summary: 'fine', labels: ['bug', 3], steps: 'no' }), { summary: 'fine', analysis: '', plan: undefined, labels: ['bug'], steps: undefined, questions: undefined });
+  assert.equal(readAnswer({ summary: 'fine', plan: '1. Cait' })!.plan, '1. Cait');
 });

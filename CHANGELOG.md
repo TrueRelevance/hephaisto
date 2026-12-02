@@ -75,6 +75,14 @@ Grafana; Hephaisto is the one screen in front of them, and stores only what none
   the comment quotes it. Analysis sessions do not count as the repository's agent and are
   archived once answered. No runner, or none took it within `pickUpWithin` (3 min): the coder
   Job answers as before, and its comment says *Limited analysis: no code or production access*.
+- **Analyse and plan** (rc6). The button (was *ask Claude*) now also asks for an
+  **implementation plan**, its own section of the analysis comment: repositories in order (Cait
+  first when a model changes), files and what changes in each, the smallest option, risks,
+  tests, how to verify locally; *None needed* for a question. A limited Job writes none and says
+  so. A coding agent the issue is handed to starts from the newest analysis's plan: the runner's
+  agent is told to and says in its pull request where it deviated; a coder Job's first plan is
+  given that comment (agent's account and marker only). `analyse_planner_issue` is described
+  accordingly. The answer file's new field is `plan`.
 
 ## v0.15.0 — unreleased
 

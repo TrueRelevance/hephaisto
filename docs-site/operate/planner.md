@@ -173,7 +173,7 @@ organisation's enabled issue types; a token that may not read them leaves the ty
 
 ### Asking Claude
 
-*Ask Claude* on an issue's details, or the tick on a new issue, starts one **coder Job** of phase
+*Analyse and plan* (*ask Claude* until v0.16.0-rc5) on an issue's details, or the tick on a new issue, starts one **coder Job** of phase
 `triage`. It runs Claude Code read-only in dev-context - the team's notes and memory, which is
 what places an issue in a service - with the issue's title, author and description and the labels
 its repository has. It answers labels, a summary, an analysis, steps and open questions.
@@ -217,6 +217,18 @@ ask goes to the runner on the developer machine first, when one reported in the 
 | `triage.runnerDeadline` | `00:30:00` | a session that took the ask and has not answered by then: given up, nothing on the issue |
 
 Without a runner that reported lately the Job starts at once and is marked limited the same way.
+
+#### The implementation plan (v0.16.0-rc6)
+
+The session also writes an **implementation plan**, its own section of the comment: the
+repositories in order (Cait first when a shared model changes), the files and what changes in
+each, the smallest option, risks, tests, and how the owner verifies it locally. For a question
+the plan is *None needed*. A limited Job writes none, and the section says so.
+
+When the issue is later handed to a coding agent, the agent starts from the newest analysis's
+plan: the runner's session is told to (and to say in its pull request where it deviated), and a
+coder Job's first plan is given that comment - believed only from the agent's account with the
+marker, as the planner believes it - and says in its summary where it differs.
 
 ### A later day is a date on the board
 
@@ -359,7 +371,7 @@ one opened with `gh issue create` waits for the next board read, and for somebod
 | `update_planner_issue` | may write | day, fields, assignee, worked on now, title, description |
 | `close_planner_issue` | may write | close as done or not planned, after an optional comment |
 | `comment_on_planner_issue` | may write | a comment, open or closed |
-| `analyse_planner_issue` | approver | ask Claude: the planner's button, for an open issue - also to ask again after a Job failed; `request` is the box beside the button |
+| `analyse_planner_issue` | approver | analyse and plan: the planner's button, for an open issue - also to ask again after a Job failed; `request` is the box beside the button |
 | `message_planner_agent` | approver | a message for the coding agent on an open issue, handed to its session once by the runner; hands the issue to an agent first when it is not with one |
 | `get_weekly_review` | any token | the weekly review ([#312](https://github.com/TrueRelevance/hephaisto/issues/312)): the newest run, the counts, and the verdicts - reason, evidence, confidence, suggested priority, a person's decision - by tab and repository |
 
@@ -429,7 +441,7 @@ codeFix:
 
 The chart refuses `planner.enabled` without `github.enabled`, without an owner or without a
 number, and `planner.triage.enabled` or `planner.review.enabled` without `codeFix.enabled`; the agent refuses the first three
-at startup, and a click on *ask Claude* says so when the coder has no image or no dev-context.
+at startup, and a click on *analyse and plan* says so when the coder has no image or no dev-context.
 
 Asking Claude costs one read-only Claude Code run on the coder's model credential: notional with
 a subscription token (`CLAUDE_CODE_OAUTH_TOKEN`), metered with an API key, and capped by
@@ -517,7 +529,7 @@ kubectl -n hephaisto-coder get jobs -l hephaisto.dev/phase=review    # a review 
   closed issue can be commented on, not changed. An issue opened elsewhere a minute ago is found
   after the next read, or with `refresh: true`.
 - **A run of Claude's lives in the agent's memory**, its answer on GitHub. A restart forgets a run
-  that was still going: the Job ends by its deadline, nothing is put on the issue, and *ask Claude*
+  that was still going: the Job ends by its deadline, nothing is put on the issue, and *analyse and plan*
   asks again. The analysis shown is read from the issue's first hundred comments.
 - **Claude labels, and does not set fields.** Priority, area and status are the person's buttons.
 - **The weekly review reads at most a thousand open issues** - GitHub's search stops there. A run

@@ -81,6 +81,8 @@ export interface AnalysisAsk {
 export interface AnalysisAnswer {
   summary: string;
   analysis: string;
+  /** The implementation plan, markdown (rc6): what a coding agent starts from. */
+  plan?: string;
   labels?: string[];
   steps?: string[];
   questions?: string[];
@@ -206,6 +208,7 @@ export function readAnswer(raw: unknown): AnalysisAnswer | null {
   return {
     summary: a.summary,
     analysis: typeof a.analysis === 'string' ? a.analysis : '',
+    plan: typeof a.plan === 'string' && a.plan.trim() ? a.plan : undefined,
     labels: list(a.labels),
     steps: list(a.steps),
     questions: list(a.questions),
@@ -391,6 +394,9 @@ export function startPrompt(item: WorkItem, reviewer: string | null, messages: A
     `The pull request is reviewed independently by Hephaisto${reviewer ? ` (GitHub account ${reviewer})` : ''}. When its review arrives you will be told here; answer every comment then - fix and push, or reply on the thread why not.`,
     'Never merge the pull request and never push to the default branch: a person merges.',
     'If the issue is unclear, ask on the issue (gh issue comment) and say so here, instead of guessing.',
+    '',
+    'If the issue has a comment "Claude\'s analysis" by Hephaisto with an "Implementation plan", start from the newest one: check it against the code, follow it where it holds,',
+    'and say in the pull request\'s description where you deviated from it and why.',
     ...asked,
   ].join('\n').trimEnd();
 }
@@ -409,11 +415,18 @@ export function analysisPrompt(item: WorkItem, file: string): string {
     'Find out instead of guessing: look the numbers up, read the code that produces them, and say what you saw and where.',
     ask.request ? 'Answer what was asked.' : 'Say what the issue is, whether it is real, where it lies, and what to do about it.',
     '',
+    'Then write the implementation plan a coding agent will start from when the issue is handed to one:',
+    '- the repositories in order (Cait first when a shared model changes, then each service);',
+    '- in each, the files and what changes in them;',
+    '- the smallest option that does what is asked, and a bigger one only if it is worth naming;',
+    '- risks, the tests to add or change, and how the owner verifies it locally (Tilt, the dev cluster).',
+    'Read the code you name. When nothing is to be built - a question, an answer - the plan is "None needed." and one sentence why.',
+    '',
     'This is read-only: change no code, open no pull request, commit nothing, and never kubectl, write, restart or scale anything in production.',
     'Do not comment on GitHub yourself: Hephaisto posts your answer on the issue as Claude\'s analysis, from its own account.',
     '',
     `When you are done, write your answer as JSON to ${file} (write ${file}.tmp first, then mv it there):`,
-    '{"summary": "one or two sentences: the answer", "analysis": "markdown: what you found, with the numbers and where they come from", "labels": ["names from: gh label list -R ' +
+    '{"summary": "one or two sentences: the answer", "analysis": "markdown: what you found, with the numbers and where they come from", "plan": "markdown: the implementation plan", "labels": ["names from: gh label list -R ' +
       item.repository +
       '"], "steps": ["what to do, in order"], "questions": ["what only a person can answer"]}',
     'Links and @-mentions show as plain text on the issue, so name dashboards, queries and files in words or code spans.',

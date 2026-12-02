@@ -56,7 +56,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    not handed on yet, all in one, when the agent's turn is over. What was handed on is kept per
    issue in `~/.config/hephaisto-runner/state.json`, so a session started again is not told twice.
 4. **Answers asks for Claude's analysis** (rc5, [Asking Claude](./planner#on-the-developer-machine-v0-16-0-rc5)).
-   An ask from the planner's *ask Claude* starts a session titled `owner/repo#n analysis <attempt>`
+   An ask from the planner's *analyse and plan* (rc6; *ask Claude* until rc5) starts a session titled `owner/repo#n analysis <attempt>`
    in the checkout, beside the repository's agent if there is one. It investigates read-only and
    writes its answer to `~/.config/hephaisto-runner/analysis/<attempt>.json`; the next pass hands
    that to `POST /api/runner/analysis` and archives the session. An answer file that is not JSON

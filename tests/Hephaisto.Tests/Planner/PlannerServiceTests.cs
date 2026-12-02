@@ -674,7 +674,8 @@ public sealed class PlannerServiceTests
 
         runner.PickedUp(start.Run.AttemptId, "macstudio");
         var (outcome, message) = await runner.AnswerAsync(
-            new RunnerAnalysis(start.Run.AttemptId, "Yes: it grows since 08:00.", "The consumer lags on partition 3.", ["bug", "invented"], ["Look at the consumer."], [], null), "flo", Ct);
+            new RunnerAnalysis(start.Run.AttemptId, "Yes: it grows since 08:00.", "The consumer lags on partition 3.", ["bug", "invented"], ["Look at the consumer."], [], null,
+                "1. Cait: `Models/Segment.cs` gets the field.\n2. The service reads it."), "flo", Ct);
 
         outcome.Should().Be(TriageAnswerOutcome.Posted, message);
         var run = runner.Run("acme/api", 431)!;
@@ -689,6 +690,8 @@ public sealed class PlannerServiceTests
         comment.Should().Contain("**Asked.** Is the 9m lag a problem?");
         comment.Should().Contain("**Summary.** Yes: it grows since 08:00.");
         comment.Should().Contain("answered by a session on `macstudio`");
+        comment.Should().Contain("#### Implementation plan\n\n1. Cait: `Models/Segment.cs` gets the field.", "the plan a coding agent starts from (rc6)");
+        comment.Should().Contain("**Next steps**");
         comment.Should().NotContain("Limited analysis");
         comment.Should().NotContain("$0.00");
 
@@ -728,6 +731,7 @@ public sealed class PlannerServiceTests
         runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Done);
         var comment = github.Comments.Single().Comment.Body;
         comment.Should().Contain("*Limited analysis: no code or production access.");
+        comment.Should().Contain("#### Implementation plan\n\n*None: a limited analysis cannot see the code.", "a Job writes no plan, and says so");
         comment.Should().Contain("**Asked.** Why?");
     }
 

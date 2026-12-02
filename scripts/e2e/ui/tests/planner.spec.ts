@@ -1168,7 +1168,7 @@ test.describe('planner', () => {
       await expect(claude.getByTestId('planner-claude-message')).toContainText(`Claude is reading ${ref(target!)}`);
       await expect(claude.getByTestId('planner-claude-analysis')).toContainText('FAKE SDK triage', { timeout: 120_000 });
       await expect(claude.getByTestId('planner-claude-done')).toContainText(`labelled ${FAKE_LABEL}`);
-      await expect(claude.getByTestId('planner-claude-ask')).toHaveText('ask Claude again');
+      await expect(claude.getByTestId('planner-claude-ask')).toHaveText('analyse and plan again');
       await expect.poll(async () => (await truth(page.request, ref(target!))).labels, { timeout: 30_000 }).toContain(FAKE_LABEL);
 
       await detail.getByTestId('planner-detail-close').click();

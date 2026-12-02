@@ -405,8 +405,13 @@ public sealed class CodeFixCoordinator(
     /// <param name="repositoryListed">The work item's repository is one the install lists for issues.</param>
     /// <param name="conversation">
     /// For a work item that is planned AGAIN: the comments on its issue that are passed on, as
-    /// the caller read and chose them. Ignored for a first attempt, whose request carries none.
+    /// the caller read and chose them. For a first attempt (rc6): Claude's newest analysis of the
+    /// issue only, when there is one - the plan starts from its implementation plan.
     /// </param>
+    /// <summary>What a first plan is given of the comments: Claude's analysis, passed on as such, and nothing else.</summary>
+    private static IReadOnlyList<CodeFixWorkItemComment>? FirstPlan(IReadOnlyList<CodeFixWorkItemComment>? conversation) =>
+        conversation?.Where(c => c.Author == GitHub.GitHubIssuePoller.AnalysisAuthor).TakeLast(1).ToList() is { Count: > 0 } kept ? kept : null;
+
     public async Task<WorkItemEvaluation> EvaluateWorkItemAsync(
         Guid workItemId,
         RepositoryBinding? repository,
@@ -537,7 +542,7 @@ public sealed class CodeFixCoordinator(
                 CodeFixPhase.Plan,
                 item,
                 null,
-                existing is null ? null : conversation,
+                existing is null ? FirstPlan(conversation) : conversation,
                 existing is null ? null : PreviousPlan(earlier)),
             CodeFixContract.Json);
 

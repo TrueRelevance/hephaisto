@@ -58,6 +58,7 @@ public sealed record TriageRun(
 /// <summary>What a runner's session answered for an ask (<c>POST /api/runner/analysis</c>).</summary>
 /// <param name="Analysis">Markdown, a model's text: posted through the same neutralisers as a Job's.</param>
 /// <param name="Labels">Names among the repository's labels; Hephaisto puts on only those it has.</param>
+/// <param name="Plan">The implementation plan, markdown (rc6): what a coding agent starts from. "None needed" for a question.</param>
 public sealed record RunnerAnalysis(
     Guid AttemptId,
     string? Summary,
@@ -65,7 +66,8 @@ public sealed record RunnerAnalysis(
     IReadOnlyList<string>? Labels,
     IReadOnlyList<string>? Steps,
     IReadOnlyList<string>? Questions,
-    string? Runner);
+    string? Runner,
+    string? Plan = null);
 
 public enum TriageAnswerOutcome
 {
@@ -269,9 +271,9 @@ public sealed class TriageRunner(
             return (TriageAnswerOutcome.NotWaiting, "no ask with that attempt waits for a runner: it ended, went to the coder Job, or Hephaisto restarted");
         }
 
-        if (string.IsNullOrWhiteSpace(answer.Summary) || answer.Summary.Length > 2000 || (answer.Analysis?.Length ?? 0) > 40_000)
+        if (string.IsNullOrWhiteSpace(answer.Summary) || answer.Summary.Length > 2000 || (answer.Analysis?.Length ?? 0) > 40_000 || (answer.Plan?.Length ?? 0) > 40_000)
         {
-            return (TriageAnswerOutcome.Invalid, "an answer needs a summary (at most 2000 characters) and an analysis of at most 40000");
+            return (TriageAnswerOutcome.Invalid, "an answer needs a summary (at most 2000 characters), and an analysis and a plan of at most 40000 each");
         }
 
         // One answer per ask, also when two arrive at once: the first takes it.
@@ -330,7 +332,7 @@ public sealed class TriageRunner(
         // The runner's own name (what /agents shows), else the one that took it, else the login that sent it.
         var name = !string.IsNullOrWhiteSpace(answer.Runner) ? answer.Runner.Trim() : run.Runner ?? runner;
         var issue = new TriageIssue(run.Repository, run.Number, run.Url, string.Empty, null, string.Empty, null);
-        var (done, message) = await planner.ApplyTriageAsync(issue, result, labels.Value!, run.RequestedBy, ct, new TriageNote(run.Request, name, false)).ConfigureAwait(false);
+        var (done, message) = await planner.ApplyTriageAsync(issue, result, labels.Value!, run.RequestedBy, ct, new TriageNote(run.Request, name, false, answer.Plan?.Trim())).ConfigureAwait(false);
 
         // The run as it is now (a pass may have marked it picked up meanwhile), with the runner that answered.
         if (runs.TryGetValue(key, out var current) && current.AttemptId == run.AttemptId && runs.TryUpdate(key, current with { Runner = name }, current))

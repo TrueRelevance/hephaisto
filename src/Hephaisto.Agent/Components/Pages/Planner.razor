@@ -652,7 +652,7 @@ else
                     Opened on GitHub by the agent's account, put on the board with the fields chosen here, and recorded under your name.
                     @if (Triage.Enabled)
                     {
-                        <text>With "ask Claude" ticked, Claude then labels it with the repository's own labels and posts an analysis and a plan as a comment.</text>
+                        <text>With "analyse and plan" ticked, Claude then labels it with the repository's own labels and posts an analysis and an implementation plan as a comment.</text>
                     }
                 </p>
 
@@ -749,7 +749,7 @@ else
                     {
                         <label class="hp-planner-new-claude">
                             <input type="checkbox" @bind="_newTriage" disabled="@_busy" data-testid="planner-new-triage" />
-                            ask Claude to label it and write an analysis
+                            analyse and plan: Claude labels it and writes an analysis and an implementation plan
                         </label>
                     }
                     <button type="button" class="hp-submit" data-testid="planner-new-submit" title="@LockedBecause"

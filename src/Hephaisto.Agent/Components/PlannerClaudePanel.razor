@@ -36,7 +36,7 @@
         @if (Triage.Enabled)
         {
             <button type="button" data-testid="planner-claude-ask" disabled="@(Locked || _run is { State: TriageState.Running })" title="@LockedBecause"
-                    @onclick="AskAsync">@(_analysis is null ? "ask Claude" : "ask Claude again")</button>
+                    @onclick="AskAsync">@(_analysis is null ? "analyse and plan" : "analyse and plan again")</button>
         }
     </div>
 
@@ -71,7 +71,7 @@
         <p class="hp-muted" data-testid="planner-claude-none">
             @if (Triage.Enabled)
             {
-                <text>Claude has not analysed this issue yet. Ask, and it labels the issue with the repository's own labels and posts its analysis and plan as a comment. Write what it should look at in the box, if anything in particular.</text>
+                <text>Claude has not analysed this issue yet. <em>Analyse and plan</em> has it investigate the issue with the code and production's metrics and logs, label it with the repository's own labels, and post its analysis and an implementation plan as a comment - the plan a coding agent starts from when the issue is handed over. Write what it should look at in the box, if anything in particular.</text>
             }
             else
             {

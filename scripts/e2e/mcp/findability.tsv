@@ -63,3 +63,4 @@ add a note entry for the alert	add_alert_note_entry
 feedback on the diagnosis	submit_incident_feedback
 reinvestigate incident	reinvestigate_incident
 remediation actions proposed	get_incident_actions
+write an implementation plan for the github issue before an agent takes it	analyse_planner_issue

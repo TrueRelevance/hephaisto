@@ -153,7 +153,7 @@ public sealed partial class McpPlanner(
             ? [
                 $"update_planner_issue {{\"issue\":\"{item.Reference}\",\"day\":\"today\"}} - plan it for today; also fields, assignee, title, worked on now",
                 $"comment_on_planner_issue {{\"issue\":\"{item.Reference}\",\"text\":\"...\"}}",
-                $"analyse_planner_issue {{\"issue\":\"{item.Reference}\"}} - {(analysis is null ? "ask Claude for an analysis" : "ask Claude again")}; needs the approver role",
+                $"analyse_planner_issue {{\"issue\":\"{item.Reference}\"}} - {(analysis is null ? "analyse and plan it with Claude" : "analyse and plan it again")}; needs the approver role",
                 $"close_planner_issue {{\"issue\":\"{item.Reference}\",\"reason\":\"done\"}}",
             ]
             : [$"comment_on_planner_issue {{\"issue\":\"{item.Reference}\",\"text\":\"...\"}} - it is closed; a comment is still possible"];

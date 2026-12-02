@@ -113,9 +113,9 @@ public sealed class McpPlannerTools(McpPlanner planner)
         CancellationToken cancellationToken = default) =>
         McpAnswer.Of(await planner.CommentAsync(Caller(user), issue, text, onBehalfOf, cancellationToken).ConfigureAwait(false));
 
-    [McpServerTool(Name = "analyse_planner_issue", Title = "Ask Claude about a planner issue", Destructive = false, Idempotent = false, OpenWorld = true)]
+    [McpServerTool(Name = "analyse_planner_issue", Title = "Analyse and plan a planner issue with Claude", Destructive = false, Idempotent = false, OpenWorld = true)]
     [Authorize(Policy = McpExtensions.ApprovePolicy)]
-    [Description("Analyse a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Ask Claude button. A session on the developer machine reads the issue with its comments, the code and production's metrics and logs, answers what is asked, and Hephaisto posts the repository's labels and one analysis comment on the issue; when no developer machine takes it, a coder Job answers from the issue and dev-context only, marked as limited. get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token.")]
+    [Description("Analyse and plan a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Analyse and plan button. A session on the developer machine reads the issue with its comments, the code and production's metrics and logs, answers what is asked and writes an implementation plan, and Hephaisto posts the repository's labels and one analysis comment with the plan on the issue; a coding agent the issue is handed to starts from that plan. When no developer machine takes it, a coder Job answers from the issue and dev-context only, marked as limited and without a plan. get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token.")]
     public async Task<string> AnalysePlannerIssueAsync(
         ClaimsPrincipal user,
         [Description(IssueHelp)] string issue,

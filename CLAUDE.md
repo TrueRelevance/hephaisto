@@ -679,13 +679,19 @@ minutes - so a red live run is read request by request before it is believed.
   belief did not widen. No session reported within `pickUpWithin` -> the same attempt becomes a
   Job, `Limited`, and its comment says so; a session that took it has `runnerDeadline`. The
   session itself never writes on GitHub.
+- **The analysis carries an implementation plan (rc6).** `RunnerAnalysis.Plan` -> `TriageNote.Plan`
+  -> the comment's `#### Implementation plan` (a limited Job's says *None*). The button is
+  *analyse and plan*. A coding agent starts from it: the runner's `startPrompt` says so, and a
+  coder Job's FIRST plan gets the newest analysis as its one comment
+  (`GitHubIssuePoller.Analysis`, author `AnalysisAuthor`, agent's account + marker only;
+  `CodeFixCoordinator.FirstPlan` drops anything else) - `issue-block.md` explains it to the Job.
 - **GitHub loses items, and a board acts by itself.** An issue added to a project sometimes gets
   an item and is never listed; `auto-close issue` closes an issue whose status reaches the last
   column. Both are in `scripts/e2e/planner-live.sh` and its spec, which is why they look the way
   they do.
 
 - **MCP (#307): `McpPlannerTools` -> `McpPlanner` -> `PlannerService`**, and `TriageRunner` for
-  `analyse_planner_issue` only (the Ask Claude button, approver role as in the console), nothing else.
+  `analyse_planner_issue` only (the Analyse and plan button, approver role as in the console), nothing else.
   `McpPlanner` is the third facade `McpToolSurfaceTests` allows; it may not take anything from Web,
   CodeFix or Persistence. Its writes are the planner's methods with an `AuditOrigin` (the optional
   last parameter of every planner write, attached to the audit detail), authorised by

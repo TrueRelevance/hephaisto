@@ -216,6 +216,13 @@ public sealed partial class GitHubIssuePoller
                         continue;
                     }
                 }
+                else
+                {
+                    // A first plan starts from Claude's newest analysis of the issue, when there
+                    // is one (rc6): its implementation plan was made with the code and production
+                    // in reach. A read that fails plans without it.
+                    conversation = await AnalysisAsync(client, repository, bot, item.Number, ct).ConfigureAwait(false);
+                }
 
                 await using var scope = scopes.CreateAsyncScope();
 
@@ -253,6 +260,28 @@ public sealed partial class GitHubIssuePoller
     /// issue; the request builder keeps the newest and caps their size.
     /// </para>
     /// </remarks>
+    /// <summary>Who Claude's analysis is passed on as: the comment's author for the Job.</summary>
+    internal const string AnalysisAuthor = "Claude's analysis (Hephaisto)";
+
+    /// <summary>
+    /// Claude's newest analysis of the issue (rc6) as the one comment a first plan is given -
+    /// believed, as the planner believes it, only from the agent's own account with the marker.
+    /// Null when there is none or the comments could not be read.
+    /// </summary>
+    private async Task<IReadOnlyList<CodeFixWorkItemComment>?> AnalysisAsync(IGitHubClient client, string repository, string bot, int number, CancellationToken ct)
+    {
+        var list = await client.ListCommentsAsync(repository, number, since: null, etag: null, ct).ConfigureAwait(false);
+
+        return list is { Ok: true, Value: { } comments } && Analysis(comments, bot) is { } analysis ? [analysis] : null;
+    }
+
+    internal static CodeFixWorkItemComment? Analysis(IReadOnlyList<GitHubComment> comments, string bot) =>
+        comments
+            .Where(c => c.Body.StartsWith(Planner.PlannerService.AnalysisMarker, StringComparison.Ordinal) && string.Equals(c.Author.Login, bot, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(c => c.CreatedAt)
+            .Select(c => new CodeFixWorkItemComment(AnalysisAuthor, Planner.TriageComment.WithoutMarker(c.Body)))
+            .FirstOrDefault();
+
     private async Task<(IReadOnlyList<CodeFixWorkItemComment>? Comments, string? Problem)> ConversationAsync(
         IGitHubClient client, string repository, string bot, Unplanned item, CancellationToken ct)
     {
