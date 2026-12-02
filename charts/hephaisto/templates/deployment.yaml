@@ -996,6 +996,15 @@ spec:
               value: {{ .fallbackToInProcess | quote }}
             - name: Investigation__Job__Source__Enabled
               value: {{ .source.enabled | quote }}
+            # With github.agents on, the runner on the developer machine investigates first (v0.17.0).
+            - name: Investigation__Job__OnRunner
+              value: {{ ternary "true" "false" (ne .onRunner false) | quote }}
+            - name: Investigation__Job__PickUpWithin
+              value: {{ .pickUpWithin | default "00:03:00" | quote }}
+            - name: Investigation__Job__RunnerDeadline
+              value: {{ .runnerDeadline | default "00:30:00" | quote }}
+            - name: Investigation__Job__MaxOnRunner
+              value: {{ int64 (.maxOnRunner | default 2) | quote }}
             {{- end }}
             {{- end }}
 

@@ -137,7 +137,7 @@ public sealed class KubernetesInvestigationJobLoop(
         });
     }
 
-    public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess)
+    public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess, JobLoopDecision? decision = null)
     {
         ArgumentNullException.ThrowIfNull(inProcess);
         var j = jobOptions.CurrentValue;

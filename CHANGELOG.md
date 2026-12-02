@@ -36,6 +36,20 @@ everything happening now.
   timelines; the runners.
 - **CI runs the console's pages**: a new job `e2e-ui` installs the agent on kind with the GitHub
   stand-in and runs the today, agents & PRs, navigation and planner specs.
+- **Incidents are investigated on the developer machine first** (`investigation.job.onRunner`,
+  default on with coding agents). An investigation that would start an investigator Job goes to
+  the runner while one reported lately: a read-only session there (titled
+  `<namespace>/<workload> investigation <attempt>`, in the workload's checkout or the workspace
+  root) has the code, the memory, Grafana and the MCP endpoints, calls the investigation's own
+  tools through the runner (`hephaisto-runner.ts call`, each a recorded step), and writes the
+  arguments of the Job's `conclude` and `propose_plan` to a file; the runner hands them to
+  `POST /api/runner/investigation`, and Hephaisto applies them through the same tools, so
+  grounding, the plan and the policy engine are the Job's. The investigation's executor is
+  `Runner` ("on the developer machine" on the incident page and the Teams card), and a step says
+  where it ran. No session within `pickUpWithin` (3 min), none answered within `runnerDeadline`
+  (30 min) of taking it, or no runner at all: the same investigation goes to the Job. At most
+  `maxOnRunner` (2) at once; the executor's switches (in-process, emergency stop, latch) keep it
+  off the runner too.
 
 ### Changed
 - **Navigation**: *today*, *planning*, *agents & PRs*, *incidents*; health, status, search and

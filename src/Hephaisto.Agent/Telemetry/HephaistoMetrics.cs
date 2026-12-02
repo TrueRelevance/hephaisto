@@ -176,7 +176,7 @@ public sealed class HephaistoMetrics : IDisposable
     }
 
     /// <param name="executor">
-    /// Who ran the model loop (v0.12.0 F5): InProcess, Job or JobFallback. A closed vocabulary, so it
+    /// Who ran the model loop (v0.12.0 F5): InProcess, Job, JobFallback or (v0.17.0) Runner. A closed vocabulary, so it
     /// is safe as a label.
     /// </param>
     /// <param name="kind">

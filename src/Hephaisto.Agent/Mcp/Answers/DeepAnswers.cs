@@ -142,7 +142,7 @@ public sealed record InvestigationDetail
 
     public required McpText Model { get; init; }
 
-    /// <summary>Who ran the model loop: InProcess, Job, or JobFallback (v0.12.0 F5).</summary>
+    /// <summary>Who ran the model loop: InProcess, Job, or JobFallback (v0.12.0 F5), or Runner - the developer machine (v0.17.0).</summary>
     public required McpText Executor { get; init; }
 
     public required DateTimeOffset StartedAt { get; init; }

@@ -1124,6 +1124,7 @@ public static class TeamsBotCards
         return diagnosis.Executor switch
         {
             Core.Investigations.InvestigationExecutors.Job => $"by Claude Code in a Job, {model}",
+            Core.Investigations.InvestigationExecutors.Runner => $"by Claude Code on the developer machine, read-only, {model}",
             Core.Investigations.InvestigationExecutors.JobFallback => $"in-process after the Job gave no answer, {model}",
             _ => $"in-process, {model}",
         };

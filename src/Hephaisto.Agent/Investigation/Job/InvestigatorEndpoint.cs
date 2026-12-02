@@ -196,11 +196,24 @@ public static class InvestigatorEndpoint
                 "REFUSED: this investigation has concluded. Stop here; nothing more is recorded.", isError: true);
         }
 
-        if (!session.Tools.TryGetValue(name, out var tool))
+        if (!session.Tools.ContainsKey(name))
             return ToolResult($"REFUSED: there is no tool '{name}' in this investigation.", isError: true);
 
         session.CountCall();
         logger.LogDebug("Investigator Job call {Tool} for investigation {Id}", name, session.InvestigationId);
+
+        return await CallToolAsync(session.Tools, name, parameters, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One tool call, answered as MCP's <c>tools/call</c> result. Shared with the runner's door
+    /// (v0.17.0), whose session calls the same wrapped tools for the same kind of run.
+    /// </summary>
+    internal static async Task<JsonObject> CallToolAsync(
+        IReadOnlyDictionary<string, AIFunction> tools, string name, JsonObject? parameters, CancellationToken ct)
+    {
+        if (!tools.TryGetValue(name, out var tool))
+            return ToolResult($"REFUSED: there is no tool '{name}' in this investigation.", isError: true);
 
         try
         {
@@ -248,7 +261,7 @@ public static class InvestigatorEndpoint
         return bound;
     }
 
-    private static JsonObject ToolResult(string text, bool isError) => new()
+    internal static JsonObject ToolResult(string text, bool isError) => new()
     {
         ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
         ["isError"] = isError,

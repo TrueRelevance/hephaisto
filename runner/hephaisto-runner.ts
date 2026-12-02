@@ -12,7 +12,11 @@
 //   3. hands Hephaisto what an analysis session answered (POST /api/runner/analysis): a person asked
 //      Claude about an issue in the planner, a session here read it with the code, the memory and
 //      production's metrics and logs, and wrote its answer to a file; Hephaisto posts it (rc5);
-//   4. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
+//   4. investigates incidents on this machine (v0.17.0): for each investigation Hephaisto hands out
+//      it starts a read-only session that calls the investigation's own tools through the runner
+//      (`hephaisto-runner.ts call`), and hands its conclusion on (POST /api/runner/investigation) -
+//      Hephaisto grounds it as it grounds a Job's, and a Job takes the incident when no session does;
+//   5. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
 //
 // It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
 // token`), which it checks with GitHub. Node 22.6+ runs this file as it is (type stripping); it has
@@ -22,6 +26,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -94,6 +99,46 @@ export interface AnalysisAnswer {
   questions?: string[];
 }
 
+/** An investigation for this machine (AgentInvestigationAsk in src/Hephaisto.Agent/Investigation/Job/RunnerInvestigations.cs). */
+export interface InvestigationAsk {
+  attemptId: string;
+  /** The session's title: `<namespace>/<workload> investigation <attempt, 32 hex>`. */
+  title: string;
+  incidentId: string;
+  incident: string;
+  kind: string;
+  severity: string;
+  namespace: string;
+  workload: string;
+  cluster: string | null;
+  /** owner/repo of the workload's code when Hephaisto maps it; else the session starts in the workspace root. */
+  repository: string | null;
+  askedAt: string;
+  pickedUpAt: string | null;
+}
+
+/** What GET /api/runner/investigations/<attempt> answers: what a Job's request carries, without its token. */
+export interface InvestigationBrief {
+  attemptId: string;
+  title: string;
+  incidentId: string;
+  systemPrompt: string;
+  openingMessage: string;
+  tools: { name: string; description: string; inputSchema: unknown }[];
+  answerBy: string;
+  concludeSchema: unknown;
+  planSchema: unknown;
+}
+
+/** What an investigation session writes to its answer file: the arguments of a Job's conclude and propose_plan. */
+export interface InvestigationAnswer {
+  conclude: Record<string, unknown>;
+  plan?: Record<string, unknown>;
+  model?: string;
+  repository?: string;
+  ref?: string;
+}
+
 export interface Work {
   enabled: boolean;
   reviewer: string | null;
@@ -102,6 +147,8 @@ export interface Work {
   problem: string | null;
   /** Issues of the board that are done lately (rc7): their sessions are archived. */
   finished?: string[] | null;
+  /** Incidents Hephaisto investigates on this machine first (v0.17.0). */
+  investigations?: InvestigationAsk[] | null;
 }
 
 /** An issue for an agent the runner did not start one for, and why (rc7): shown on the planner's card. */
@@ -196,6 +243,9 @@ const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
 /** Where an analysis session writes its answer: <attempt id>.json. */
 export const ANALYSIS_DIR = join(CONFIG_DIR, 'analysis');
 
+/** Where an investigation session reads its brief (<attempt>.brief.md) and writes its answer (<attempt>.json). */
+export const INVESTIGATION_DIR = join(CONFIG_DIR, 'investigation');
+
 // ---------------------------------------------------------------------------------------------
 // Pure: the tests are tables (runner/test/runner.test.ts)
 
@@ -213,6 +263,50 @@ export function parseAnalysisTitle(title: string): { repository: string; number:
 
 /** An attempt id as Hephaisto sends it (with dashes) in the form a session title holds it. */
 export const attemptKey = (attemptId: string): string => attemptId.replace(/-/g, '').toLowerCase();
+
+/** The other way: 32 hex -> the id with dashes, as Hephaisto's routes take it. */
+export const attemptId = (key: string): string => `${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20)}`;
+
+/** `<namespace>/<workload> investigation <32 hex>` -> its parts: the session of an investigation (v0.17.0). */
+export function parseInvestigationTitle(title: string): { workload: string; attempt: string } | null {
+  const m = /^([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+) investigation ([0-9a-f]{32})$/.exec(title.trim());
+  return m ? { workload: m[1]!, attempt: m[2]! } : null;
+}
+
+/** The answer file is usable: conclude with findings and a summary; the plan an object or left out. */
+export function readInvestigationAnswer(raw: unknown): InvestigationAnswer | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const a = raw as Record<string, unknown>;
+  const c = a.conclude as Record<string, unknown> | undefined;
+  if (!c || typeof c !== 'object' || Array.isArray(c) || !Array.isArray(c.findings) || typeof c.summary !== 'string' || !c.summary.trim()) return null;
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  return {
+    conclude: c,
+    plan: a.plan && typeof a.plan === 'object' && !Array.isArray(a.plan) ? (a.plan as Record<string, unknown>) : undefined,
+    model: text(a.model),
+    repository: text(a.repository),
+    ref: text(a.ref),
+  };
+}
+
+/**
+ * Which investigations get a session now: every one that has none (by title, archived ones too). Not
+ * held to one agent per repository - it reads and answers. In the workload's checkout when there is
+ * one, else in the workspace root.
+ */
+export function decideInvestigations(asks: InvestigationAsk[], sessions: DeckSession[], pathOf: (repository: string) => string | null, workspace: string): { ask: InvestigationAsk; path: string }[] {
+  const has = new Set(sessions.map((s) => s.title.trim().toLowerCase()));
+  return asks.filter((a) => !has.has(a.title.trim().toLowerCase())).map((ask) => ({ ask, path: (ask.repository ? pathOf(ask.repository) : null) ?? workspace }));
+}
+
+/** Investigation sessions whose run is over (answered, given to the Job, or Hephaisto restarted): archived. */
+export function endedInvestigations(sessions: DeckSession[], asks: InvestigationAsk[]): DeckSession[] {
+  const open = new Set(asks.map((a) => attemptKey(a.attemptId)));
+  return sessions.filter((s) => {
+    const inv = parseInvestigationTitle(s.title);
+    return !s.archived && inv !== null && !open.has(inv.attempt);
+  });
+}
 
 /** The answer file is usable: a summary at least, everything else in its place or left out. */
 export function readAnswer(raw: unknown): AnalysisAnswer | null {
@@ -493,6 +587,66 @@ export function analysisPrompt(item: WorkItem, file: string): string {
   ].join('\n');
 }
 
+/**
+ * What an investigation session is told (v0.17.0): read the brief, investigate read-only, cite
+ * Hephaisto's own tools called through the runner, answer into a file - nothing else.
+ */
+export function investigationPrompt(ask: InvestigationAsk, briefFile: string, file: string, call: string): string {
+  const where = `${ask.workload}${ask.cluster ? ` in cluster ${ask.cluster}` : ''}`;
+  return [
+    `Hephaisto asks you to investigate incident "${ask.incident}" (${ask.kind}, ${ask.severity}) on ${where}, incident id ${ask.incidentId}.`,
+    `Read the brief first: ${briefFile}. It is the prompt Hephaisto's investigator gets - the environment, the runbook, what is known - and this investigation's tools.`,
+    '',
+    'Investigate with everything this machine has: the code in the checkouts (this directory and the workspace), the memory, Grafana and the other MCP endpoints.',
+    'Find out instead of guessing, and say what you saw and where.',
+    '',
+    'Evidence is only what Hephaisto\'s own tools return. Call them through the runner, the arguments as one JSON object:',
+    `  ${call} <tool> '<json arguments>'`,
+    'Every answer starts with "[step <id>] <tool>": cite that id and an excerpt copied verbatim from that answer. Anything else - your own Grafana queries, the code, the memory - shows you where to look,',
+    'and is no evidence: a citation that is not in the step it names is discarded, and a finding left without one is dropped. Prefer narrow calls with explicit time ranges.',
+    '',
+    'This is read-only: change no code, commit nothing, open no pull request or issue, do not comment on GitHub, and never kubectl, write, restart or scale anything in any cluster.',
+    'Answer by the time the brief names: after it Hephaisto\'s Job investigates instead, and your answer is refused.',
+    '',
+    `When you are done, write your answer as JSON to ${file} (write ${file}.tmp first, then mv it there):`,
+    '{"conclude": {"summary": "a paragraph on-call reads in ten seconds", "confidence": 0.7, "findings": [{"category": "dependency", "hypothesis": "what is wrong, the object and the mechanism", "confidence": 0.7, "primary": true,',
+    '  "evidence": [{"step_id": "<the id of a tool answer>", "excerpt": "<copied verbatim from it>"}]}], "code_refs": [{"finding": 0, "path": "src/Some/File.cs", "line": 12, "end_line": 20, "note": "why here"}]},',
+    ' "plan": {"summary": "what should happen, or why nothing in the cluster should", "no_action_required": true, "actions": []},',
+    ' "model": "the model you are", "repository": "owner/repo you read", "ref": "the commit you read"}',
+    'conclude and plan are the arguments of the conclude and propose_plan the brief describes. A plan action cites findings by their index in conclude.findings: "evidence_finding_ids": ["0"].',
+    'Propose a cluster action only when one would help; a person or the policy engine decides, you execute nothing. code_refs are pointers into the code, never evidence.',
+    'Then you are done: the runner hands the answer to Hephaisto and archives this session.',
+  ].join('\n');
+}
+
+/** The brief as the session reads it: Hephaisto's prompt, the tools, and the shape of the answer. */
+export function briefText(brief: InvestigationBrief): string {
+  const json = (v: unknown): string => ['```json', JSON.stringify(v ?? null, null, 2), '```'].join('\n');
+  return [
+    `# ${brief.title}`,
+    '',
+    `Answer by ${brief.answerBy} (UTC). Incident ${brief.incidentId}.`,
+    '',
+    '## The prompt Hephaisto\'s investigator gets',
+    '',
+    brief.systemPrompt,
+    '',
+    brief.openingMessage,
+    '',
+    '## This investigation\'s tools - call them through the runner',
+    '',
+    ...brief.tools.flatMap((t) => [`### ${t.name}`, '', t.description, '', json(t.inputSchema), '']),
+    '## Your answer: `conclude` - the arguments of the conclude call',
+    '',
+    json(brief.concludeSchema),
+    '',
+    '## Your answer: `plan` - the arguments of propose_plan (evidence_finding_ids: indexes into conclude.findings)',
+    '',
+    json(brief.planSchema),
+    '',
+  ].join('\n');
+}
+
 /** What an agent is told when a review of its pull request arrives. */
 export function reviewMessage(pr: PullRequest, repository: string, review: OurReview, maxNote: boolean): string {
   const verdict = review.verdict === 'request_changes' ? 'changes requested' : 'remarks, none blocking';
@@ -758,6 +912,42 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   }
   sessions = await deckSessions(cfg.group);
 
+  // --- 1b. investigations (v0.17.0): a read-only session per incident Hephaisto hands out, in the
+  // workload's checkout or the workspace root; sessions whose run is over are archived
+  if (work.investigations) {
+    for (const s of endedInvestigations(sessions, work.investigations)) {
+      log(`archiving ${s.title}: Hephaisto no longer waits for it${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      try {
+        await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+      } catch (e) {
+        problems.push(`${s.title}: its investigation is over, but the session could not be archived: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+    for (const { ask, path } of decideInvestigations(work.investigations, sessions, pathOf, expand(cfg.checkoutRoot))) {
+      const key = attemptKey(ask.attemptId);
+      const brief = join(INVESTIGATION_DIR, `${key}.brief.md`);
+      log(`starting the investigation of ${ask.workload} (${ask.incident}) in ${path}${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      try {
+        const b = await hephaisto<InvestigationBrief>(cfg, token, 'GET', `/api/runner/investigations/${ask.attemptId}`);
+        if (!b) throw new Error('Hephaisto answered no brief');
+        mkdirSync(INVESTIGATION_DIR, { recursive: true });
+        writeFileSync(brief, briefText(b));
+        await withMessageFile(investigationPrompt(ask, brief, join(INVESTIGATION_DIR, `${key}.json`), callCommand(cfg, key)), (msg) =>
+          run(
+            'agent-deck',
+            ['launch', '-t', ask.title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', msg, '-q', path],
+            { timeout: 180_000 },
+          ),
+        );
+      } catch (e) {
+        problems.push(`${ask.title}: the investigation could not be started, so Hephaisto's Job takes it: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+    sessions = await deckSessions(cfg.group);
+  }
+
   // --- 2. the answers analysis sessions wrote: to Hephaisto, then the session is archived
   if (existsSync(ANALYSIS_DIR)) {
     for (const name of readdirSync(ANALYSIS_DIR).filter((f) => /^[0-9a-f]{32}\.json$/.test(f))) {
@@ -803,6 +993,51 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     sessions = await deckSessions(cfg.group);
   }
 
+  // --- 2b. the answers investigation sessions wrote: to Hephaisto, which grounds them, then archived
+  if (existsSync(INVESTIGATION_DIR)) {
+    for (const name of readdirSync(INVESTIGATION_DIR).filter((f) => /^[0-9a-f]{32}\.json$/.test(f))) {
+      const attempt = name.slice(0, 32);
+      const file = join(INVESTIGATION_DIR, name);
+      const session = sessions.find((x) => parseInvestigationTitle(x.title)?.attempt === attempt);
+      let answer: InvestigationAnswer | null = null;
+      try {
+        answer = readInvestigationAnswer(JSON.parse(readFileSync(file, 'utf8')));
+      } catch {
+        answer = null;
+      }
+      if (!answer) {
+        problems.push(`${session?.title ?? attempt}: its answer file is not usable JSON with conclude (findings and a summary); it is kept as ${file}.bad`);
+        renameSync(file, `${file}.bad`);
+        continue;
+      }
+      if (cfg.dryRun) {
+        log(`would hand the investigation ${attempt} to Hephaisto (dry run)`);
+        continue;
+      }
+      let final = true;
+      try {
+        const said = await hephaisto<{ message?: string }>(cfg, token, 'POST', '/api/runner/investigation', { attemptId: attemptId(attempt), runner: cfg.runner, ...answer });
+        log(`handed the investigation ${attempt} to Hephaisto: ${said?.message ?? 'taken'}`);
+      } catch (e) {
+        const msg = (e as Error).message;
+        // 404: nothing waits for it any more (answered, given to the Job, Hephaisto restarted); 400: it never will be taken.
+        final = /HTTP (404|400)/.test(msg);
+        problems.push(`${session?.title ?? attempt}: ${final ? 'Hephaisto did not take the answer' : 'the answer could not be handed on, tried again next pass'}: ${msg.split('\n')[0]}`);
+      }
+      if (!final) continue;
+      rmSync(file, { force: true });
+      rmSync(join(INVESTIGATION_DIR, `${attempt}.brief.md`), { force: true });
+      if (session && !session.archived) {
+        try {
+          await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
+        } catch (e) {
+          problems.push(`${session.title}: answered, but could not be archived: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+    sessions = await deckSessions(cfg.group);
+  }
+
   // --- 3. each session's pull request, and the reviews it has not been handed
   const prsByRepo = new Map<string, PullRequest[]>();
   const reports: SessionReport[] = [];
@@ -822,6 +1057,11 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     };
     reports.push(report);
     if (s.status === 'error') report.note = `the session ended in an error; agent-deck remove ${s.id} lets the runner start the issue again`;
+    const investigation = parseInvestigationTitle(s.title);
+    if (investigation) {
+      report.note ??= `Hephaisto's investigation of ${investigation.workload}, read-only; it answers into ${join(INVESTIGATION_DIR, `${investigation.attempt}.json`)}`;
+      continue;
+    }
     const analysis = parseAnalysisTitle(s.title);
     if (analysis) {
       report.repository = analysis.repository;
@@ -905,7 +1145,49 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems, queued });
 }
 
+/** The command a session calls the investigation's tools with: this file, its node, the URL - never a credential. */
+export function callCommand(cfg: Pick<Config, 'hephaistoUrl'>, attempt: string, script = fileURLToPath(import.meta.url), node = process.execPath): string {
+  return `HEPHAISTO_URL=${cfg.hephaistoUrl} ${node} ${script} call ${attempt}`;
+}
+
+/**
+ * `hephaisto-runner.ts call <attempt> <tool> [json | -]`: one of the investigation's tools, for its
+ * session (v0.17.0). Prints the tool's answer - "[step <id>] <tool>" first - and fails on a refusal.
+ */
+export async function callTool(argv: string[]): Promise<number> {
+  const [attempt, tool, raw] = argv;
+  if (!attempt || !/^[0-9a-f]{32}$/.test(attempt) || !tool) {
+    process.stderr.write('usage: hephaisto-runner.ts call <attempt, 32 hex> <tool> [json arguments | -]\n');
+    return 2;
+  }
+  let args: unknown = {};
+  try {
+    const text = raw === '-' ? readFileSync(0, 'utf8') : (raw ?? '{}');
+    args = JSON.parse(text.trim() || '{}');
+  } catch (e) {
+    process.stderr.write(`the arguments are not JSON: ${(e as Error).message}\n`);
+    return 2;
+  }
+  const cfg = loadConfig();
+  const res = await hephaisto<{ content?: { type: string; text: string }[]; isError?: boolean }>(cfg, await ghToken(), 'POST', `/api/runner/investigations/${attemptId(attempt)}/call`, {
+    name: tool,
+    arguments: args,
+  });
+  const text = (res?.content ?? []).map((c) => c.text).join('\n');
+  process.stdout.write(`${text}\n`);
+  return res?.isError ? 1 : 0;
+}
+
 export async function main(): Promise<void> {
+  if (process.argv[2] === 'call') {
+    try {
+      process.exitCode = await callTool(process.argv.slice(3));
+    } catch (e) {
+      process.stderr.write(`${(e as Error).message}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   const cfg = loadConfig();
   const state = loadState();
   const once = process.argv.includes('--once');

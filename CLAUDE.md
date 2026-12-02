@@ -343,6 +343,15 @@ tools (`src/Hephaisto.Agent/Investigation/Job/`, `coder/src/investigate.ts`). Fo
 - **A scripted investigator gets no model credential.** The runner refuses fake mode beside one,
   and the dev Secret holds a real token for the coder.
 
+**The developer machine goes first (v0.17.0, `investigation.job.onRunner`).**
+`RunnerFirstInvestigationJobLoop` wraps `KubernetesInvestigationJobLoop`: while the executor
+resolves to Job, coding agents are on and `IRunnerPresence` names a fresh runner, the run is
+listed in `RunnerInvestigations` (`AgentWork.Investigations`, a list of its own - never an
+`AgentWorkItem`, or an old runner would start an agent for it), the session calls the run's tools
+through `POST /api/runner/investigations/<attempt>/call` and its answer - `conclude`'s and
+`propose_plan`'s arguments - is applied through those same tools, so grounding stays honest.
+`pickUpWithin` / `runnerDeadline` missed: the same run goes to the Job. Executor `Runner`.
+
 Locally: `"investigator": true` (needs `"coder": true`) with `"investigator-sdk": "fake"`, then
 `scripts/e2e/investigate-local.sh` ($0; `--strict` is the release gate) and, not gating,
 `scripts/e2e/investigate-model-local.sh` (Haiku). If a Tilt image build fails with "keychain cannot

@@ -174,10 +174,10 @@ public sealed class InvestigationRunner(
 
             if (decision is { UseJob: true })
             {
-                activity?.SetTag("investigation.executor", InvestigationExecutors.Job);
+                activity?.SetTag("investigation.executor", decision.OnRunner ? InvestigationExecutors.Runner : InvestigationExecutors.Job);
 
                 var tools = await BuildToolsAsync(
-                    llm, new InvestigationBudget(jobLoop!.BudgetFor(llm.Investigation), clock),
+                    llm, new InvestigationBudget(jobLoop!.BudgetFor(llm.Investigation, decision), clock),
                     recorder, conclusion, incident, ct, forJob: true, planning: jobPlanning).ConfigureAwait(false);
 
                 jobResult = job = await jobLoop.RunAsync(new JobLoopContext
@@ -190,6 +190,7 @@ public sealed class InvestigationRunner(
                     Recorder = recorder,
                     Conclusion = conclusion,
                     Planning = jobPlanning,
+                    Decision = decision,
                 }, ct).ConfigureAwait(false);
             }
             else if (decision is not null && decision.Choice != Core.Investigations.ExecutorChoice.InProcessByMode)
@@ -201,7 +202,8 @@ public sealed class InvestigationRunner(
 
             if (job is { FellBack: false })
             {
-                investigation.Executor = InvestigationExecutors.Job;
+                // A Job, or a session on the developer machine (v0.17.0): the same tools, the same grounding.
+                investigation.Executor = job.Executor ?? InvestigationExecutors.Job;
                 investigation.ModelId = job.ModelId ?? investigation.ModelId;
                 termination = job.Termination;
                 error = job.Error;
@@ -265,7 +267,8 @@ public sealed class InvestigationRunner(
         // ---- grounding, between the phases ----
 
         // A Job's conclude grounded its findings already, and its plan cites their ids: keep those.
-        var claimed = investigation.Executor == InvestigationExecutors.Job && jobPlanning.Claimed is { } jobClaimed
+        var remote = jobResult is { FellBack: false };
+        var claimed = remote && jobPlanning.Claimed is { } jobClaimed
             ? jobClaimed
             : conclusion.Value is { } request
                 ? ConcludeMapper.ToFindings(request, investigation.Id, steps)
@@ -303,7 +306,7 @@ public sealed class InvestigationRunner(
         // ---- phase 2 ----
 
         // A Job investigation planned in the Job; the in-process model is never called for it.
-        var (draft, plan, planRejections) = investigation.Executor == InvestigationExecutors.Job
+        var (draft, plan, planRejections) = remote
             ? PlanFromJob(incident, investigation, grounding.Findings, jobPlanning.Draft)
             : await PlanAsync(
                 incident, investigation, recorder, grounding.Findings, conclusion.Value?.Summary, opts, ct)

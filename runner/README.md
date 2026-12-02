@@ -17,7 +17,22 @@ Every `intervalSeconds` it
    turn is over, or in the first message of a session it starts;
 4. finds each session's pull request (the one whose description says `Part of owner/repo#n`; older ones `Closes`) and,
    when the agent's turn is over, hands it the newest review Hephaisto posted there - once;
-5. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
+5. starts a read-only session for each incident Hephaisto investigates on this machine first
+   (v0.17.0, `investigations` in the work), titled `<namespace>/<workload> investigation <attempt>`,
+   in the workload's checkout or `checkoutRoot`; hands its answer file on
+   (`POST /api/runner/investigation`) and archives it, and archives a session Hephaisto no longer
+   waits for;
+6. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
+
+An investigation session calls the investigation's own tools through the runner:
+
+```sh
+node runner/hephaisto-runner.ts call <attempt, 32 hex> <tool> '{"namespace": "shop", "name": "api"}'
+node runner/hephaisto-runner.ts call <attempt> <tool> -      # the arguments on stdin
+```
+
+It prints the tool's answer (`[step <id>] <tool>` first) and fails on a refusal. It reads the same
+`config.json`, so put `cloudflareAccess` there rather than only in the environment.
 
 It never merges, never pushes and never closes anything. Each agent is told the same: a person
 merges.

@@ -38,6 +38,15 @@ public static class InvestigationJobServiceCollectionExtensions
             .Validate(
                 o => o.Sdk is "real" or "fake",
                 "Investigation:Job:Sdk must be real or fake.")
+            .Validate(
+                o => o.PickUpWithin >= TimeSpan.FromSeconds(30) && o.PickUpWithin <= TimeSpan.FromHours(1),
+                "Investigation:Job:PickUpWithin must be between 30 seconds and 1 hour.")
+            .Validate(
+                o => o.RunnerDeadline >= TimeSpan.FromMinutes(2) && o.RunnerDeadline <= TimeSpan.FromHours(4),
+                "Investigation:Job:RunnerDeadline must be between 2 minutes and 4 hours.")
+            .Validate(
+                o => o.MaxOnRunner >= 1,
+                "Investigation:Job:MaxOnRunner must be at least 1.")
             .ValidateOnStart();
 
         services.TryAddSingleton<IInvestigationExecutorSwitch, InvestigationExecutorSwitch>();
@@ -47,7 +56,12 @@ public static class InvestigationJobServiceCollectionExtensions
 
         // The runner asks it whether a Job takes a run. Always registered: with every default it
         // decides in-process, which is v0.11. A singleton, because it counts the Jobs it started.
-        services.TryAddSingleton<IInvestigationJobLoop, KubernetesInvestigationJobLoop>();
+        // Since v0.17.0 behind the runner on the developer machine, which goes first while one is
+        // around and coding agents are on; the Job is its fallback.
+        services.TryAddSingleton<KubernetesInvestigationJobLoop>();
+        services.TryAddSingleton<RunnerInvestigations>();
+        services.TryAddSingleton<IInvestigationJobLoop>(sp => ActivatorUtilities.CreateInstance<RunnerFirstInvestigationJobLoop>(
+            sp, sp.GetRequiredService<KubernetesInvestigationJobLoop>()));
 
         // Orphaned investigator Jobs - an agent restart leaves every running one without a session.
         // Only with a cluster client; it checks the enable flag on every pass.

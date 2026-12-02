@@ -180,6 +180,41 @@ public sealed class InvestigationExecutorTests
     }
 
     [Fact]
+    public void The_developer_machine_goes_first_by_default_and_its_windows_are_bounded()
+    {
+        var o = Bind();
+
+        o.OnRunner.Should().BeTrue("on with coding agents, as the planner's analysis is");
+        o.PickUpWithin.Should().Be(TimeSpan.FromMinutes(3));
+        o.RunnerDeadline.Should().Be(TimeSpan.FromMinutes(30));
+        o.MaxOnRunner.Should().Be(2);
+
+        ((Action)(() => Bind(("Investigation:Job:PickUpWithin", "00:00:10")))).Should().Throw<OptionsValidationException>().WithMessage("*PickUpWithin*");
+        ((Action)(() => Bind(("Investigation:Job:RunnerDeadline", "05:00:00")))).Should().Throw<OptionsValidationException>().WithMessage("*RunnerDeadline*");
+        ((Action)(() => Bind(("Investigation:Job:MaxOnRunner", "0")))).Should().Throw<OptionsValidationException>().WithMessage("*MaxOnRunner*");
+    }
+
+    [Fact]
+    public void The_job_loop_is_the_runner_first_one_around_the_Job()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Hephaisto.Core.Abstractions.IClock>(new TestClock());
+        services.AddSingleton<Hephaisto.Agent.Safety.IKillSwitch>(new Hephaisto.Tests.Pipeline.KillSwitchStub(AgentMode.Observe));
+        services.AddSingleton<Hephaisto.Agent.CodeFix.ICodeFixJobLauncher, Hephaisto.Agent.CodeFix.RefusingCodeFixJobLauncher>();
+        services.AddSingleton<Hephaisto.Agent.CodeFix.IWorkloadImageReader, Hephaisto.Agent.CodeFix.NullWorkloadImageReader>();
+        services.AddSingleton(new Hephaisto.Agent.Investigations.PromptComposer(Options.Create(new Hephaisto.Agent.Investigations.EnvironmentCardOptions())));
+        services.AddSingleton<Hephaisto.Agent.Pipeline.InvestigationTracker>();
+        services.AddHephaistoInvestigationJob(new ConfigurationBuilder()
+            .AddInMemoryCollection([new KeyValuePair<string, string?>("Kubernetes:Enabled", "false")]).Build());
+
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<IInvestigationJobLoop>().Should().BeOfType<RunnerFirstInvestigationJobLoop>();
+        provider.GetRequiredService<RunnerInvestigations>().Should().BeSameAs(provider.GetRequiredService<RunnerInvestigations>());
+    }
+
+    [Fact]
     public void A_typo_in_the_env_arm_refuses_to_start()
     {
         var act = () => Bind(("Investigation:Job:Executor", "jobs"));

@@ -342,7 +342,7 @@ public sealed record InvestigationView
     public string ModelId { get; init; } = string.Empty;
 
     /// <summary>
-    /// Who ran the model loop: InProcess, Job, or JobFallback (a Job gave no answer and the agent
+    /// Who ran the model loop: InProcess, Job, Runner (the developer machine, v0.17.0), or JobFallback (a Job gave no answer and the agent
     /// investigated itself). Rows from before v0.12.0 read as InProcess, which they were.
     /// </summary>
     public string Executor { get; init; } = Core.Investigations.InvestigationExecutors.InProcess;

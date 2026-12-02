@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Hephaisto.Agent.GitHub;
+using Hephaisto.Agent.Investigations.Jobs;
 using Hephaisto.Agent.Planner;
 using Hephaisto.Agent.Reviews;
 using Hephaisto.Core.Abstractions;
@@ -79,7 +80,13 @@ public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Requ
 /// lately (<see cref="FinishedFor"/>), and no check of their deployment running. The runner
 /// archives the sessions it has for them, which frees the repository for the next agent.
 /// </param>
-public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null)
+/// <param name="Investigations">
+/// Incidents Hephaisto investigates on the developer machine first (v0.17.0): the runner starts a
+/// read-only session titled <see cref="AgentInvestigationAsk.Title"/> for each it has none for. A
+/// list of its own, not issues: a runner that does not know it leaves it, and the Job takes them.
+/// </param>
+public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null,
+    IReadOnlyList<AgentInvestigationAsk>? Investigations = null)
 {
     /// <summary>How long a done issue is named in <see cref="Finished"/>: long enough for a runner that was away.</summary>
     public static readonly TimeSpan FinishedFor = TimeSpan.FromDays(14);
@@ -103,7 +110,8 @@ public sealed class AgentBoard(
     PullRequestReviewRunner reviews,
     IClock clock,
     Deployments.DeploymentTracker? deployments = null,
-    TriageRunner? triage = null) : IRunnerPresence
+    TriageRunner? triage = null,
+    RunnerInvestigations? investigations = null) : IRunnerPresence
 {
     private readonly ConcurrentDictionary<string, AgentRunnerView> runners = new(StringComparer.OrdinalIgnoreCase);
 
@@ -144,6 +152,18 @@ public sealed class AgentBoard(
             }
         }
 
+        // A session for an investigation (v0.17.0): the run is taken, and the Job leaves it.
+        if (investigations is not null)
+        {
+            foreach (var session in sessions)
+            {
+                if (RunnerInvestigations.Attempt(session.Title) is { } attempt)
+                {
+                    investigations.PickedUp(attempt, name);
+                }
+            }
+        }
+
         Changed?.Invoke();
     }
 
@@ -158,9 +178,12 @@ public sealed class AgentBoard(
             return new AgentWork(false, null, agents.Label, [], "coding agents are off on this install");
         }
 
+        // Investigations do not wait for the board: an incident is not an issue.
+        IReadOnlyList<AgentInvestigationAsk> investigating = investigations?.ForRunner ?? [];
+
         if (planner.Kept is not { Board: { } board } kept)
         {
-            return new AgentWork(true, Reviewer(kept: null), agents.Label, [], "the board has not been read yet");
+            return new AgentWork(true, Reviewer(kept: null), agents.Label, [], "the board has not been read yet", Investigations: investigating);
         }
 
         var open = kept.Entries.Select(e => e.Item).Where(i => i.Open).ToList();
@@ -216,7 +239,7 @@ public sealed class AgentBoard(
             .Select(i => i.Reference)
             .ToList();
 
-        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished);
+        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished, investigating);
     }
 
     /// <summary>

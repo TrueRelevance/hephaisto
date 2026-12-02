@@ -43,6 +43,12 @@ public static class InvestigationExecutors
 
     /// <summary>A Job was started and gave no answer, and the agent investigated in-process instead.</summary>
     public const string JobFallback = "JobFallback";
+
+    /// <summary>
+    /// A session on the developer machine ran the model loop (v0.17.0): Claude Code there, read-only,
+    /// with the code, the memory, Grafana and the MCP endpoints, citing Hephaisto's own tools.
+    /// </summary>
+    public const string Runner = "Runner";
 }
 
 /// <summary>What one executor arm said.</summary>

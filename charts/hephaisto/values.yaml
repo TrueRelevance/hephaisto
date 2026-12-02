@@ -326,6 +326,20 @@ investigation:
     # codeFix.repositories. Adds GitHub egress and a clone to every such investigation.
     source:
       enabled: false
+    # With github.agents on (v0.17.0), an investigation that would start a Job goes to the runner
+    # on the developer machine first: a read-only session there investigates with the code, the
+    # memory, Grafana and the MCP endpoints, cites this investigation's own tools (called through
+    # the runner, each a recorded step), and the runner hands its conclusion to Hephaisto, which
+    # grounds it as it grounds a Job's. The Job above is the fallback when no runner reported
+    # lately, none started a session within pickUpWithin, or the session missed runnerDeadline.
+    # Only where the executor resolves to job: inprocess, the emergency stop and the latch keep it
+    # in-process as before.
+    onRunner: true
+    pickUpWithin: "00:03:00"
+    # How long the session has for its answer once it took the investigation.
+    runnerDeadline: "00:30:00"
+    # At most this many investigations with the runner at once; more go to the Job path.
+    maxOnRunner: 2
 
 # -----------------------------------------------------------------------------------------
 # Model prices - the cost caps bind only on a priced model

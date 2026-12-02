@@ -61,6 +61,13 @@ public static class WorkStates
                 : new("analysing", TodayTurn.Claude, "Claude reads the code and writes an analysis with a plan");
         }
 
+        if (Investigations.Jobs.RunnerInvestigations.Attempt(session.Title) is not null)
+        {
+            return session.Status is "error" or "stopped"
+                ? new("stopped", TodayTurn.You, session.Note ?? $"the investigation session is {session.Status}; the Job takes the incident after its deadline")
+                : new("investigating", TodayTurn.Claude, "Claude investigates an incident read-only, with Hephaisto's tools, the code and Grafana");
+        }
+
         if (session.Status is "error" or "stopped")
         {
             return new("stopped", TodayTurn.You, session.Note ?? $"agent-deck says the session is {session.Status}");

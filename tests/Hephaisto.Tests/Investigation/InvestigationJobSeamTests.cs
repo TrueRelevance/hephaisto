@@ -78,7 +78,7 @@ public sealed class InvestigationJobSeamTests
 
         public Task<JobLoopDecision> DecideAsync(Incident incident, CancellationToken ct) => Task.FromResult(decision);
 
-        public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess) =>
+        public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess, JobLoopDecision? decision = null) =>
             new() { MaxToolCalls = 40, MaxWallClock = TimeSpan.FromMinutes(15) };
 
         public Task<JobLoopOutcome> RunAsync(JobLoopContext context, CancellationToken ct)

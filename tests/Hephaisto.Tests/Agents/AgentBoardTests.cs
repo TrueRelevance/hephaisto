@@ -230,6 +230,41 @@ public class AgentBoardTests
         AgentBoard.AnalysisAttempt("acme/api#431").Should().BeNull("an issue's own session is no ask");
     }
 
+    [Fact]
+    public void An_investigation_is_work_for_the_runner_without_a_board_and_a_session_with_its_title_takes_it()
+    {
+        var options = new GitHubOptions { Enabled = true, Agents = new GitHubAgentOptions { Enabled = true, Logins = ["Flou21"] } };
+        var clock = new TestClock();
+        var investigations = new Hephaisto.Agent.Investigations.Jobs.RunnerInvestigations(clock);
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), Planner(options), Reviews(options), clock, investigations: investigations);
+        var attempt = Guid.CreateVersion7();
+        var title = Hephaisto.Agent.Investigations.Jobs.RunnerInvestigations.SessionTitle("shop", "api", attempt);
+
+        investigations.Open(new Hephaisto.Agent.Investigations.Jobs.RunnerInvestigationRun
+        {
+            Ask = new Hephaisto.Agent.Investigations.Jobs.AgentInvestigationAsk(attempt, title, Guid.NewGuid(), "api is crash-looping", "CrashLoopBackOff", "Critical",
+                "shop", "shop/Deployment/api", null, "acme/api", clock.UtcNow, null),
+            SystemPrompt = "You are Hephaisto.",
+            OpeningMessage = "Investigate.",
+            Tools = new Dictionary<string, Microsoft.Extensions.AI.AIFunction>(),
+        });
+
+        var work = board.Work();
+
+        work.Problem.Should().Be("the board has not been read yet", "an incident does not wait for the board");
+        work.Issues.Should().BeEmpty("an investigation is no issue: a runner that does not know the list leaves it, and the Job takes it");
+        work.Investigations.Should().ContainSingle().Which.Should().Match<Hephaisto.Agent.Investigations.Jobs.AgentInvestigationAsk>(a =>
+            a.Title == $"shop/api investigation {attempt:N}" && a.Repository == "acme/api" && a.PickedUpAt == null);
+
+        board.Report(new AgentRunnerReport("macstudio", [new AgentSessionReport("s1", title, "running", null, null, "/dev/api", null, 0, null, null)], null), "Flou21");
+
+        investigations.Find(attempt)!.PickedUpAt.Should().Be(clock.UtcNow);
+        investigations.Find(attempt)!.Runner.Should().Be("macstudio");
+        board.Work().Investigations![0].PickedUpAt.Should().NotBeNull();
+        AgentBoard.AnalysisAttempt(title).Should().BeNull("an investigation is no analysis");
+        WorkStates.OfSession(new AgentSessionReport("s1", title, "running", null, null, null, null, 0, null, null), null, null, 3).State.Should().Be("investigating");
+    }
+
     private sealed class FixedPresence(string? runner) : IRunnerPresence
     {
         public string? FreshRunner() => runner;

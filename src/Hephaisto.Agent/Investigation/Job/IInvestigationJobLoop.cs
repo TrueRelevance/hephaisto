@@ -9,6 +9,14 @@ public sealed record JobLoopDecision(ExecutorChoice Choice, string Explanation)
 {
     public bool UseJob => Choice == ExecutorChoice.Job;
 
+    /// <summary>
+    /// The runner on the developer machine that reported lately, when the run goes to it first
+    /// (v0.17.0) rather than straight to a Job. Null: a Job, as before.
+    /// </summary>
+    public string? Runner { get; init; }
+
+    public bool OnRunner => UseJob && Runner is not null;
+
     public static JobLoopDecision InProcess(string why) => new(ExecutorChoice.InProcessByMode, why);
 }
 
@@ -36,6 +44,9 @@ public sealed record JobLoopContext
     /// run is settled by conclude alone.
     /// </summary>
     public InvestigationRunner.JobPlanning? Planning { get; init; }
+
+    /// <summary>What <see cref="IInvestigationJobLoop.DecideAsync"/> said; says whether the runner goes first.</summary>
+    public JobLoopDecision? Decision { get; init; }
 }
 
 /// <summary>How a Job-backed model loop ended.</summary>
@@ -72,6 +83,12 @@ public sealed record JobLoopOutcome
     /// <summary>The commit it read.</summary>
     public string? AnalysedRef { get; init; }
 
+    /// <summary>
+    /// Who ran the loop, as <see cref="Investigation.Executor"/> records it. Null is a Job;
+    /// <see cref="InvestigationExecutors.Runner"/> a session on the developer machine (v0.17.0).
+    /// </summary>
+    public string? Executor { get; init; }
+
     public static JobLoopOutcome Fallback(string reason) => new() { FellBack = true, FallbackReason = reason };
 }
 
@@ -98,9 +115,11 @@ public interface IInvestigationJobLoop
     /// <summary>
     /// The budget the Job's tool calls are held to, derived from the in-process one. Its wall clock
     /// is the Job's deadline; its tool calls may be more, because a model on a subscription is not
-    /// the one the in-process defaults were sized for.
+    /// the one the in-process defaults were sized for. A run that goes to the runner first
+    /// (<paramref name="decision"/>) gets the runner's pick-up window and deadline on top, so a
+    /// Job it falls back to still has its own.
     /// </summary>
-    Llm.InvestigationBudgetOptions BudgetFor(Llm.InvestigationBudgetOptions inProcess);
+    Llm.InvestigationBudgetOptions BudgetFor(Llm.InvestigationBudgetOptions inProcess, JobLoopDecision? decision = null);
 
     /// <summary>Runs the model loop in a Job. Never throws for a Job that failed: that is a fallback.</summary>
     Task<JobLoopOutcome> RunAsync(JobLoopContext context, CancellationToken ct);

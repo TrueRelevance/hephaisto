@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using Hephaisto.Agent.Investigations.Jobs;
 using Hephaisto.Agent.Planner;
 
 namespace Hephaisto.Agent.Agents;
@@ -67,6 +69,40 @@ public static class AgentEndpoints
                 };
             })
             .WithName("ReceiveRunnerAnalysis");
+
+        // An investigation on the developer machine (v0.17.0). The session reads its brief - the
+        // prompt a Job would get and the run's read-only tools - calls those tools through the
+        // runner, each call a recorded step, and the runner hands its answer on. 404 for an attempt
+        // that does not wait for a runner: it ended, went to the Job, or Hephaisto restarted.
+        runner.MapGet("/investigations/{attemptId:guid}", (Guid attemptId, RunnerInvestigations investigations) =>
+                investigations.Brief(attemptId) is { } brief ? Results.Ok(brief) : Results.NotFound(new { message = "no investigation with that attempt waits for a runner" }))
+            .WithName("ReadRunnerInvestigation");
+
+        runner.MapPost("/investigations/{attemptId:guid}/call", async (Guid attemptId, JsonObject call, HttpContext http, RunnerInvestigations investigations, CancellationToken ct) =>
+            {
+                var result = await investigations.CallAsync(attemptId, (string)http.Items[LoginItem]!, call, ct).ConfigureAwait(false);
+
+                return result is null ? Results.NotFound(new { message = "no investigation with that attempt waits for a runner" }) : Results.Ok(result);
+            })
+            .WithName("CallRunnerInvestigationTool");
+
+        runner.MapPost("/investigation", async (RunnerInvestigationAnswer answer, RunnerInvestigations investigations, CancellationToken ct) =>
+            {
+                if (answer is null || answer.AttemptId == Guid.Empty)
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["attemptId"] = ["attemptId is required."] });
+                }
+
+                var (outcome, message) = await investigations.AnswerAsync(answer, TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+
+                return outcome switch
+                {
+                    RunnerInvestigationOutcome.Applied => Results.Ok(new { message }),
+                    RunnerInvestigationOutcome.NotWaiting => Results.NotFound(new { message }),
+                    _ => Results.ValidationProblem(new Dictionary<string, string[]> { ["answer"] = [message] }),
+                };
+            })
+            .WithName("ReceiveRunnerInvestigation");
 
         return runner;
     }

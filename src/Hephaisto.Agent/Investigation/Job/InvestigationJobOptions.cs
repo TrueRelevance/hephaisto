@@ -75,6 +75,24 @@ public sealed class InvestigationJobOptions
 
     public InvestigationJobSourceOptions Source { get; set; } = new();
 
+    /// <summary>
+    /// With coding agents on (<c>GitHub:Agents</c>), an investigation that would start a Job goes to
+    /// the runner on the developer machine first (v0.17.0): a read-only session there has the code,
+    /// the memory, Grafana and the MCP endpoints, and calls this investigation's own tools through
+    /// the runner. The Job is the fallback, for when no runner reported lately, none took the run
+    /// within <see cref="PickUpWithin"/>, or its session missed <see cref="RunnerDeadline"/>.
+    /// </summary>
+    public bool OnRunner { get; set; } = true;
+
+    /// <summary>How long a run waits for a runner to start a session for it, before the Job takes it.</summary>
+    public TimeSpan PickUpWithin { get; set; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>How long a runner's session has for its answer once it took the run; then the Job takes it.</summary>
+    public TimeSpan RunnerDeadline { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>At most this many investigations with the runner at once; one beyond it goes to the Job path.</summary>
+    public int MaxOnRunner { get; set; } = 2;
+
     public ExecutorCaps Caps => new() { MaxConcurrentJobs = MaxConcurrentJobs, MaxJobsPerHour = MaxJobsPerHour };
 }
 

@@ -60,7 +60,7 @@ public sealed class InvestigationSourceTests
         public Task<JobLoopDecision> DecideAsync(Incident incident, CancellationToken ct) =>
             Task.FromResult(new JobLoopDecision(ExecutorChoice.Job, "job"));
 
-        public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess) => new();
+        public InvestigationBudgetOptions BudgetFor(InvestigationBudgetOptions inProcess, JobLoopDecision? decision = null) => new();
 
         public async Task<JobLoopOutcome> RunAsync(JobLoopContext context, CancellationToken ct)
         {

@@ -3,13 +3,22 @@ import { test } from 'node:test';
 import {
   type Comment,
   type DeckSession,
+  type InvestigationAsk,
   type PullRequest,
   type Review,
   type WorkItem,
   agentMessages,
   analysisPrompt,
+  attemptId,
   attemptKey,
+  briefText,
+  callCommand,
   canTakeMessage,
+  decideInvestigations,
+  endedInvestigations,
+  investigationPrompt,
+  parseInvestigationTitle,
+  readInvestigationAnswer,
   decideStarts,
   finishedSessions,
   sessionIssue,
@@ -234,4 +243,85 @@ test('an archived or stopped session comes back for a deployment check, or for m
   assert.deepEqual(sessionsToRevive([item('acme/api', 3)], [archived], (r) => r === 'acme/api#3').map((s) => s.id), ['old'], 'a message from the planner waits');
   assert.deepEqual(sessionsToRevive([check], [archived, session('acme/api#3', 'waiting')], () => true), [], 'a live session takes it as it is');
   assert.deepEqual(sessionsToRevive([check], [], () => true), [], 'no session at all: decideStarts starts one');
+});
+
+// --- Investigating incidents on this machine (v0.17.0)
+
+const INV = '0193f5c2-7d1a-7b2e-9c4d-5e6f7a8b9c0e';
+const inv = (repository: string | null = 'acme/api'): InvestigationAsk => ({
+  attemptId: INV,
+  title: `shop/api investigation ${attemptKey(INV)}`,
+  incidentId: '0193f5c2-0000-7000-8000-000000000001',
+  incident: 'api is crash-looping',
+  kind: 'CrashLoopBackOff',
+  severity: 'Critical',
+  namespace: 'shop',
+  workload: 'shop/Deployment/api',
+  cluster: null,
+  repository,
+  askedAt: '2026-12-02T10:00:00Z',
+  pickedUpAt: null,
+});
+
+test('an investigation session title names the workload and the attempt; no issue session is one', () => {
+  assert.deepEqual(parseInvestigationTitle(`shop/api investigation ${attemptKey(INV)}`), { workload: 'shop/api', attempt: attemptKey(INV) });
+  assert.equal(parseInvestigationTitle('acme/api#12'), null);
+  assert.equal(parseInvestigationTitle(`acme/api#12 analysis ${attemptKey(INV)}`), null);
+  assert.equal(parseTitle(`shop/api investigation ${attemptKey(INV)}`), null, 'never followed for pull requests, nor counted as a repository\'s agent');
+  assert.equal(parseAnalysisTitle(`shop/api investigation ${attemptKey(INV)}`), null);
+  assert.equal(sessionIssue(`shop/api investigation ${attemptKey(INV)}`), null, 'so a finished issue never archives it');
+  assert.equal(attemptId(attemptKey(INV)), INV);
+});
+
+test('an investigation starts once per attempt, in the workload\'s checkout or else the workspace root, beside a busy repository', () => {
+  const pathOf = (r: string) => (r === 'acme/api' ? '/dev/api' : null);
+  assert.deepEqual(decideInvestigations([inv()], [session('acme/api#1', 'running')], pathOf, '/dev').map((d) => d.path), ['/dev/api']);
+  assert.deepEqual(decideInvestigations([inv('acme/none')], [], pathOf, '/dev').map((d) => d.path), ['/dev'], 'no checkout: the workspace');
+  assert.deepEqual(decideInvestigations([inv(null)], [], pathOf, '/dev').map((d) => d.path), ['/dev'], 'no repository: the workspace');
+  assert.equal(decideInvestigations([inv()], [session(inv().title, 'stopped', true)], pathOf, '/dev').length, 0, 'the attempt has its session');
+});
+
+test('an investigation session whose run is over is archived; one Hephaisto still waits for is not', () => {
+  const mine = session(inv().title, 'running');
+  assert.deepEqual(endedInvestigations([mine, session('acme/api#1', 'running')], [inv()]), []);
+  assert.deepEqual(endedInvestigations([mine, session('acme/api#1', 'running')], []).map((s) => s.title), [inv().title]);
+  assert.deepEqual(endedInvestigations([session(inv().title, 'stopped', true)], []), [], 'archived already');
+});
+
+test('the investigation prompt reads the brief, cites only Hephaisto\'s tools through the runner, forbids changes and names the answer file', () => {
+  const text = investigationPrompt(inv(), '/tmp/b.md', '/tmp/a.json', 'HEPHAISTO_URL=https://h node /r.ts call abc');
+  assert.match(text, /investigate incident "api is crash-looping" \(CrashLoopBackOff, Critical\) on shop\/Deployment\/api/);
+  assert.match(text, /Read the brief first: \/tmp\/b\.md/);
+  assert.match(text, /HEPHAISTO_URL=https:\/\/h node \/r\.ts call abc <tool> '<json arguments>'/);
+  assert.match(text, /Evidence is only what Hephaisto's own tools return/);
+  assert.match(text, /read-only: change no code, commit nothing, open no pull request or issue, do not comment on GitHub, and never kubectl/);
+  assert.match(text, /write your answer as JSON to \/tmp\/a\.json \(write \/tmp\/a\.json\.tmp first/);
+  assert.match(text, /"evidence_finding_ids": \["0"\]/);
+});
+
+test('the call command carries the URL and never a credential', () => {
+  assert.equal(callCommand({ hephaistoUrl: 'https://hephaisto.example' }, attemptKey(INV), '/r/hephaisto-runner.ts', '/usr/bin/node'), `HEPHAISTO_URL=https://hephaisto.example /usr/bin/node /r/hephaisto-runner.ts call ${attemptKey(INV)}`);
+});
+
+test('the brief has Hephaisto\'s prompt, the tools and the shape of the answer', () => {
+  const text = briefText({
+    attemptId: INV, title: inv().title, incidentId: inv().incidentId, systemPrompt: 'You are Hephaisto. shop is in scope.', openingMessage: 'Investigate.',
+    tools: [{ name: 'get_pod_logs', description: 'Reads a pod\'s logs.', inputSchema: { type: 'object' } }], answerBy: '2026-12-02T10:30:00Z',
+    concludeSchema: { properties: { findings: {} } }, planSchema: { properties: { actions: {} } },
+  });
+  assert.match(text, /^# shop\/api investigation/);
+  assert.match(text, /Answer by 2026-12-02T10:30:00Z/);
+  assert.match(text, /You are Hephaisto\. shop is in scope\./);
+  assert.match(text, /### get_pod_logs\n\nReads a pod's logs\./);
+  assert.match(text, /`conclude`[\s\S]*"findings"[\s\S]*`plan`[\s\S]*"actions"/);
+});
+
+test('an investigation answer needs conclude with findings and a summary; the rest is optional', () => {
+  assert.equal(readInvestigationAnswer(null), null);
+  assert.equal(readInvestigationAnswer({ summary: 'x' }), null);
+  assert.equal(readInvestigationAnswer({ conclude: { summary: 'x' } }), null);
+  assert.equal(readInvestigationAnswer({ conclude: { findings: [], summary: ' ' } }), null);
+  assert.deepEqual(readInvestigationAnswer({ conclude: { findings: [], summary: 'nothing found' }, plan: [1], model: ' opus ', ref: 3 }), {
+    conclude: { findings: [], summary: 'nothing found' }, plan: undefined, model: 'opus', repository: undefined, ref: undefined,
+  });
 });
