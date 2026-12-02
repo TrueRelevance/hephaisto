@@ -148,6 +148,8 @@ public class DeploymentTrackerTests
         GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitApiExport").Should().Be("api-export");
         GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitMatchingService").Should().Be("matching-service");
         GitHubDeploymentOptions.ServiceSlug("TrueRelevance/hephaisto").Should().Be("hephaisto");
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitDv360Exporter").Should().Be("dv360-exporter");
+        GitHubDeploymentOptions.ServiceSlug("TrueRelevance/CaitStudioExternalAPI").Should().Be("studio-external-api");
 
         var d = new GitHubDeploymentOptions { Services = [new() { Repository = "TrueRelevance/CaitWebsite3", Dashboard = "tr-svc-website-3" }] };
         d.DashboardOf("TrueRelevance/CaitWebsite3").Should().Be("tr-svc-website-3");
