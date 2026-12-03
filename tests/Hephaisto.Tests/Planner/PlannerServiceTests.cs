@@ -1076,6 +1076,9 @@ public sealed class PlannerServiceTests
 
         public bool LeaveOut { get; set; }
 
+        /// <summary>What GitHub has changed on the board since the fixture: labels put on, say.</summary>
+        public Func<Board, Board>? Shape { get; set; }
+
         public Action? OnWrite { get; set; }
 
         /// <summary>Run while a board read is in flight, once: what a person does during a warm read.</summary>
@@ -1099,7 +1102,7 @@ public sealed class PlannerServiceTests
                 await during();
             }
 
-            return FailProject ?? new GitHubResult<Board>(GitHubOutcome.Ok, TheBoard());
+            return FailProject ?? new GitHubResult<Board>(GitHubOutcome.Ok, Shape is { } shape ? shape(TheBoard()) : TheBoard());
         }
 
         public Task<GitHubResult<bool>> SetProjectFieldAsync(string projectId, string itemId, string fieldId, string optionId, CancellationToken ct) =>

@@ -160,10 +160,27 @@ public sealed partial class DeploymentTracker(
     public IReadOnlyList<DeploymentView> ForIssue(string reference) =>
         [.. Recent.Where(v => v.Issues.Contains(reference, StringComparer.OrdinalIgnoreCase))];
 
-    /// <summary>A closed issue the coding agent was asked to check, within <see cref="VerifyingFor"/> of the last check: still the agent's work.</summary>
-    public bool Verifying(string reference) =>
-        followed.Values.Any(f => (f.SettledAskedAt ?? f.StartupAskedAt) is { } at && clock.UtcNow - at < VerifyingFor
-            && f.IssueReferences.Contains(reference, StringComparer.OrdinalIgnoreCase));
+    /// <summary>
+    /// A closed issue the coding agent was asked to check, within <see cref="VerifyingFor"/> of the
+    /// last check, and its settled check has not passed yet: still the agent's work. Once the
+    /// settled check took <see cref="GitHubDeploymentOptions.VerifyLabel"/> off, it is done, and the
+    /// runner may archive the session (hephaisto#324).
+    /// </summary>
+    public bool Verifying(BoardItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        var unverified = Unverified(item);
+        return followed.Values.Any(f => (f.SettledAskedAt ?? f.StartupAskedAt) is { } at && clock.UtcNow - at < VerifyingFor
+            && (f.SettledAskedAt is null || unverified)
+            && f.IssueReferences.Contains(item.Reference, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private bool Unverified(BoardItem item)
+    {
+        var label = github.CurrentValue.Deployments.VerifyLabel?.Trim() ?? string.Empty;
+        return label.Length == 0 || item.Labels.Any(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// The issue's merge is still on its way into production (v0.16.0-rc8): a commit of its pull
@@ -177,8 +194,7 @@ public sealed partial class DeploymentTracker(
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        var label = github.CurrentValue.Deployments.VerifyLabel?.Trim() ?? string.Empty;
-        var unverified = label.Length == 0 || item.Labels.Any(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase));
+        var unverified = Unverified(item);
         var now = clock.UtcNow;
 
         return followed.Values.Any(f => f.IssueReferences.Contains(item.Reference, StringComparer.OrdinalIgnoreCase)

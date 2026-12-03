@@ -267,7 +267,7 @@ public sealed class AgentBoard(
         if (deployments is not null)
         {
             handed.AddRange(board.Items
-                .Where(i => (!i.Open || !Has(i, agents.Label)) && deployments.Verifying(i.Reference))
+                .Where(i => (!i.Open || !Has(i, agents.Label)) && deployments.Verifying(i))
                 .Select(i => Item(i, auto: false) with { Check = true }));
         }
 
@@ -306,7 +306,7 @@ public sealed class AgentBoard(
             .Where(i => !i.Open
                 ? (i.ClosedAt ?? i.UpdatedAt) >= since
                 : stages.Stage(i.Field(PlannerQueue.StatusField)) == BoardStage.Done && (i.FieldChangedAt(PlannerQueue.StatusField) ?? i.UpdatedAt) >= since)
-            .Where(i => !asked.Contains(i.Reference) && deployments?.Verifying(i.Reference) != true && deployments?.Deploying(i) != true)
+            .Where(i => !asked.Contains(i.Reference) && deployments?.Verifying(i) != true && deployments?.Deploying(i) != true)
             .Select(i => i.Reference)
             .ToList();
 

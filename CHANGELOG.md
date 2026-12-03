@@ -96,6 +96,11 @@ everything happening now.
 - **A failed Job is reported once**, when it fails. The ten-minute relist handed every failed Job
   that still exists in again; one failure of cait-daily-job-hourly opened three incidents ten minutes apart, and it would have
   reopened a healed one. As with warnings, a failure older than `healedAfter` is not reported.
+- **A closed issue whose settled check passed is done** at once, not 24 hours later
+  ([#324](https://github.com/TrueRelevance/hephaisto/issues/324)). The checks of a deployment
+  kept the issue the agent's work for a day after the last one was asked, even after the settled
+  check took `not verified` off: today showed it running, and the runner kept its session.
+  planning#162, closed and checked twice on 2026-12-03, was one.
 
 ### Removed
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no

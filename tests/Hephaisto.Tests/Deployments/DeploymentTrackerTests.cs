@@ -79,7 +79,7 @@ public class DeploymentTrackerTests
         startup.Should().Contain("`tr-svc-api`").And.Contain("Never kubectl").And.Contain("- the upload ran").And.NotContain("--remove-label");
         github.Calls.Should().Contain("label acme/api#431 not verified").And.NotContain("label acme/api#431 agent", "a check is the agent's work without handing the issue over");
         tracker.ForIssue("acme/api#431").Single().State.Should().Be("startup check asked");
-        tracker.Verifying("acme/api#431").Should().BeTrue();
+        tracker.Verifying(planner.BoardItem("PVTI_431")! with { Labels = [new BoardLabel("not verified", clock.UtcNow)] }).Should().BeTrue();
 
         clock.UtcNow += TimeSpan.FromMinutes(20);
         await tracker.TickAsync(Ct);
@@ -95,6 +95,9 @@ public class DeploymentTrackerTests
         tracker.ForIssue("acme/api#431").Single().State.Should().Be("settled check asked");
 
         // Without the agent label, and after the merge closed the issue: still the agent's work, so the runner can start a session for the check.
+        // The issue carries the label the startup check put on, until the settled check says works.
+        github.Shape = b => b with { Items = [.. b.Items.Select(i => i.Number == 431 ? i with { Labels = [.. i.Labels, new BoardLabel("not verified", clock.UtcNow)] } : i)] };
+        await planner.ReadAsync(false, Ct);
         var board = new AgentBoard(new PlannerServiceTests.StaticOptions<GitHubOptions>(options), planner, Reviews(options), clock, tracker);
         board.Work().Issues.Should().ContainSingle(i => i.Number == 431 && i.Check);
         await planner.CloseAsync("PVTI_431", notPlanned: false, "flo", Ct);
@@ -136,6 +139,10 @@ public class DeploymentTrackerTests
         tracker.AllFollowed().Single().FinishedAt = clock.UtcNow;
         tracker.Deploying(item).Should().BeTrue("the settled check has not said works");
         tracker.Deploying(item with { Labels = [] }).Should().BeFalse("the settled check took the label off");
+
+        // The same ends the check as the agent's work: a closed issue whose settled check passed is done, and its session can go (hephaisto#324).
+        tracker.Verifying(item).Should().BeTrue("the settled check has not said works");
+        tracker.Verifying(item with { Labels = [] }).Should().BeFalse("the settled check took the label off");
     }
 
     [Fact]
