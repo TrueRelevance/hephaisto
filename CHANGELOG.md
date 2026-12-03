@@ -93,6 +93,9 @@ everything happening now.
   its own.
 - **Pull request reviews** take `pullRequestReview.skipRepositories`: `owner/repo` entries an
   `owner/*` leaves out. Their pull requests are neither listed on *agents & PRs* nor reviewed.
+- **The planner's text reads larger**: Claude's analysis and the comments at the description's
+  size, and the boxes text is written in (a comment, what Claude should look at, a new issue's
+  title and description) at the same size.
 
 ### Fixed
 - **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded
