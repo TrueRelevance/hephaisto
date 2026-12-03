@@ -27,8 +27,32 @@ everything happening now.
   analyse and plan, hand to an agent, answer the agent, open the incident). It follows the board,
   the runners, the reviewer, the deployments and the incidents live. Open incidents quiet since
   before yesterday are one row that leads to the list.
-- **The issue panel** opens beside the page (`?detail=<item>`), with the state, the actions, the
-  card, the agent's state, the comments with their times and Claude's analysis and plan.
+- **An issue's own page** (rc3), `/issue/owner/repo/n`, instead of the panel beside the today
+  page: the state and its actions, the card, the agent, the pull requests with Hephaisto's review
+  rounds, the deployment's timeline with the next check, a timeline of the whole issue, the
+  comments with their times, Claude's analysis and plan, and *open in Claude Code*. Every title on
+  today, planning and agents & PRs leads there, and so does an issue link in a comment; the panel's
+  address `?detail=<item>` redirects to it. An issue that is not on the board has one too.
+- **Today keeps incidents apart from the work** (rc3). Every row names its kind (issue, pull
+  request, agent session, deployment, incident); a filter shows all, the work or the incidents
+  (`?show=work|incidents`, all by default so nothing that pages is hidden); in each part the
+  incidents come below the work, three at most before *show all*; and one alert's current
+  incidents are one row that leads to them.
+- **Incidents by alert** (rc3): the incidents page groups by the alert that opened them (count,
+  newest signal, oldest opened, escalated), filters by alert and by last-signal age, all in the
+  address, and closes one alert's incidents - or one incident, from its row or its page - as
+  **noise** or **false positive**: the ordinary close, counted first, with the verdict as the
+  reason's first word and one entry in the alert's note. No new state, no rule changed.
+- **Open in Claude Code** (rc3) on the issue and incident pages: the runner opens an empty
+  agent-deck session - no prompt, no message - in the owner's own group (`ownerGroup`,
+  `hephaisto-owner`), out of reach of the agents' rules, in the issue's checkout, the workload's
+  repository's or the workspace root. A session that lives already is shown with its
+  `agent-deck session attach` line instead of a second one.
+- **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
+  rebuild` - the identifier, then six words or 40 characters of the title; incidents
+  `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so
+  older titles and renamed issues keep their session; the runner renames bare titles once, and
+  only for a Hephaisto that sends `humanTitles`.
 - **Agents & pull requests, at `/agents`**: each session's state in one word (running, waiting for
   you, stopped, analysing, waiting for your review, waiting for Hephaisto's review, answering
   review, checking a deployment, done), whose turn it is and why; each pull request's turn (you,
@@ -50,6 +74,11 @@ everything happening now.
   (30 min) of taking it, or no runner at all: the same investigation goes to the Job. At most
   `maxOnRunner` (2) at once; the executor's switches (in-process, emergency stop, latch) keep it
   off the runner too.
+
+### Upgrading
+- **rc3: restart the runner** (`runner/start.sh --restart`) for human titles and *open in Claude
+  Code*. A runner of before rc3 ignores the asks; an rc3 runner against an older Hephaisto titles
+  as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
 - **Navigation**: *today*, *planning*, *agents & PRs*, *incidents*; health, status, search and

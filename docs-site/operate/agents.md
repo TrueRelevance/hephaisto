@@ -54,7 +54,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
 ## What the runner does on each pass
 
 1. **Starts** an agent-deck session titled `owner/repo#n` for every issue for an agent that has
-   none - only where the repository is checked out on the machine, and one agent per repository
+   none - with a short human title after it since v0.17.0-rc3, see [session titles](#session-titles-v0-17-0-rc3) - - only where the repository is checked out on the machine, and one agent per repository
    at a time (`~/dev` holds one checkout per repository), except in a planning repository
    (`sharedRepositories`, default `TrueRelevance/planning`), whose issues are worked on in other
    repositories. Before that it **archives** the sessions of issues that are done (rc7) - not while
@@ -80,7 +80,39 @@ with an agent, highest priority first. The runner reports the start, and Hephais
 5. **Investigates incidents** (v0.17.0, below). For each investigation Hephaisto hands out
    (`investigations` in the work) it starts a read-only session titled
    `<namespace>/<workload> investigation <attempt>`, and hands its answer on.
-6. **Reports** every session of its group - status, pull request, reviews, what it waits for.
+6. **Opens the owner's empty sessions** (v0.17.0-rc3, below): one for each *open in Claude Code*.
+7. **Reports** every session of its group - status, pull request, reviews, what it waits for - and
+   the owner's group as `owned`.
+
+## Session titles (v0.17.0-rc3)
+
+A session's title is an **identifier**, then a space and the first words of the issue's title -
+six words or 40 characters at most, without quotes or control characters - so agent-deck's list
+reads: `TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild`. An analysis is
+`owner/repo#n analysis <attempt> <words>`, an incident's empty session `incident <id8> <alert or title>`.
+
+Hephaisto and the runner find a session by its identifier followed by the end or a space, never by
+its whole title: a session titled before rc3 is still the issue's, and so is one whose issue was
+renamed since. The runner adds the words and renames a session still titled by the bare identifier
+once per start, and only for a Hephaisto that says it finds sessions this way (`humanTitles` in
+`GET /api/runner/work`); against an older one it titles as before. The rule is in
+`Agents/SessionTitles.cs` and `runner/hephaisto-runner.ts` (`sessionKey`, `shortTitle`), and both
+test suites hold the same table.
+
+## Open in Claude Code (v0.17.0-rc3)
+
+The issue page and the incident page have **open in Claude Code**: the runner opens an **empty**
+agent-deck session for it on the developer machine - no prompt, no message - for the owner to type
+into. It is in a group of its own, `ownerGroup` (`hephaisto-owner`), so none of the agents' rules
+reach it: it counts toward no one-agent-per-repository, gets no message, review or check, and is
+never archived. It starts in the issue's checkout, an incident's in the checkout of the repository
+bound to its workload (`codeFix.repositories`), else in `checkoutRoot`.
+
+When a session for the issue lives already - the owner's own, or the issue's agent's - the page
+shows that one instead of the button: its title, when it was created, and the line that opens it,
+`agent-deck session attach "<title>"`, with a copy button; no second session is made. An archived
+or stopped one of the owner's is brought back rather than doubled. The ask waits for a runner's
+pass in memory (ten minutes at most); without a runner reported lately the button says so.
 
 ## Investigating incidents on the developer machine (v0.17.0)
 

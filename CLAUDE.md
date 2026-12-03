@@ -813,7 +813,7 @@ reads the stand-in's `GET /github/control/writes` to hold that a run writes noth
 coder image is `hephaisto/coder:dev`, built in the VM by hand (see "Images the agent only NAMES"
 under "The cluster is a single shared resource").
 
-## The console's pages, as of v0.17.0
+## The console's pages, as of v0.17.0-rc3
 
 The owner, 2026-12-02: "today view is by far the most important view as it represents what is
 currently happening". Four tabs (`NavMenu.razor`): **today** (`/`, also `/today`), **planning**
@@ -834,14 +834,33 @@ and `Pages/Moved.razor` sends `/codefixes`, `/codefixes/{id}` (an incident's att
   each `TodayStages.Of` return), a session's, pull request's and deployment's in
   `Agents/WorkStates.cs` (`OfSession`, `OfPull`, `Deployment`). The agents & PRs page and the
   today page render the same records; a turn is a glyph, a word AND a colour (`turn-*` class).
-- **The issue panel is a drawer** (`hp-drawer`, `DetailSection` in `Planner.razor`): `?detail=<item>`
-  on today, `planner?view=<v>&detail=<item>` in planning. `PlannerService.DetailHrefFor` answers
-  `./?detail=` so a link inside a comment works from any page. `Planner.razor` is one component for
-  both pages (`IsToday` by path) so every click handler is shared.
+- **An issue has a page of its own** (v0.17.0-rc3): `/issue/{owner}/{repo}/{number}`, `IssuePage` in
+  `Planner.razor` - one component for today, planning and the issue page (`IsToday`, `IsIssue` by
+  path) so every click handler is shared. It keeps the old drawer's testids (`planner-detail`,
+  `planner-detail-stage`, `planner-detail-actions`, `planner-detail-close` - now a link back to
+  today) and adds `issue-pulls`, `issue-timeline` (`Planner/IssueTimeline.cs`, pure) and
+  `claude-code`. `?detail=<item>` redirects there. `PlannerService.IssueHref` builds the address;
+  `DetailHrefFor` answers it for board issues, so a link inside a comment works from any page.
+- **Today shows all, the work or the incidents** (`?show=work|incidents`, `TodayBoard.Show`);
+  in each part the incidents come below the work, at most three before "show all", and one
+  alert's current incidents are one row (`incidents:alert:<name>:<part>`) leading to
+  `/incidents?alert=<name>`. Each row has a kind badge (`today-kind`, `hp-kind kind-*`).
+- **Incidents page** (`Incidents.razor`): the filter is the address (`state`, `kind`, `ns`,
+  `alert` - `-` for no alert - and `signal`, `IncidentNoise.SignalWindow`); groups by alert
+  (`IncidentQueries.AlertGroupsAsync`); *noise* / *false positive* per group, row and incident page
+  are `CloseAsNoiseAsync` - the ordinary close with a fixed first word in the reason plus one
+  alert-note entry. No new state.
+- **Open in Claude Code** (`Components/ClaudeCodeSession.razor`, `AgentBoard.Open`/`SessionFor`):
+  an ask in memory, handed to the runner as `open` in the work; the runner opens an empty session
+  in its `ownerGroup` and reports it as `owned`. Session titles are an identifier and a few words
+  (`Agents/SessionTitles.cs`, the runner's `sessionKey`): match by the identifier followed by the
+  end or a space, NEVER by the whole title.
 - **Planning** is *plan the day* (the walk, and below it the day's lists: planned, left over, put
   away, later - testids `planner-today-*`, `planner-leftover-*`, `planner-away-*`, `planner-later-*`),
   *backlog* (grouped or by status), *new issue*, *search*, and the weekly review's own page.
-- **e2e**: `today.spec.ts`, `work.spec.ts`, `navigation.spec.ts` and `planner.spec.ts` run in CI
+- **e2e**: `incidents.spec.ts` (fires its own alerts at the webhook, `WEBHOOK_TOKEN` when the
+  install has one, and closes them again), `today.spec.ts`, `work.spec.ts`, `navigation.spec.ts`
+  and `planner.spec.ts` run in CI
   (job `e2e-ui`, kind + the GitHub stand-in, `values-pager.yaml` + `values-dev-github.yaml`).
   Sessions are seeded through `POST /api/runner/report` with the stand-in's token, for issues of
   `acme/e2e-ui`, which is on no board. The stand-in has no pull requests for the reviewer and no

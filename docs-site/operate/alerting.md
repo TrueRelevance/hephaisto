@@ -4,6 +4,21 @@ Every `PrometheusRule` the agent consumes carries a `hephaisto_kind` label whose
 a member of `Hephaisto.Core.Domain.SignalKind`. That label is how an alert selects the runbook the
 model is given.
 
+## Incidents by alert: noise and false positives (v0.17.0-rc3)
+
+Most of a long list of open incidents is a few alerts firing again and again. The incidents page
+groups the incidents it shows by the alert that opened them - how many, the newest signal, the
+oldest opened, how many escalated - and filters by alert (`?alert=`, also *no alert*) and by how
+long they have been quiet (`?signal=1h|24h|7d|quiet|quiet7d`). On the today page one alert's current
+incidents are one row, below the work.
+
+An alert's open incidents close at once as **noise** (real, and needing nobody) or as **false
+positives** (the alert fired for something that was not so): a first click counts them, a second
+closes that many. One incident closes the same way from its row or its page. Each is the ordinary
+close - the approver role, an audit entry per incident - with the reason starting with `noise` or
+`false positive`, and one entry in the alert's note, which every later investigation of the alert
+reads. Neither changes an alerting rule: fixing the rule is still the rule owner's.
+
 ## Why this has its own page
 
 `Enum.TryParse` fails **silently** on anything else. The classifier then falls back to guessing

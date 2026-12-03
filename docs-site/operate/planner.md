@@ -61,10 +61,16 @@ what is planned today, with its state, *work on it*, *close* and *not today* on 
 put away, each with *back to today*. Every comment, analysis and step in the
 details says when: `14:05` today, `yesterday 14:05`, else `2026-11-28 14:05`, in the browser's
 time zone (Europe/Berlin until the browser said its own), with the full UTC time as its title. A row reads by the issue's title, which
-leads to its details; the reference, type and reason are small beneath it. *Details* on a row - on the today page, a row's title - opens the issue in a panel beside the
-page: its state and its actions (*mark done*, *analyse and plan*, *hand to an agent*, *work on it*), its description, its labels, the same buttons as *plan the day*, Claude's newest analysis of
-it, and the line that hands it to Claude Code - `Execute github issue owner/repo#n` - with a copy
-button. The address carries the issue (`/?detail=<item>` on the today page), so it can be linked.
+leads to its details; the reference, type and reason are small beneath it. *Details* on a row - on the today page, a row's title - opens
+**the issue's own page** (v0.17.0-rc3), `/issue/owner/repo/n`: its state and its actions (*mark done*, *analyse and plan*,
+*hand to an agent*, *work on it*), its description, its labels, the same buttons as *plan the day*, its coding agent,
+its pull requests with Hephaisto's review rounds (*2 of 5 review rounds*, the last verdict), the deployment's timeline
+with the next check due, a timeline of everything that happened to it - opened, handed to an agent, Claude asked and
+answered, pull requests, reviews, deployment steps and checks, closed - each with whose turn it was, the comments with
+their times, Claude's newest analysis and plan, the line that hands it to Claude Code - `Execute github issue
+owner/repo#n` - with a copy button, and [**open in Claude Code**](./agents#open-in-claude-code-v0-17-0-rc3). An issue
+that is not on the board has a page too, with what the agents, the reviewer and the deployments know of it. The side
+panel of v0.17.0 is gone: its address, `/?detail=<item>`, leads to the issue's page.
 
 **New issue.** A title, a description in markdown, a button per repository it may be opened in, one
 per issue type of the organisation, one per option of every field of the board, and its day:
