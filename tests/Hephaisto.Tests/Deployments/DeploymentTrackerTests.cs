@@ -167,6 +167,39 @@ public class DeploymentTrackerTests
     }
 
     [Fact]
+    public async Task A_commit_given_up_on_before_its_image_was_known_to_run_nowhere_leaves_on_the_next_pass()
+    {
+        // Hephaisto's own commits before rc4: given up after six hours, then a week on the today page.
+        var (tracker, _, _, clock, _) = Parts(image: 0);
+        tracker.Receive(Event("build"));
+        tracker.AllFollowed().Single().FinishedAt = clock.UtcNow;
+        tracker.AllFollowed().Single().Problem = "not rolled out in time";
+        tracker.Recent.Single().State.Should().Be("given up");
+
+        await tracker.TickAsync(Ct);
+
+        tracker.Recent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_dismissed_commit_is_no_longer_followed_until_its_ci_speaks_again()
+    {
+        var (tracker, _, _, _, _) = Parts(pods: (2, 5));
+        tracker.Receive(Event("build"));
+        await tracker.TickAsync(Ct);
+
+        tracker.Dismiss("acme/api", Sha.ToUpperInvariant(), "flo").Should().BeTrue();
+        tracker.Recent.Should().BeEmpty();
+        tracker.Dismiss("acme/api", Sha, "flo").Should().BeFalse("it is gone already");
+
+        await tracker.TickAsync(Ct);
+        tracker.Recent.Should().BeEmpty("a pass does not bring it back");
+
+        tracker.Receive(Event("build")).Should().BeNull();
+        tracker.Recent.Should().ContainSingle("a new build of the commit is followed again");
+    }
+
+    [Fact]
     public async Task A_lost_promote_is_no_stuck_commit_and_a_rollout_that_never_comes_is_given_up_on()
     {
         var (tracker, github, options, clock, planner) = Parts(pods: (2, 5));

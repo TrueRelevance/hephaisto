@@ -121,6 +121,11 @@ everything happening now.
     pinned to a chart: its commit images never run, and every push showed "0 of 1" for six hours.
   - **An answered check is no longer the agent's.** A settled check that said works is done, one
     that found something is yours, and a passed startup check waits for the settled one.
+- **A commit that will never roll out can be cleared**
+  ([#326](https://github.com/TrueRelevance/hephaisto/issues/326)). Hephaisto's own commits given
+  up on before rc4 stayed on today for a week as "not followed", with a CI link and nothing to
+  do. A repository that runs no CI image now drops its finished commits too, and a followed
+  commit's row has *dismiss*: it leaves the page until its CI speaks again.
 
 ### Removed
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no

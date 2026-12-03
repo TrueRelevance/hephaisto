@@ -280,6 +280,26 @@ public sealed partial class DeploymentTracker(
     }
 
     /// <summary>
+    /// A person stops following a commit (owner, 2026-12-03): it leaves the today page and the
+    /// issue's page, and no check is asked for it. A later CI event of the same commit follows it
+    /// again. True when it was followed.
+    /// </summary>
+    public bool Dismiss(string repository, string sha, string actor)
+    {
+        var key = $"{repository.Trim()}@{sha.Trim().ToLowerInvariant()}";
+
+        if (!followed.TryRemove(key, out var f))
+        {
+            return false;
+        }
+
+        logger.LogInformation("Deployment of {Repository}@{Sha}: no longer followed, dismissed by {Actor}.", f.Repository, f.Short, actor);
+        Changed?.Invoke();
+        _ = PersistAsync(CancellationToken.None);
+        return true;
+    }
+
+    /// <summary>
     /// Takes the commits kept before a restart back (rc9): each goes on where it was - its checks
     /// asked or not, by its times - and a check whose time passed meanwhile is asked on the first
     /// pass. Once, before the first pass; the loop calls it, the tests too.
@@ -403,7 +423,10 @@ public sealed partial class DeploymentTracker(
             var client = scope.ServiceProvider.GetService<IGitHubClient>();
             var o = github.CurrentValue;
 
-            foreach (var f in followed.Values.Where(f => f.FinishedAt is null).ToList())
+            // Finished ones too: a commit given up on before its repository was known to run no
+            // CI image (Hephaisto's own, before rc4) otherwise stayed on the today page for a week
+            // as "not followed", with nothing to do about it (owner, 2026-12-03).
+            foreach (var f in followed.Values.ToList())
             {
                 if (!await DeployedAsync(f.Repository, o.Deployments, ct).ConfigureAwait(false))
                 {
@@ -412,7 +435,10 @@ public sealed partial class DeploymentTracker(
                     continue;
                 }
 
-                await PassAsync(f, client, o, ct).ConfigureAwait(false);
+                if (f.FinishedAt is null)
+                {
+                    await PassAsync(f, client, o, ct).ConfigureAwait(false);
+                }
             }
 
             Trim();

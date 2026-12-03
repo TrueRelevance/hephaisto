@@ -2441,7 +2441,28 @@ else
             {
                 <a class="hp-planner-details" href="@PanelHref(panel)" data-testid="today-details">details</a>
             }
+            @if (row.Kind == TodayKind.Deployment && row.Section != TodaySection.Done && row.Deployment is { } followedCommit)
+            {
+                <button type="button" data-testid="today-dismiss" disabled="@RowLocked"
+                        title="stop following this commit: it leaves the page and no check is asked for it"
+                        @onclick="() => Dismiss(followedCommit)">dismiss</button>
+            }
         </text>;
+
+    /// <summary>Stops following a commit nothing more will happen to (owner, 2026-12-03).</summary>
+    private void Dismiss(DeploymentView d)
+    {
+        if (LockedBecause is { } locked)
+        {
+            _message = (false, locked);
+            return;
+        }
+
+        var actor = _viewer.Actor(_actor) ?? string.Empty;
+        _message = DeploymentTracker.Dismiss(d.Repository, d.Sha, actor)
+            ? (true, $"{d.Repository}@{d.Short} is no longer followed.")
+            : (false, $"{d.Repository}@{d.Short} was not followed any more.");
+    }
 
     /// <summary>The item's issue page (rc3; the side panel before it).</summary>
     private string PanelHref(string itemId) =>
