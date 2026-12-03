@@ -111,6 +111,7 @@ public sealed record TodayIncident(Guid Id, string Title, IncidentState State, D
 /// <param name="Closed">Closed issues of the board; the view takes those of today and yesterday.</param>
 /// <param name="DoneSince">The start of yesterday in the viewer's zone.</param>
 /// <param name="Board">The board's items by reference: a session's or a queued issue's title, and its panel.</param>
+/// <param name="Notes">An issue's comments by reference: the answers to its deployment's checks (hephaisto#324).</param>
 public sealed record TodayInputs(
     IReadOnlyList<TodayIssue> Issues,
     IReadOnlyList<BoardItem> Closed,
@@ -122,7 +123,8 @@ public sealed record TodayInputs(
     bool TriageOn,
     bool AgentsOn,
     DateTimeOffset DoneSince,
-    IReadOnlyDictionary<string, BoardItem>? Board = null);
+    IReadOnlyDictionary<string, BoardItem>? Board = null,
+    Func<string, IssueNotes?>? Notes = null);
 
 /// <summary>
 /// The today view's rows (v0.17.0): every issue of the day at its stage, and everything else
@@ -181,7 +183,7 @@ public static class TodayBoard
                 var pullReference = reference is not null && s.PullRequest is { } pr ? $"{s.Repository}#{pr.Number}" : null;
                 var pull = pullReference is null ? null : x.Pulls.FirstOrDefault(p => string.Equals(p.Reference, pullReference, StringComparison.OrdinalIgnoreCase));
                 var deployment = reference is null ? null : x.Deployments.FirstOrDefault(d => d.Issues.Contains(reference, StringComparer.OrdinalIgnoreCase));
-                var w = WorkStates.OfSession(s, pull, deployment, x.MaxRounds);
+                var w = WorkStates.OfSession(s, pull, deployment, x.MaxRounds, deployment is null ? null : WorkStates.NotesOf(deployment, x.Notes));
 
                 if (pullReference is not null)
                 {
@@ -224,7 +226,7 @@ public static class TodayBoard
         foreach (var p in x.Pulls.Where(p => !pulls.Contains(p.Reference)))
         {
             var deployment = x.Deployments.FirstOrDefault(d => d.PullRequests.Any(r => string.Equals(r.Reference, p.Reference, StringComparison.OrdinalIgnoreCase)));
-            var w = WorkStates.OfPull(p, deployment, x.MaxRounds);
+            var w = WorkStates.OfPull(p, deployment, x.MaxRounds, deployment is null ? null : WorkStates.NotesOf(deployment, x.Notes));
             var since = p.ClosedAt ?? p.Last?.At ?? p.UpdatedAt;
 
             TodaySection? section = w switch
@@ -251,7 +253,7 @@ public static class TodayBoard
         // Followed commits nothing above stands for.
         foreach (var d in x.Deployments.Where(d => !d.Issues.Any(issues.Contains) && !d.PullRequests.Any(r => pulls.Contains(r.Reference))))
         {
-            var w = WorkStates.Deployment(d);
+            var w = WorkStates.Deployment(d, WorkStates.NotesOf(d, x.Notes));
             var at = d.Steps.Count > 0 ? d.Steps[^1].At : (DateTimeOffset?)null;
 
             if (at is { } last && last < x.DoneSince)

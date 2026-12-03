@@ -189,6 +189,30 @@ public sealed class TodayBoardTests
     }
 
     [Fact]
+    public void An_answered_check_is_no_longer_the_agents_the_settled_works_is_done_and_anything_else_is_the_owners()
+    {
+        // planning#162 on 2026-12-03: both checks of CaitApi@db400c8 said works, and today still said "settled check, agent".
+        var settled = new DeploymentView("acme/web", "abc1234def", "settled check asked", [], [], ["acme/web#7"], "1 of 1", Now.AddMinutes(-30), Now.AddMinutes(-25), Now.AddMinutes(-5), null);
+        var works = new IssueNotes(null, false, "Settled check: works", Now.AddMinutes(-1), null, new CheckNote("works", Now.AddMinutes(-20), null), new CheckNote("works", Now.AddMinutes(-1), null));
+
+        WorkStates.Deployment(settled).Should().Match<WorkState>(w => w.Turn == TodayTurn.Agent && !w.Done, "without its comments the answer is not known");
+        WorkStates.Deployment(settled, works).Should().Match<WorkState>(w => w.Done && w.State == "deployed");
+        WorkStates.Deployment(settled, works with { Settled = new CheckNote("looks wrong", Now.AddMinutes(-1), null) })
+            .Should().Match<WorkState>(w => w.Turn == TodayTurn.You && w.Why!.Contains("looks wrong"));
+        WorkStates.Deployment(settled, works with { Settled = new CheckNote("works", Now.AddMinutes(-10), null) })
+            .Should().Match<WorkState>(w => w.Turn == TodayTurn.Agent, "an answer from before the check was asked is the last rollout's");
+        WorkStates.Deployment(settled with { State = "startup check asked", SettledAskedAt = null }, works with { Settled = null })
+            .Turn.Should().Be(TodayTurn.Hephaisto, "the startup check passed; the settled one is Hephaisto's to ask");
+
+        WorkStates.OfSession(Session("acme/web#7", "waiting", "acme/web", 7), null, settled, 5, works).Done.Should().BeTrue();
+
+        var row = Pull(9, PullRequestReviewState.Merged, closedAt: Now.AddHours(-1));
+        var withPull = settled with { PullRequests = [new BoardPullRequest("acme/web", 9, "https://github.com/acme/web/pull/9", BoardPullState.Merged, Now.AddHours(-1))] };
+        var rows = TodayBoard.Of(Inputs(pulls: [row], deployments: [withPull]) with { Notes = r => r == "acme/web#7" ? works : null });
+        rows.Should().NotContain(r => r.Section == TodaySection.Running);
+    }
+
+    [Fact]
     public void Incidents_quiet_since_before_yesterday_are_one_row_and_an_approval_is_always_its_own()
     {
         var old = Yesterday.AddDays(-20);

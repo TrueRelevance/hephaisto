@@ -101,6 +101,17 @@ everything happening now.
   kept the issue the agent's work for a day after the last one was asked, even after the settled
   check took `not verified` off: today showed it running, and the runner kept its session.
   planning#162, closed and checked twice on 2026-12-03, was one.
+- **A deployment is over when it is**, on today and every page
+  ([#325](https://github.com/TrueRelevance/hephaisto/issues/325)). On 2026-12-03, 11 rows were
+  "running now", and only 2 of them were actual work:
+  - **A promote that sets only staging is rolled out once staging runs the commit.** A shop
+    frontend's preprod and the Studio API's staging read "1 of 9" and "1 of 2" until given up,
+    because the customer and production instances keep a tag that is set by hand. The rollout now
+    counts only the workloads where the commit runs (by owner, across clusters).
+  - **A repository that runs only under a release tag is not followed.** That is Hephaisto itself,
+    pinned to a chart: its commit images never run, and every push showed "0 of 1" for six hours.
+  - **An answered check is no longer the agent's.** A settled check that said works is done, one
+    that found something is yours, and a passed startup check waits for the settled one.
 
 ### Removed
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no

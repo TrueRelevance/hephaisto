@@ -19,7 +19,7 @@ public sealed record WorkState(string State, TodayTurn Turn, string? Why, bool D
 public static class WorkStates
 {
     /// <summary>A pull request, by its reviewer's row: you, Hephaisto's round n of the most, the author, or CI after the merge.</summary>
-    public static WorkState OfPull(PullRequestReviewRow pull, DeploymentView? deployment, int maxRounds)
+    public static WorkState OfPull(PullRequestReviewRow pull, DeploymentView? deployment, int maxRounds, IssueNotes? notes = null)
     {
         ArgumentNullException.ThrowIfNull(pull);
 
@@ -39,7 +39,7 @@ public static class WorkStates
             PullRequestReviewState.Reviewed => new("author's turn", TodayTurn.Author,
                 $"round {pull.Rounds} of {maxRounds} asked for changes{(pull.Last?.Verdict is { } v ? $" ({v.Replace('_', ' ')})" : string.Empty)}: the author answers, then Hephaisto reviews again"),
             PullRequestReviewState.Skipped => new("not reviewed", TodayTurn.Author, pull.Note ?? "a draft, or an author Hephaisto skips"),
-            PullRequestReviewState.Merged => deployment is { } d && Deployment(d) is { Done: false } on
+            PullRequestReviewState.Merged => deployment is { } d && Deployment(d, notes) is { Done: false } on
                 ? on with { Why = $"merged; {on.Why}" }
                 : new("merged", TodayTurn.Nobody, deployment is { } done ? $"{done.Short} {done.State}" : null, Done: true),
             _ => new("closed", TodayTurn.Nobody, "closed without a merge", Done: true),
@@ -50,7 +50,7 @@ public static class WorkStates
     /// An agent-deck session, by agent-deck's word, its pull request's review row and the
     /// deployment of its merge: what the agent does, or what it waits for.
     /// </summary>
-    public static WorkState OfSession(AgentSessionReport session, PullRequestReviewRow? pull, DeploymentView? deployment, int maxRounds)
+    public static WorkState OfSession(AgentSessionReport session, PullRequestReviewRow? pull, DeploymentView? deployment, int maxRounds, IssueNotes? notes = null)
     {
         ArgumentNullException.ThrowIfNull(session);
 
@@ -75,8 +75,14 @@ public static class WorkStates
 
         if (deployment is { State: "startup check asked" or "settled check asked" } checking)
         {
-            return new("checking a deployment", TodayTurn.Agent,
-                $"the {(checking.State.StartsWith("startup", StringComparison.Ordinal) ? "startup" : "settled")} check of {checking.Short}");
+            // Answered, the check is not the agent's any more (hephaisto#324): done, or the owner's.
+            return Deployment(checking, notes) switch
+            {
+                { Done: true } done => done with { Why = $"{done.Why}; the runner archives the session" },
+                { Turn: not TodayTurn.Agent } next => next,
+                _ => new("checking a deployment", TodayTurn.Agent,
+                    $"the {(checking.State.StartsWith("startup", StringComparison.Ordinal) ? "startup" : "settled")} check of {checking.Short}"),
+            };
         }
 
         var prOpen = session.PullRequest is { State: "open" };
@@ -98,7 +104,7 @@ public static class WorkStates
 
         if (session.PullRequest is { State: "merged" or "closed" } finished)
         {
-            if (deployment is { } d && Deployment(d) is { Done: false } on)
+            if (deployment is { } d && Deployment(d, notes) is { Done: false } on)
             {
                 return on with { Why = $"#{finished.Number} merged; {on.Why}" };
             }
@@ -114,10 +120,33 @@ public static class WorkStates
         };
     }
 
-    /// <summary>A followed commit: CI's turn until the rollout, then the agent's checks, then done.</summary>
-    public static WorkState Deployment(DeploymentView d)
+    /// <summary>
+    /// A followed commit: CI's turn until the rollout, then the agent's checks, then done. With
+    /// <paramref name="notes"/> - its issue's comments - a check the agent answered is over: the
+    /// settled one that says works is done, one that found something the owner's (hephaisto#324:
+    /// "settled check, agent" stayed after the answer).
+    /// </summary>
+    public static WorkState Deployment(DeploymentView d, IssueNotes? notes = null)
     {
         ArgumentNullException.ThrowIfNull(d);
+
+        foreach (var (check, asked, answer) in new[] { ("startup", d.StartupAskedAt, notes?.Startup), ("settled", d.SettledAskedAt, notes?.Settled) })
+        {
+            if (asked is { } at && answer is { } said && said.At >= at && !Works(said.Result))
+            {
+                return new("check found something", TodayTurn.You, $"the {check} check of {d.Short}: {said.Result}");
+            }
+        }
+
+        if (d.State == "settled check asked" && d.SettledAskedAt is { } settledAt && notes?.Settled is { } settled && settled.At >= settledAt)
+        {
+            return new("deployed", TodayTurn.Nobody, $"{d.Short} runs; the settled check said works", Done: true);
+        }
+
+        if (d.State == "startup check asked" && d.StartupAskedAt is { } startupAt && notes?.Startup is { } startup && startup.At >= startupAt)
+        {
+            return new("startup check passed", TodayTurn.Hephaisto, $"{d.Short}: the startup check said works; Hephaisto asks the settled check when it is due");
+        }
 
         return d.State switch
         {
@@ -133,6 +162,12 @@ public static class WorkStates
             _ => new(d.State, TodayTurn.CI, d.Short),
         };
     }
+
+    private static bool Works(string result) => result.StartsWith("works", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The notes of a commit's issue, when it is for one: the answers to its checks are there.</summary>
+    public static IssueNotes? NotesOf(DeploymentView d, Func<string, IssueNotes?>? notes) =>
+        notes is not null && d.Issues.Count == 1 ? notes(d.Issues[0]) : null;
 
     /// <summary>The word for who acts next, as the pages show it.</summary>
     public static string Word(TodayTurn turn) => turn switch

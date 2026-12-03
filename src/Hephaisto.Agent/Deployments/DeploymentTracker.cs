@@ -594,9 +594,15 @@ public sealed partial class DeploymentTracker(
         return (tools.FirstOrDefault(t => t.Name == HealthBoard.ToolName), uid);
     }
 
-    /// <summary>Containers of the image with any tag, in any state: whether the repository runs anywhere at all.</summary>
+    /// <summary>
+    /// Containers of the image, in any state, under any tag but a release version: whether the
+    /// repository is deployed by CI's builds at all. One that runs only under version tags -
+    /// Hephaisto itself, pinned to a chart release (<c>0.17.0-rc3</c>) - never runs the commit CI
+    /// built, and following it waited six hours for nothing (2026-12-03). Older services still run
+    /// a build's UUID tag from before the tags were commits; they count.
+    /// </summary>
     internal static string ImageQuery(string image) =>
-        $"count(kube_pod_container_info{{image=~\".*/{image}:.*\"}}) or vector(0)";
+        $"count(kube_pod_container_info{{image=~\".*/{image}:.*\", image!~\".*:v?[0-9]+[.][0-9]+[.][0-9]+.*\"}}) or vector(0)";
 
     private async Task<(int On, int All, string? Problem)> RolloutAsync(Followed f, GitHubDeploymentOptions d, CancellationToken ct)
     {
@@ -618,7 +624,7 @@ public sealed partial class DeploymentTracker(
 
         var image = Regex.Escape(ImageOf(d, f.Repository));
         var on = await CountAsync(query, uid, RolloutQuery(image, $"{f.Sha}[0-9a-f]*"), ct).ConfigureAwait(false);
-        var all = await CountAsync(query, uid, RolloutQuery(image, ".*"), ct).ConfigureAwait(false);
+        var all = await CountAsync(query, uid, WorkloadsQuery(image, $"{f.Sha}[0-9a-f]*"), ct).ConfigureAwait(false);
 
         return (on.Problem ?? all.Problem) is { } problem
             ? (0, 0, $"the rollout could not be read: {problem}")
@@ -632,6 +638,29 @@ public sealed partial class DeploymentTracker(
     /// </summary>
     internal static string RolloutQuery(string image, string tag) =>
         $"count(kube_pod_container_info{{image=~\".*/{image}:{tag}\"}} * on(cluster,namespace,pod,container) group_left() (kube_pod_container_status_running == 1)) or vector(0)";
+
+    /// <summary>
+    /// The workload a pod belongs to, from its owner (kube_pod_owner): a ReplicaSet
+    /// <c>api-7d9f8c6b5</c> is the Deployment <c>api</c>, a Job <c>daily-29312345</c> its CronJob
+    /// <c>daily</c>, a StatefulSet itself. Not from the pod's name: a long one is cut short, the
+    /// hash with it (<c>...-mint-staging-687fd4qm4l6</c>).
+    /// </summary>
+    private const string WorkloadOfOwner = "^(.+?)(-[a-z0-9]{6,10})?$";
+
+    /// <summary>
+    /// Running containers of the image with any tag, in the workloads where the commit runs at
+    /// all - by namespace and name, across clusters, so a cluster not rolled yet still counts. The
+    /// workloads the promote does not touch are not waited for: a shop frontend's preprod takes
+    /// every commit and the eight customer instances keep their production tag, set by hand
+    /// (2026-12-03, "1 of 9" for six hours).
+    /// </summary>
+    internal static string WorkloadsQuery(string image, string tag)
+    {
+        string Running(string t) =>
+            $"label_replace(kube_pod_container_info{{image=~\".*/{image}:{t}\"}} * on(cluster,namespace,pod,container) group_left() (kube_pod_container_status_running == 1) * on(cluster,namespace,pod) group_left(owner_name) kube_pod_owner, \"workload\", \"$1\", \"owner_name\", \"{WorkloadOfOwner}\")";
+
+        return $"count({Running(".*")} * on(namespace,workload) group_left() (count by (namespace,workload) ({Running(tag)}))) or vector(0)";
+    }
 
     private async Task<HealthAnswer> CountAsync(AIFunction query, string uid, string expr, CancellationToken ct)
     {

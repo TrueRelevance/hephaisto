@@ -224,6 +224,20 @@ public class DeploymentTrackerTests
         DeploymentTracker.RolloutQuery("caitcsvexporter", "f32dc1d[0-9a-f]*").Should().Be(
             "count(kube_pod_container_info{image=~\".*/caitcsvexporter:f32dc1d[0-9a-f]*\"} * on(cluster,namespace,pod,container) group_left() (kube_pod_container_status_running == 1)) or vector(0)");
 
+    [Fact]
+    public void The_rollout_waits_only_for_the_workloads_the_commit_runs_in_and_a_repository_runs_by_commit_or_not_at_all()
+    {
+        // 2026-12-03: CaitShopFrontend's promote sets preprod's tag, eight customer instances keep theirs: "1 of 9" for hours.
+        var q = DeploymentTracker.WorkloadsQuery("caitshopfrontend", "0f1a2f6[0-9a-f]*");
+        q.Should().StartWith("count(label_replace(kube_pod_container_info{image=~\".*/caitshopfrontend:.*\"}")
+            .And.Contain("* on(namespace,workload) group_left() (count by (namespace,workload) (label_replace(kube_pod_container_info{image=~\".*/caitshopfrontend:0f1a2f6[0-9a-f]*\"}")
+            .And.Contain("group_left(owner_name) kube_pod_owner, \"workload\", \"$1\", \"owner_name\", \"^(.+?)(-[a-z0-9]{6,10})?$\")")
+            .And.EndWith(" or vector(0)");
+
+        // Hephaisto itself runs ghcr.io/truerelevance/hephaisto:0.17.0-rc3, a release: its commits are not followed.
+        DeploymentTracker.ImageQuery("hephaisto").Should().Be("count(kube_pod_container_info{image=~\".*/hephaisto:.*\", image!~\".*:v?[0-9]+[.][0-9]+[.][0-9]+.*\"}) or vector(0)");
+    }
+
     private static DeploymentEvent Event(string stage) => new("acme/api", Sha, stage, null, null);
 
     private static GitHubOpenPullRequest Pull(int number, string body) => new(
@@ -305,7 +319,7 @@ public class DeploymentTrackerTests
         var (on, all) = pods ?? (0, 0);
         var query = AIFunctionFactory.Create(
             (string datasourceUid, string expr, string queryType, string endTime) =>
-                $$"""{"data":[{"metric":{},"value":[1,"{{(!expr.Contains("status_running", StringComparison.Ordinal) ? image : expr.Contains(":f32dc1d", StringComparison.Ordinal) ? on : all)}}"]}]}""",
+                $$"""{"data":[{"metric":{},"value":[1,"{{(!expr.Contains("status_running", StringComparison.Ordinal) ? image : expr.Contains("kube_pod_owner", StringComparison.Ordinal) ? all : expr.Contains(":f32dc1d", StringComparison.Ordinal) ? on : all)}}"]}]}""",
             HealthBoard.ToolName);
         var environment = new EnvironmentCardOptions();
         environment.DatasourceUids["prometheus"] = "mimir";

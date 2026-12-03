@@ -184,7 +184,7 @@
         else
         {
             <div class="hp-tlist" data-testid="pullrequests-table">
-                @foreach (var (r, state) in snap.Rows.Select(r => (Row: r, State: WorkStates.OfPull(r, DeploymentOf(r), max)))
+                @foreach (var (r, state) in snap.Rows.Select(r => (Row: r, State: WorkStates.OfPull(r, DeploymentOf(r), max, DeploymentOf(r) is { } rd ? WorkStates.NotesOf(rd, Planner.NotesOf) : null)))
                     .OrderBy(x => x.State.Done).ThenBy(x => x.State.Turn).ThenByDescending(x => x.Row.Last?.At ?? x.Row.UpdatedAt))
                 {
                     var since = r.ClosedAt ?? r.Last?.At ?? r.UpdatedAt;
@@ -256,7 +256,7 @@
             <div class="hp-tlist">
                 @foreach (var d in Deployments.Recent)
                 {
-                    var state = WorkStates.Deployment(d);
+                    var state = WorkStates.Deployment(d, WorkStates.NotesOf(d, Planner.NotesOf));
 
                     <article class="hp-trow @(state.Done ? "is-done" : null)" @key="d.Repository + d.Sha" data-testid="pullrequests-deployment" data-state="@d.State" data-turn="@state.Turn.ToString().ToLowerInvariant()">
                         <div class="hp-trow-state">
@@ -358,7 +358,7 @@
             : null;
         var deployment = reference is null ? null : Deployments.ForIssue(reference).FirstOrDefault();
 
-        return WorkStates.OfSession(s, pull, deployment, max);
+        return WorkStates.OfSession(s, pull, deployment, max, deployment is null ? null : WorkStates.NotesOf(deployment, Planner.NotesOf));
     }
 
     private DeploymentView? DeploymentOf(PullRequestReviewRow r) =>

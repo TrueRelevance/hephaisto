@@ -1736,7 +1736,8 @@ else
                                 @foreach (var pr in IssuePulls(repository, item, agent))
                                 {
                                     var row = pulls.FirstOrDefault(r => string.Equals(r.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase));
-                                    var w = row is null ? null : WorkStates.OfPull(row, deployments.FirstOrDefault(d => d.PullRequests.Any(p => string.Equals(p.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase))), max);
+                                    var prDeployment = deployments.FirstOrDefault(d => d.PullRequests.Any(p => string.Equals(p.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase)));
+                                    var w = row is null ? null : WorkStates.OfPull(row, prDeployment, max, prDeployment is null ? null : WorkStates.NotesOf(prDeployment, Service.NotesOf));
                                     <article class="hp-trow" data-testid="issue-pull" data-reference="@pr.Reference" data-turn="@(w?.Turn.ToString().ToLowerInvariant())">
                                         <div class="hp-trow-state">
                                             @if (w is not null)
@@ -1785,7 +1786,7 @@ else
                             <h2>deployment</h2>
                             @foreach (var d in deployments)
                             {
-                                var dw = WorkStates.Deployment(d);
+                                var dw = WorkStates.Deployment(d, WorkStates.NotesOf(d, Service.NotesOf));
                                 <p data-testid="issue-deployment" data-state="@d.State">
                                     <span class="hp-tstate @WorkStates.Css(dw.Turn)">@dw.State</span>
                                     <span class="mono">@($"{d.Repository}@{d.Short}")</span>
@@ -2254,7 +2255,8 @@ else
                 Triage.Enabled,
                 AgentsOn,
                 DoneSince(),
-                _snapshot.Board?.Items.GroupBy(i => i.Reference, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)));
+                _snapshot.Board?.Items.GroupBy(i => i.Reference, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
+                Service.NotesOf));
         }
     }
 
