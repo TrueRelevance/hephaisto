@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { open } from './helpers';
+import { open, settle } from './helpers';
 
 // The console's navigation (v0.17.0): four tabs - today, planning, agents & PRs, incidents - and
 // the rest (health, status, search, account) in a small menu. The code-fix and work-item pages are
@@ -73,8 +73,11 @@ test.describe('the navigation', () => {
     await open(page, '/incidents?alert=NoSuchAlert&signal=quiet');
     await expect(page.getByTestId('filter-alert')).toHaveValue('NoSuchAlert');
     await expect(page.getByTestId('filter-signal')).toHaveValue('quiet');
-    await page.getByTestId('filter-signal').selectOption('24h');
-    await expect(page).toHaveURL(/signal=24h/);
+    // The circuit first: a choice made before the page is live changes nothing.
+    await settle(async () => {
+      await page.getByTestId('filter-signal').selectOption('24h');
+      await expect(page).toHaveURL(/signal=24h/, { timeout: 2_000 });
+    });
     await expect(page).toHaveURL(/alert=NoSuchAlert/);
   });
 

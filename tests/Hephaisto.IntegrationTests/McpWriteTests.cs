@@ -329,8 +329,10 @@ public sealed class McpWriteTests(PostgresFixture pg)
 
         var groups = await queries.AlertGroupsAsync(new IncidentListQuery { OpenOnly = true }, Ct);
         groups.Should().HaveCount(2);
-        groups[0].Should().Match<IncidentAlertGroup>(g => g.AlertName == "KubePodCrashLooping" && g.Count == 2 && g.Escalated == 1
-            && g.LastSignalAt == Now.AddHours(-1) && g.FirstOpenedAt == Now.AddHours(-3));
+        groups[0].Should().Match<IncidentAlertGroup>(g => g.AlertName == "KubePodCrashLooping" && g.Count == 2 && g.Escalated == 1);
+        // Postgres keeps microseconds; the clock has ticks.
+        groups[0].LastSignalAt.Should().BeCloseTo(Now.AddHours(-1), TimeSpan.FromMilliseconds(1));
+        groups[0].FirstOpenedAt.Should().BeCloseTo(Now.AddHours(-3), TimeSpan.FromMilliseconds(1));
 
         var quiet = await queries.ListAsync(new IncidentListQuery { OpenOnly = true, LastSignalBefore = Now.AddHours(-1.5) }, Ct);
         quiet.Select(i => i.Id).Should().BeEquivalentTo([a1, other]);

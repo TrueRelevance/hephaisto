@@ -21,6 +21,8 @@ test.describe('incidents by alert', () => {
   let solo = '';
 
   test.beforeAll(async ({ request }) => {
+    // A retry of the serial group fires anew: start from none.
+    noisy.length = 0;
     for (const deployment of ['noisy-api', 'noisy-worker', 'noisy-web']) {
       noisy.push(await fireAlert(request, NOISY, `${deployment}-${RUN}`));
     }
@@ -52,8 +54,10 @@ test.describe('incidents by alert', () => {
     await expect(page.getByTestId('incident-groups')).toHaveCount(0);
 
     // Fired a moment ago: none is quiet for a day, all three signalled within the hour.
-    await page.getByTestId('filter-signal').selectOption('quiet');
-    await expect(page).toHaveURL(/signal=quiet/);
+    await settle(async () => {
+      await page.getByTestId('filter-signal').selectOption('quiet');
+      await expect(page).toHaveURL(/signal=quiet/, { timeout: 2_000 });
+    });
     await expect(page.getByTestId('incident-row')).toHaveCount(0);
     await page.getByTestId('filter-signal').selectOption('1h');
     await expect(page.getByTestId('incident-row')).toHaveCount(3);
@@ -79,7 +83,12 @@ test.describe('incidents by alert', () => {
       expect((await (await page.request.get(`/api/incidents/${id}`)).json()).state).not.toBe('Closed');
     }
 
-    await page.getByTestId('bulk-noise-reason').fill('fired by the UI suite');
+    // A name typed while the page was still being made live is lost: type it until it holds.
+    await settle(async () => {
+      await page.getByTestId('bulk-actor').fill(NAME);
+      await page.getByTestId('bulk-noise-reason').fill('fired by the UI suite');
+      await expect(page.getByTestId('bulk-noise-confirm')).toBeEnabled({ timeout: 2_000 });
+    });
     await page.getByTestId('bulk-noise-confirm').click();
     await expect(page.getByTestId('bulk-done')).toContainText(`closed 3 incidents of ${NOISY} as noise`);
     await expect(page.locator(`[data-testid="incident-group"][data-alert="${NOISY}"]`)).toHaveCount(0);
@@ -91,15 +100,17 @@ test.describe('incidents by alert', () => {
     await open(page, `/incidents/${noisy[0]}`);
     await expect(page.getByText(/Closed 3 open incidents of this alert as noise/)).toBeVisible();
 
-    // One incident, from its page: a false positive.
+    // One incident, from its page: a false positive. Closed, the lifecycle controls give way to
+    // "closed by", so the click is made once the page is live and the API says what it did.
     await open(page, `/incidents/${solo}`);
     await settle(async () => {
       await page.getByTestId('lifecycle-actor').fill(NAME);
       await expect(page.getByTestId('close-false-positive')).toBeEnabled({ timeout: 2_000 });
-      await page.getByTestId('close-false-positive').click();
-      await expect(page.getByTestId('lifecycle-ok')).toContainText('closed as false positive', { timeout: 5_000 });
     });
-    expect((await (await page.request.get(`/api/incidents/${solo}`)).json()).state).toBe('Closed');
+    await page.getByTestId('close-false-positive').click();
+    await expect.poll(async () => (await (await page.request.get(`/api/incidents/${solo}`)).json()).state, { timeout: 15_000 }).toBe('Closed');
+    await open(page, `/incidents/${solo}`);
+    await expect(page.getByText(/Closed an open incident of this alert as a false positive/)).toBeVisible();
   });
 
   test('an incident\'s page offers an empty Claude Code session, asked of the runner once', async ({ page }) => {
@@ -114,9 +125,12 @@ test.describe('incidents by alert', () => {
     });
     expect((await report([])).status()).toBe(204);
 
-    await open(page, `/incidents/${solo}`);
+    // An incident of its own, closed again at the end.
+    const alert = `E2eUiClaude${RUN}`;
+    const id = await fireAlert(page.request, alert, `claude-${RUN}`);
+    await open(page, `/incidents/${id}`);
     const box = page.getByTestId('incident-claude-code').getByTestId('claude-code');
-    const identifier = `incident ${solo.replace(/-/g, '').slice(0, 8)}`;
+    const identifier = `incident ${id.replace(/-/g, '').slice(0, 8)}`;
     await expect(box).toHaveAttribute('data-identifier', identifier);
 
     await settle(async () => {
@@ -124,14 +138,17 @@ test.describe('incidents by alert', () => {
       await box.getByTestId('claude-code-open').click();
       await expect(box).toHaveAttribute('data-state', 'asked', { timeout: 5_000 });
     });
-    await expect(box.getByTestId('claude-code-title')).toHaveText(`${identifier} ${SOLO}`);
+    await expect(box.getByTestId('claude-code-title')).toHaveText(`${identifier} ${alert}`);
 
     const work = await (await page.request.get('/api/runner/work', { headers: { Authorization: `Bearer ${token}` } })).json();
-    expect((work.open ?? []).map((o: { title: string }) => o.title)).toContain(`${identifier} ${SOLO}`);
+    expect((work.open ?? []).map((o: { title: string }) => o.title)).toContain(`${identifier} ${alert}`);
 
     const at = new Date().toISOString();
-    expect((await report([{ id: `o-${RUN}`, title: `${identifier} ${SOLO}`, status: 'idle', path: '/dev', archived: false, createdAt: at, lastActivityAt: at }])).status()).toBe(204);
+    expect((await report([{ id: `o-${RUN}`, title: `${identifier} ${alert}`, status: 'idle', path: '/dev', archived: false, createdAt: at, lastActivityAt: at }])).status()).toBe(204);
     await expect(box).toHaveAttribute('data-state', 'open', { timeout: 15_000 });
-    await expect(box.getByTestId('claude-code-attach')).toHaveText(`agent-deck session attach "${identifier} ${SOLO}"`);
+    await expect(box.getByTestId('claude-code-attach')).toHaveText(`agent-deck session attach "${identifier} ${alert}"`);
+
+    await page.getByTestId('close-noise').click();
+    await expect.poll(async () => (await (await page.request.get(`/api/incidents/${id}`)).json()).state, { timeout: 15_000 }).toBe('Closed');
   });
 });

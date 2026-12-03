@@ -50,22 +50,24 @@
        tells a noisy alert's leftovers from what is happening now. Both are in the address. *@
     <label>
         alert
-        <select value="@_alert" @onchange="OnAlertChanged" data-testid="filter-alert">
-            <option value="">any</option>
-            <option value="@NoAlert">no alert</option>
+        @* The options say which is chosen, not the select's value: the options change with the
+           groups, and a select's value set before its options exist is lost. *@
+        <select @onchange="OnAlertChanged" data-testid="filter-alert">
+            <option value="" selected="@(_alert.Length == 0)">any</option>
+            <option value="@NoAlert" selected="@(_alert == NoAlert)">no alert</option>
             @foreach (var name in AlertChoices)
             {
-                <option value="@name">@name</option>
+                <option value="@name" selected="@(name == _alert)">@name</option>
             }
         </select>
     </label>
 
     <label>
         last signal
-        <select value="@_signal" @onchange="OnSignalChanged" data-testid="filter-signal">
+        <select @onchange="OnSignalChanged" data-testid="filter-signal">
             @foreach (var (value, word) in IncidentNoise.SignalChoices)
             {
-                <option value="@value">@word</option>
+                <option value="@value" selected="@(value == _signal)">@word</option>
             }
         </select>
     </label>
