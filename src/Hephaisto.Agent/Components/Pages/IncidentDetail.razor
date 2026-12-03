@@ -5,6 +5,8 @@
 @inject IAuthorizationService Authorization
 @inject IIncidentNotifier Notifier
 @inject IJSRuntime Js
+@inject Hephaisto.Agent.Agents.AgentBoard AgentBoard
+@inject Microsoft.Extensions.Options.IOptionsMonitor<Hephaisto.Agent.CodeFix.CodeFixOptions> CodeFixOptions
 @implements IAsyncDisposable
 
 <PageTitle>hephaisto — @(_incident?.Title ?? "incident")</PageTitle>
@@ -217,6 +219,16 @@ else
                                 @onclick="CloseAsync">
                             @(_lifecycleBusy ? "…" : "close")
                         </button>
+                        @* Two closes with a fixed reason (v0.17.0-rc3), the reason field added after it, and
+                           a line in the alert's note that the alert's next investigations read. *@
+                        <button type="button" data-testid="close-noise"
+                                disabled="@(_lifecycleBusy || !_viewer.MayDecide || string.IsNullOrWhiteSpace(Actor))"
+                                title="@(_viewer.MayDecide ? "close it as noise: real, and needing nobody; the alert's note says so" : NotAnApprover)"
+                                @onclick="() => CloseAsNoiseAsync(NoiseVerdict.Noise)">noise</button>
+                        <button type="button" data-testid="close-false-positive"
+                                disabled="@(_lifecycleBusy || !_viewer.MayDecide || string.IsNullOrWhiteSpace(Actor))"
+                                title="@(_viewer.MayDecide ? "close it as a false positive: the alert fired for something that was not so; the alert's note says so" : NotAnApprover)"
+                                @onclick="() => CloseAsNoiseAsync(NoiseVerdict.FalsePositive)">false positive</button>
                     </div>
 
                     @if (_lifecycleError is { Length: > 0 })
@@ -362,6 +374,18 @@ else
     @if (AlertNameOf(incident) is { } alertName)
     {
         <AlertNoteSection AlertName="@alertName" IncidentId="incident.Id" />
+    }
+
+    @* An empty Claude Code session for this incident on the developer machine (v0.17.0-rc3), in
+       the workload's checkout when a repository is bound to it, else the workspace root. *@
+    @if (AgentBoard.Enabled)
+    {
+        <section class="hp-section" data-testid="incident-claude-code">
+            <h2>Claude Code</h2>
+            <ClaudeCodeSession Identifier="@Hephaisto.Agent.Agents.SessionTitles.IncidentIdentifier(incident.Id)"
+                               Title="@Hephaisto.Agent.Agents.SessionTitles.Incident(incident.Id, AlertNameOf(incident) ?? incident.Title)"
+                               Repository="@RepositoryOf(incident)" Actor="@Actor" />
+        </section>
     }
 
     @* ---------------------------------------------------------------
@@ -1548,6 +1572,34 @@ else
         await RunLifecycleAsync(
             () => Queries.CloseIncidentAsync(Id, Actor, _closeReason, _cts?.Token ?? CancellationToken.None),
             "closed — it is out of the open count.");
+    }
+
+    /// <summary>Close as noise or a false positive (rc3): the close, with the verdict as its reason, and a line in the alert's note.</summary>
+    private async Task CloseAsNoiseAsync(NoiseVerdict verdict)
+    {
+        if (!_viewer.MayDecide)
+        {
+            _lifecycleError = NotAnApprover;
+            return;
+        }
+
+        var alert = _incident is null ? null : AlertNameOf(_incident);
+        await RunLifecycleAsync(
+            () => Queries.CloseAsNoiseAsync(Id, alert, verdict, _closeReason, Actor, _cts?.Token ?? CancellationToken.None),
+            $"closed as {IncidentNoise.Word(verdict)}{(alert is null ? string.Empty : $"; the note of {alert} says so")}.");
+    }
+
+    /// <summary>The repository bound to the incident's workload (<c>codeFix.repositories</c>), as <c>owner/repo</c>, or null.</summary>
+    private string? RepositoryOf(IncidentDetailView incident)
+    {
+        if (CodeFixOptions.CurrentValue.BindingFor(incident.Target.WorkloadKey) is not { } binding
+            || Hephaisto.Agent.CodeFix.CodeFixResultParser.RepositoryPath(binding.Url) is not { } path)
+        {
+            return null;
+        }
+
+        var parts = path.Trim('/').Split('/');
+        return parts.Length >= 2 ? $"{parts[^2]}/{parts[^1]}" : null;
     }
 
     /// <remarks>

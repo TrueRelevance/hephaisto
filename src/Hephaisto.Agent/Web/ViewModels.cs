@@ -76,6 +76,9 @@ public sealed record IncidentListItem
 
     public string? OwnerName { get; init; }
 
+    /// <summary>The alert that opened it, when an alert did: the incidents page groups by it (v0.17.0-rc3).</summary>
+    public string? AlertName { get; init; }
+
     public DateTimeOffset OpenedAt { get; init; }
 
     public DateTimeOffset LastSignalAt { get; init; }

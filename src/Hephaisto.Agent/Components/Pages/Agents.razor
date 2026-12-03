@@ -75,7 +75,8 @@
             @foreach (var (runner, s, state) in sessions)
             {
                 var issue = s.Repository is { } repo && s.Number is { } n ? $"{repo}#{n}" : null;
-                var panel = issue is null ? null : Planner.DetailHrefFor(s.Repository!, s.Number!.Value);
+                // The issue's own page (rc3), on the board or not.
+                var panel = issue is null ? null : PlannerService.IssueHref(s.Repository!, s.Number!.Value);
                 var title = TodayBoard.SessionTitle(s.Title, issue, issue is null ? null : Planner.ItemFor(s.Repository!, s.Number!.Value));
 
                 <article class="hp-trow @(state.Done ? "is-done" : null)" @key="runner.Runner + s.Id" data-testid="agent-row" data-status="@s.Status" data-state="@state.State" data-turn="@state.Turn.ToString().ToLowerInvariant()">
@@ -134,15 +135,12 @@
                         <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(Hephaisto.Agent.Planner.TodayTurn.Agent)</span> runner</span>
                     </div>
                     <div class="hp-trow-main">
-                        <span class="hp-trow-title mono">@q.Repository#@q.Number</span>
+                        <a class="hp-trow-title mono" href="@PlannerService.IssueHref(q.Repository, q.Number)" data-testid="work-title">@q.Repository#@q.Number</a>
                         <span class="hp-trow-detail hp-muted" data-testid="work-why">queued: @q.Reason</span>
                     </div>
                     <div class="hp-trow-since"><text>reported </text><When At="runner.SeenAt" Now="_now" /></div>
                     <div class="hp-trow-act">
-                        @if (Planner.DetailHrefFor(q.Repository, q.Number) is { } qp)
-                        {
-                            <a class="hp-planner-details" href="@qp">details</a>
-                        }
+                        <a class="hp-planner-details" href="@PlannerService.IssueHref(q.Repository, q.Number)">details</a>
                     </div>
                 </article>
             }
@@ -279,7 +277,25 @@
                                         <span class="mono">@pr.Reference</span>
                                     }
                                 }
-                                <span class="hp-faint">for @(d.Issues.Count == 0 ? "no issue" : string.Join(", ", d.Issues)) &middot; pods @(d.Pods ?? "—")</span>
+                                <span class="hp-faint">
+                                    for @if (d.Issues.Count == 0)
+                                    {
+                                        <text>no issue</text>
+                                    }
+                                    @foreach (var issueRef in d.Issues)
+                                    {
+                                        @if (PlannerService.IssueHref(issueRef) is { } issuePage)
+                                        {
+                                            <a class="mono" href="@issuePage" data-testid="deployment-issue">@issueRef</a>
+                                        }
+                                        else
+                                        {
+                                            <span class="mono">@issueRef</span>
+                                        }
+                                        <text> </text>
+                                    }
+                                    &middot; pods @(d.Pods ?? "—")
+                                </span>
                             </span>
                             @if (state.Why is { } why)
                             {

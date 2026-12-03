@@ -175,7 +175,7 @@ public sealed partial class McpPlanner(
                 Body = McpText.Untrusted(PlannerComment.TryRead(c.Body, out var person, out var text) ? $"{text}\n\n(written by {person} in the planner)" : c.Body, CommentChars),
             })],
             Analysis = analysis is null ? null : McpText.Untrusted(analysis.Body, 4_000),
-            ConsoleUrl = href is null || string.IsNullOrWhiteSpace(baseUrl) ? null : McpText.Name($"{baseUrl.TrimEnd('/')}/{href}"),
+            ConsoleUrl = href is null || string.IsNullOrWhiteSpace(baseUrl) ? null : McpText.Name($"{baseUrl.TrimEnd('/')}/{href.TrimStart('.', '/')}"),
             Deployment = deployment is null ? null : Deployment(deployment, timeline!),
             NextCheck = timeline?.Next is { } due ? NextCheck(due, DateTimeOffset.UtcNow) : null,
             Next = next,

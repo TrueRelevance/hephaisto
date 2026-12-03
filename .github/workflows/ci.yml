@@ -820,7 +820,7 @@ jobs:
               && curl -sf localhost:18100/api/planner | grep -q '"state":"Read"' && break
           done
           export HEPHAISTO_URL=http://localhost:18100 GITHUB_STANDIN_URL=http://localhost:18110
-          scripts/e2e/ui/run.sh tests/navigation.spec.ts tests/today.spec.ts tests/work.spec.ts tests/planner.spec.ts
+          scripts/e2e/ui/run.sh tests/incidents.spec.ts tests/navigation.spec.ts tests/today.spec.ts tests/work.spec.ts tests/planner.spec.ts
 
       - name: The suite's report
         if: always()

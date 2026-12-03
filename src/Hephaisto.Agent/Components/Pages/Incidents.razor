@@ -11,10 +11,10 @@
 
 <h1>incidents</h1>
 
-<div class="hp-filters">
+<div class="hp-filters" data-testid="incident-filters">
     <label>
         state
-        <select value="@_state" @onchange="OnStateChanged">
+        <select value="@_state" @onchange="OnStateChanged" data-testid="filter-state">
             <option value="open">open</option>
             <option value="all">all</option>
             @foreach (var s in Enum.GetValues<IncidentState>())
@@ -26,7 +26,7 @@
 
     <label>
         kind
-        <select value="@_kind" @onchange="OnKindChanged">
+        <select value="@_kind" @onchange="OnKindChanged" data-testid="filter-kind">
             <option value="">any</option>
             @foreach (var k in Enum.GetValues<SignalKind>())
             {
@@ -37,11 +37,35 @@
 
     <label>
         namespace
-        <select value="@_namespace" @onchange="OnNamespaceChanged">
+        <select value="@_namespace" @onchange="OnNamespaceChanged" data-testid="filter-namespace">
             <option value="">any</option>
             @foreach (var ns in _namespaces)
             {
                 <option value="@ns">@ns</option>
+            }
+        </select>
+    </label>
+
+    @* By the alert that opened them, and by how long they have been quiet (v0.17.0-rc3): what
+       tells a noisy alert's leftovers from what is happening now. Both are in the address. *@
+    <label>
+        alert
+        <select value="@_alert" @onchange="OnAlertChanged" data-testid="filter-alert">
+            <option value="">any</option>
+            <option value="@NoAlert">no alert</option>
+            @foreach (var name in AlertChoices)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+    </label>
+
+    <label>
+        last signal
+        <select value="@_signal" @onchange="OnSignalChanged" data-testid="filter-signal">
+            @foreach (var (value, word) in IncidentNoise.SignalChoices)
+            {
+                <option value="@value">@word</option>
             }
         </select>
     </label>
@@ -60,9 +84,17 @@
                 @onclick="() => CountBulkAsync(BulkOp.Close)">
             close all issues
         </button>
+        @if (!string.IsNullOrEmpty(_alert) && _alert != NoAlert)
+        {
+            <button type="button" class="hp-submit" data-testid="bulk-noise-count" disabled="@(_bulkBusy || !_viewer.MayDecide)" title="@(_viewer.MayDecide ? "close every one as noise: real, and needing nobody; the alert's note says so" : NotAnApprover)"
+                    @onclick="() => CountBulkAsync(BulkOp.Noise)">all noise</button>
+            <button type="button" class="hp-submit" data-testid="bulk-false-positive-count" disabled="@(_bulkBusy || !_viewer.MayDecide)" title="@(_viewer.MayDecide ? "close every one as a false positive: the alert fired for something that was not so; the alert's note says so" : NotAnApprover)"
+                    @onclick="() => CountBulkAsync(BulkOp.FalsePositive)">all false positives</button>
+        }
     }
 
     <span class="hp-filter-status">
+        <ActorField Viewer="_viewer" @bind-Name="_bulkActor" TestId="incidents-actor" />
         @if (_loading)
         {
             <span class="hp-muted">loading…</span>
@@ -80,7 +112,7 @@
     @if (_bulkOp is { } op && _bulkCount is { } count)
     {
         @* The second step, on a row of its own inside the same box. *@
-        <div class="hp-filter-bulk" data-testid="bulk-confirm">
+        <div class="hp-filter-bulk" data-testid="bulk-confirm" data-op="@op.ToString().ToLowerInvariant()">
             <ActorField Viewer="_viewer" @bind-Name="_bulkActor" TestId="bulk-actor" />
             @if (op == BulkOp.Close)
             {
@@ -88,10 +120,22 @@
                        data-testid="bulk-close-reason"
                        @bind="_bulkReason" @bind:event="oninput" />
             }
+            else if (op is BulkOp.Noise or BulkOp.FalsePositive)
+            {
+                <input class="hp-retry-name" placeholder="why, for the alert's note (optional)" aria-label="why, for the alert's note"
+                       data-testid="bulk-noise-reason"
+                       @bind="_bulkReason" @bind:event="oninput" />
+            }
             <button type="button" class="hp-submit"
-                    data-testid="@(op == BulkOp.Close ? "bulk-close-confirm" : "bulk-ack-confirm")"
+                    data-testid="@(op switch { BulkOp.Close => "bulk-close-confirm", BulkOp.Noise => "bulk-noise-confirm", BulkOp.FalsePositive => "bulk-false-positive-confirm", _ => "bulk-ack-confirm" })"
                     disabled="@(!CanConfirmBulk)" @onclick="ConfirmBulkAsync">
-                @(_bulkBusy ? "…" : op == BulkOp.Close ? $"close {count} issues" : $"acknowledge {count} issues")
+                @(_bulkBusy ? "…" : op switch
+                {
+                    BulkOp.Close => $"close {count} issues",
+                    BulkOp.Noise => $"close {count} as noise",
+                    BulkOp.FalsePositive => $"close {count} as false positives",
+                    _ => $"acknowledge {count} issues",
+                })
             </button>
             <button type="button" class="hp-submit" data-testid="bulk-cancel"
                     disabled="@_bulkBusy" @onclick="ResetBulk">
@@ -101,6 +145,10 @@
                 @if (op == BulkOp.Close)
                 {
                     <text>@count open incidents match (@BulkFilter?.Describe()). Each gets its own audit entry, with the reason.</text>
+                }
+                else if (op is BulkOp.Noise or BulkOp.FalsePositive)
+                {
+                    <text>@count open incidents of @_bulkAlert match (@BulkTarget?.Describe()). Each is closed with the reason "@IncidentNoise.Word(op == BulkOp.Noise ? NoiseVerdict.Noise : NoiseVerdict.FalsePositive)" and its own audit entry; the alert's note gets one entry for all of them.</text>
                 }
                 else
                 {
@@ -120,6 +168,54 @@
         </div>
     }
 </div>
+
+@if (_groups.Count > 0 && string.IsNullOrEmpty(_alert))
+{
+    @* One alert's open incidents are one row (v0.17.0-rc3): most of a long list is a few alerts
+       firing again and again, and that is decided once per alert, not once per incident. *@
+    <section class="hp-section" data-testid="incident-groups">
+        <h2>by alert <span class="hp-count">@_groups.Count</span> <span class="hp-muted">the incidents this filter shows, by the alert that opened them</span></h2>
+        <table class="hp-table hp-incident-groups">
+            <thead>
+                <tr>
+                    <th class="c-title">alert</th>
+                    <th class="c-num">incidents</th>
+                    <th class="c-time">last signal</th>
+                    <th class="c-time">oldest opened</th>
+                    <th class="c-num">escalated</th>
+                    <th class="c-act"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var g in _groups.Take(GroupsShown))
+                {
+                    <tr @key="g.AlertName ?? NoAlert" data-testid="incident-group" data-alert="@(g.AlertName ?? NoAlert)" data-count="@g.Count">
+                        <td class="c-title">
+                            <a href="@FilterHref(alert: g.AlertName ?? NoAlert)" data-testid="incident-group-link">@(g.AlertName ?? "no alert")</a>
+                        </td>
+                        <td class="c-num mono" data-testid="incident-group-count">@g.Count</td>
+                        <td class="c-time" data-testid="incident-group-signal"><When At="g.LastSignalAt" Now="_now" /></td>
+                        <td class="c-time"><When At="g.FirstOpenedAt" Now="_now" /></td>
+                        <td class="c-num mono">@g.Escalated</td>
+                        <td class="c-act">
+                            @if (g.AlertName is { } groupAlert && _state == "open")
+                            {
+                                <button type="button" data-testid="group-noise" disabled="@(_bulkBusy || !_viewer.MayDecide)" title="@(_viewer.MayDecide ? "close them all as noise; counts first" : NotAnApprover)"
+                                        @onclick="() => CountBulkAsync(BulkOp.Noise, groupAlert)">noise</button>
+                                <button type="button" data-testid="group-false-positive" disabled="@(_bulkBusy || !_viewer.MayDecide)" title="@(_viewer.MayDecide ? "close them all as false positives; counts first" : NotAnApprover)"
+                                        @onclick="() => CountBulkAsync(BulkOp.FalsePositive, groupAlert)">false positive</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (_groups.Count > GroupsShown)
+        {
+            <p class="hp-muted">and @(_groups.Count - GroupsShown) more alerts; the alert filter has them all.</p>
+        }
+    </section>
+}
 
 @if (_incidents.Count == 0 && !_loading)
 {
@@ -146,6 +242,7 @@ else
                 <th class="c-diag">diagnosis</th>
                 <th class="c-time">opened</th>
                 <th class="c-time">duration</th>
+                <th class="c-act"></th>
             </tr>
         </thead>
         <tbody>
@@ -188,7 +285,13 @@ else
                     </td>
                     @* An anchor as well as the row handler: the row is a convenience for a
                        mouse, the link is what a keyboard and a middle-click need. *@
-                    <td class="c-title"><a href="incidents/@incident.Id" data-testid="incident-link">@incident.Title</a></td>
+                    <td class="c-title">
+                        <a href="incidents/@incident.Id" data-testid="incident-link">@incident.Title</a>
+                        @if (incident.AlertName is { Length: > 0 } rowAlert)
+                        {
+                            <span class="hp-sub mono" data-testid="row-alert">@rowAlert</span>
+                        }
+                    </td>
                     <td class="c-num mono">@incident.SignalCount</td>
                     <td class="c-diag">
                         @if (incident.InProgress is { } live)
@@ -244,6 +347,15 @@ else
                     </td>
                     <td class="c-time mono" title="@Display.Timestamp(incident.OpenedAt)">@Display.Timestamp(incident.OpenedAt)</td>
                     <td class="c-time mono">@Display.Duration(incident.DurationAt(_now))</td>
+                    <td class="c-act" @onclick:stopPropagation="true">
+                        @if (Open(incident.State) && !_closedHere.Contains(incident.Id))
+                        {
+                            <button type="button" class="hp-linkbutton" data-testid="row-noise" disabled="@(_bulkBusy || !_viewer.MayDecide)"
+                                    title="@(_viewer.MayDecide ? "close it as noise: real, and needing nobody" : NotAnApprover)" @onclick="() => CloseRowAsync(incident, NoiseVerdict.Noise)">noise</button>
+                            <button type="button" class="hp-linkbutton" data-testid="row-false-positive" disabled="@(_bulkBusy || !_viewer.MayDecide)"
+                                    title="@(_viewer.MayDecide ? "close it as a false positive: the alert fired for something that was not so" : NotAnApprover)" @onclick="() => CloseRowAsync(incident, NoiseVerdict.FalsePositive)">false positive</button>
+                        }
+                    </td>
                 </tr>
             }
         </tbody>
@@ -261,6 +373,53 @@ else
     private string _state = "open";
     private string _kind = string.Empty;
     private string _namespace = string.Empty;
+    private string _alert = string.Empty;
+    private string _signal = string.Empty;
+
+    /// <summary>The alert filter's value for incidents no alert opened.</summary>
+    private const string NoAlert = "-";
+
+    /// <summary>How many alert groups the page lists above the incidents.</summary>
+    private const int GroupsShown = 25;
+
+    private IReadOnlyList<IncidentAlertGroup> _groups = [];
+
+    /// <summary>Incidents closed from this page's rows, hidden from their buttons until the list is read again.</summary>
+    private readonly HashSet<Guid> _closedHere = [];
+
+    [SupplyParameterFromQuery(Name = "state")] public string? StateQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "kind")] public string? KindQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "ns")] public string? NamespaceQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "alert")] public string? AlertQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "signal")] public string? SignalQuery { get; set; }
+
+    /// <summary>The alert names to choose from: the groups', and the one chosen even when it has none now.</summary>
+    private IEnumerable<string> AlertChoices =>
+        _groups.Select(g => g.AlertName).OfType<string>().Append(_alert).Where(a => a.Length > 0 && a != NoAlert).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase);
+
+    private static bool Open(IncidentState state) => HephaistoDbContext.OpenStates.Contains(state);
+
+    /// <summary>This page with the filter as it is, but for what is given: the address is the filter (rc3).</summary>
+    private string FilterHref(string? state = null, string? kind = null, string? ns = null, string? alert = null, string? signal = null)
+    {
+        var parts = new List<string>();
+
+        void Add(string name, string value, string fallback)
+        {
+            if (!string.IsNullOrEmpty(value) && value != fallback)
+            {
+                parts.Add($"{name}={Uri.EscapeDataString(value)}");
+            }
+        }
+
+        Add("state", state ?? _state, "open");
+        Add("kind", kind ?? _kind, string.Empty);
+        Add("ns", ns ?? _namespace, string.Empty);
+        Add("alert", alert ?? _alert, string.Empty);
+        Add("signal", signal ?? _signal, string.Empty);
+
+        return parts.Count == 0 ? "incidents" : $"incidents?{string.Join('&', parts)}";
+    }
 
     private CancellationTokenSource? _cts;
 
@@ -272,7 +431,16 @@ else
     {
         Acknowledge,
         Close,
+
+        /// <summary>Close as noise (rc3): one alert's open incidents.</summary>
+        Noise,
+
+        /// <summary>Close as false positives (rc3): one alert's open incidents.</summary>
+        FalsePositive,
     }
+
+    /// <summary>The alert a noise or false-positive close is for: a group's, or the filter's.</summary>
+    private string? _bulkAlert;
 
     private const string NotAnApprover = "your account does not hold the approver role";
 
@@ -295,7 +463,8 @@ else
         !_bulkBusy
         && _bulkCount > 0
         && !string.IsNullOrWhiteSpace(BulkActor)
-        && (_bulkOp != BulkOp.Close || (_viewer.MayDecide && !string.IsNullOrWhiteSpace(_bulkReason)));
+        && (_bulkOp is BulkOp.Acknowledge || _viewer.MayDecide)
+        && (_bulkOp != BulkOp.Close || !string.IsNullOrWhiteSpace(_bulkReason));
 
     /// <summary>
     /// The page's filter as the bulk operations take it, or null when the filter shows incidents
@@ -308,35 +477,57 @@ else
             var open = _state == "open"
                 || (Enum.TryParse<IncidentState>(_state, ignoreCase: true, out var s) && HephaistoDbContext.OpenStates.Contains(s));
 
-            return open
-                ? new Hephaisto.Agent.Mcp.McpIncidentFilter
-                {
-                    State = _state,
-                    Kind = string.IsNullOrEmpty(_kind) ? null : _kind,
-                    Namespace = string.IsNullOrEmpty(_namespace) ? null : _namespace,
-                }
-                : null;
+            // "No alert" has no bulk: the bulk filter has no way to say it, and those are few.
+            if (!open || _alert == NoAlert)
+            {
+                return null;
+            }
+
+            var (after, before) = IncidentNoise.SignalWindow(_signal, DateTimeOffset.UtcNow);
+
+            return new Hephaisto.Agent.Mcp.McpIncidentFilter
+            {
+                State = _state,
+                Kind = string.IsNullOrEmpty(_kind) ? null : _kind,
+                Namespace = string.IsNullOrEmpty(_namespace) ? null : _namespace,
+                AlertName = string.IsNullOrEmpty(_alert) ? null : _alert,
+                LastSignalAfter = after,
+                LastSignalBefore = before,
+            };
         }
     }
+
+    /// <summary>What a bulk operation runs over: the filter, narrowed to the group's alert for a group's noise close.</summary>
+    private Hephaisto.Agent.Mcp.McpIncidentFilter? BulkTarget =>
+        BulkFilter is { } filter && _bulkOp is BulkOp.Noise or BulkOp.FalsePositive && _bulkAlert is { } alert ? filter with { AlertName = alert } : BulkFilter;
 
     private void ResetBulk()
     {
         _bulkOp = null;
         _bulkCount = null;
         _bulkError = null;
+        _bulkAlert = null;
     }
 
-    private Task CountBulkAsync(BulkOp op) => RunBulkAsync(op, expect: null);
+    private Task CountBulkAsync(BulkOp op, string? alert = null)
+    {
+        _bulkAlert = op is BulkOp.Noise or BulkOp.FalsePositive ? alert ?? (_alert is { Length: > 0 } a && a != NoAlert ? a : null) : null;
+        return RunBulkAsync(op, expect: null);
+    }
 
     private Task ConfirmBulkAsync() =>
         _bulkOp is { } op && CanConfirmBulk ? RunBulkAsync(op, _bulkCount) : Task.CompletedTask;
 
     private async Task RunBulkAsync(BulkOp op, int? expect)
     {
-        if (BulkFilter is not { } filter || (op == BulkOp.Close && !_viewer.MayDecide))
+        var isNoise = op is BulkOp.Noise or BulkOp.FalsePositive;
+
+        if (BulkFilter is null || (op != BulkOp.Acknowledge && !_viewer.MayDecide) || (isNoise && _bulkAlert is null))
         {
             return;
         }
+
+        var filter = isNoise ? BulkFilter with { AlertName = _bulkAlert } : BulkFilter;
 
         _bulkBusy = true;
         _bulkError = null;
@@ -349,9 +540,13 @@ else
             // A dry run records nobody, so it needs no name yet.
             var actor = expect is null && BulkActor.Length == 0 ? "console" : BulkActor;
 
-            var result = op == BulkOp.Close
-                ? await Queries.CloseIncidentsAsync(filter, actor, _bulkReason, expect, ct)
-                : await Queries.AcknowledgeIncidentsAsync(filter, actor, expect, ct);
+            var result = op switch
+            {
+                BulkOp.Close => await Queries.CloseIncidentsAsync(filter, actor, _bulkReason, expect, ct),
+                BulkOp.Noise => await Queries.CloseAsNoiseAsync(filter, NoiseVerdict.Noise, _bulkReason, actor, expect, ct),
+                BulkOp.FalsePositive => await Queries.CloseAsNoiseAsync(filter, NoiseVerdict.FalsePositive, _bulkReason, actor, expect, ct),
+                _ => await Queries.AcknowledgeIncidentsAsync(filter, actor, expect, ct),
+            };
 
             if (result.Outcome != LifecycleOutcome.Applied)
             {
@@ -366,11 +561,16 @@ else
             }
             else
             {
-                _bulkMessage = op == BulkOp.Close
-                    ? $"closed {result.Changed} incidents."
-                    : $"acknowledged {result.Changed} incidents.";
+                _bulkMessage = op switch
+                {
+                    BulkOp.Close => $"closed {result.Changed} incidents.",
+                    BulkOp.Noise => $"closed {result.Changed} incidents of {_bulkAlert} as noise; the alert's note says so.",
+                    BulkOp.FalsePositive => $"closed {result.Changed} incidents of {_bulkAlert} as false positives; the alert's note says so.",
+                    _ => $"acknowledged {result.Changed} incidents.",
+                };
                 _bulkOp = null;
                 _bulkCount = null;
+                _bulkAlert = null;
                 _bulkReason = string.Empty;
                 await LoadAsync();
             }
@@ -380,6 +580,51 @@ else
             _bulkError = ex.Message;
             _bulkOp = null;
             _bulkCount = null;
+        }
+        finally
+        {
+            _bulkBusy = false;
+        }
+    }
+
+    /// <summary>One row's noise or false-positive close (rc3): the ordinary close, and a line in its alert's note.</summary>
+    private async Task CloseRowAsync(IncidentListItem incident, NoiseVerdict verdict)
+    {
+        _bulkError = null;
+        _bulkMessage = null;
+
+        if (!_viewer.MayDecide)
+        {
+            _bulkError = NotAnApprover;
+            return;
+        }
+
+        if (BulkActor.Length == 0)
+        {
+            _bulkError = "Type your name first: the close is recorded under it.";
+            return;
+        }
+
+        _bulkBusy = true;
+
+        try
+        {
+            var result = await Queries.CloseAsNoiseAsync(incident.Id, incident.AlertName, verdict, null, BulkActor, _cts?.Token ?? CancellationToken.None);
+
+            if (result.Accepted)
+            {
+                _closedHere.Add(incident.Id);
+                _bulkMessage = $"closed \"{incident.Title}\" as {IncidentNoise.Word(verdict)}{(incident.AlertName is null ? string.Empty : "; its alert's note says so")}.";
+                await LoadAsync();
+            }
+            else
+            {
+                _bulkError = result.Detail ?? result.Outcome.ToString();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _bulkError = ex.Message;
         }
         finally
         {
@@ -401,6 +646,7 @@ else
 
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
 
+        ReadQuery();
         await LoadAsync();
 
         var ct = _cts.Token;
@@ -475,9 +721,38 @@ else
         }
     }
 
+    /// <summary>The filter from the address (rc3): a link to a narrowed list is a link to this page.</summary>
+    private void ReadQuery()
+    {
+        _state = string.IsNullOrWhiteSpace(StateQuery) ? "open" : StateQuery.Trim();
+        _kind = KindQuery?.Trim() ?? string.Empty;
+        _namespace = NamespaceQuery?.Trim() ?? string.Empty;
+        _alert = AlertQuery?.Trim() ?? string.Empty;
+        _signal = IncidentNoise.SignalChoices.Any(c => c.Value == SignalQuery) ? SignalQuery! : string.Empty;
+    }
+
+    private string? _readFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // A filter change navigates (the address is the filter); the first read is OnInitializedAsync's.
+        var key = $"{StateQuery}|{KindQuery}|{NamespaceQuery}|{AlertQuery}|{SignalQuery}";
+
+        if (_readFor is not null && _readFor != key)
+        {
+            ReadQuery();
+            ResetBulk();
+            _closedHere.Clear();
+            await LoadAsync();
+        }
+
+        _readFor = key;
+    }
+
     private async Task LoadAsync()
     {
         var ct = _cts?.Token ?? CancellationToken.None;
+        var (after, before) = IncidentNoise.SignalWindow(_signal, DateTimeOffset.UtcNow);
 
         var query = new IncidentListQuery
         {
@@ -485,12 +760,17 @@ else
             OpenOnly = _state == "open",
             Kind = Enum.TryParse<SignalKind>(_kind, ignoreCase: true, out var k) ? k : null,
             Namespace = string.IsNullOrEmpty(_namespace) ? null : _namespace,
+            AlertName = string.IsNullOrEmpty(_alert) || _alert == NoAlert ? null : _alert,
+            WithoutAlertName = _alert == NoAlert,
+            LastSignalAfter = after,
+            LastSignalBefore = before,
             // Kept in step with PAGE_LIMIT in scripts/e2e/ui/tests/console.spec.ts, which compares
             // this table's row count against the same API call - #49 was the two drifting apart.
             Limit = 200,
         };
 
         _incidents = await SafeAsync(() => Queries.ListAsync(query, ct), _incidents);
+        _groups = await SafeAsync(() => Queries.AlertGroupsAsync(query, ct), _groups);
         _now = DateTimeOffset.UtcNow;
         _refreshedAt = _now;
         _loading = false;
@@ -523,26 +803,15 @@ else
         }
     }
 
-    private async Task OnStateChanged(ChangeEventArgs e)
-    {
-        _state = e.Value?.ToString() ?? "open";
-        ResetBulk();
-        await LoadAsync();
-    }
+    private void OnStateChanged(ChangeEventArgs e) => Nav.NavigateTo(FilterHref(state: e.Value?.ToString() ?? "open"));
 
-    private async Task OnKindChanged(ChangeEventArgs e)
-    {
-        _kind = e.Value?.ToString() ?? string.Empty;
-        ResetBulk();
-        await LoadAsync();
-    }
+    private void OnKindChanged(ChangeEventArgs e) => Nav.NavigateTo(FilterHref(kind: e.Value?.ToString() ?? string.Empty));
 
-    private async Task OnNamespaceChanged(ChangeEventArgs e)
-    {
-        _namespace = e.Value?.ToString() ?? string.Empty;
-        ResetBulk();
-        await LoadAsync();
-    }
+    private void OnNamespaceChanged(ChangeEventArgs e) => Nav.NavigateTo(FilterHref(ns: e.Value?.ToString() ?? string.Empty));
+
+    private void OnAlertChanged(ChangeEventArgs e) => Nav.NavigateTo(FilterHref(alert: e.Value?.ToString() ?? string.Empty));
+
+    private void OnSignalChanged(ChangeEventArgs e) => Nav.NavigateTo(FilterHref(signal: e.Value?.ToString() ?? string.Empty));
 
     private void Open(Guid id) => Nav.NavigateTo($"incidents/{id}");
 

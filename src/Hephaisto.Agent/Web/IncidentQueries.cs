@@ -48,6 +48,15 @@ public sealed record IncidentListQuery
     /// </summary>
     public string? AlertName { get; init; }
 
+    /// <summary>Only incidents no alert opened (v0.17.0-rc3): the incidents page's "no alert" group.</summary>
+    public bool WithoutAlertName { get; init; }
+
+    /// <summary>Only incidents whose newest signal is at or after this (v0.17.0-rc3).</summary>
+    public DateTimeOffset? LastSignalAfter { get; init; }
+
+    /// <summary>Only incidents quiet since this: their newest signal is before it (v0.17.0-rc3).</summary>
+    public DateTimeOffset? LastSignalBefore { get; init; }
+
     public int Limit { get; init; } = 100;
 }
 
@@ -93,40 +102,7 @@ public sealed class IncidentQueries(
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HephaistoDbContext>();
 
-        var incidents = db.Incidents.AsNoTracking();
-
-        if (query.State is { } state)
-        {
-            incidents = incidents.Where(i => i.State == state);
-        }
-        else if (query.OpenOnly)
-        {
-            // The mapped array, not Incident.IsOpen: that property has no backing column and
-            // cannot appear in a translated query.
-            incidents = incidents.Where(i => HephaistoDbContext.OpenStates.Contains(i.State));
-        }
-
-        if (query.Kind is { } kind)
-        {
-            incidents = incidents.Where(i => i.Kind == kind);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.AssignedTo))
-        {
-            var assignee = query.AssignedTo.Trim();
-            incidents = incidents.Where(i => i.AssignedTo == assignee);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.Namespace))
-        {
-            var ns = query.Namespace.Trim();
-            incidents = incidents.Where(i => i.Target.Namespace == ns);
-        }
-
-        if (query.AlertName is { } alertName)
-        {
-            incidents = incidents.Where(i => i.Signals.Any(s => s.Reason == alertName));
-        }
+        var incidents = Filter(db.Incidents.AsNoTracking(), query);
 
         var limit = Math.Clamp(query.Limit, 1, 500);
 
@@ -147,6 +123,7 @@ public sealed class IncidentQueries(
                 TargetName = i.Target.Name,
                 OwnerKind = i.Target.OwnerKind,
                 OwnerName = i.Target.OwnerName,
+                AlertName = i.AlertName,
                 OpenedAt = i.OpenedAt,
                 LastSignalAt = i.LastSignalAt,
                 ResolvedAt = i.ResolvedAt,
@@ -181,6 +158,124 @@ public sealed class IncidentQueries(
                 },
             };
         })];
+    }
+
+    /// <summary>What the list and its alert groups narrow by: <see cref="IncidentListQuery"/>.</summary>
+    private static IQueryable<Incident> Filter(IQueryable<Incident> incidents, IncidentListQuery query)
+    {
+        if (query.State is { } state)
+        {
+            incidents = incidents.Where(i => i.State == state);
+        }
+        else if (query.OpenOnly)
+        {
+            // The mapped array, not Incident.IsOpen: that property has no backing column and
+            // cannot appear in a translated query.
+            incidents = incidents.Where(i => HephaistoDbContext.OpenStates.Contains(i.State));
+        }
+
+        if (query.Kind is { } kind)
+        {
+            incidents = incidents.Where(i => i.Kind == kind);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.AssignedTo))
+        {
+            var assignee = query.AssignedTo.Trim();
+            incidents = incidents.Where(i => i.AssignedTo == assignee);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Namespace))
+        {
+            var ns = query.Namespace.Trim();
+            incidents = incidents.Where(i => i.Target.Namespace == ns);
+        }
+
+        if (query.AlertName is { } alertName)
+        {
+            // The incident's own alert (v0.17.0-rc3: indexed, what the page groups by), or any of its signals'.
+            incidents = incidents.Where(i => i.AlertName == alertName || i.Signals.Any(s => s.Reason == alertName));
+        }
+        else if (query.WithoutAlertName)
+        {
+            incidents = incidents.Where(i => i.AlertName == null);
+        }
+
+        if (query.LastSignalAfter is { } signalAfter)
+        {
+            incidents = incidents.Where(i => i.LastSignalAt >= signalAfter);
+        }
+
+        if (query.LastSignalBefore is { } signalBefore)
+        {
+            incidents = incidents.Where(i => i.LastSignalAt < signalBefore);
+        }
+
+        return incidents;
+    }
+
+    /// <summary>
+    /// The incidents the list's filter matches, grouped by the alert that opened them (v0.17.0-rc3),
+    /// the largest first: how many, the newest signal, the oldest opening, how many escalated.
+    /// What "most open incidents are noise" is checked against.
+    /// </summary>
+    public async Task<IReadOnlyList<IncidentAlertGroup>> AlertGroupsAsync(IncidentListQuery query, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HephaistoDbContext>();
+
+        var groups = await Filter(db.Incidents.AsNoTracking(), query)
+            .GroupBy(i => i.AlertName)
+            .Select(g => new
+            {
+                g.Key,
+                Count = g.Count(),
+                Last = g.Max(i => i.LastSignalAt),
+                First = g.Min(i => i.OpenedAt),
+                Escalated = g.Count(i => i.State == IncidentState.Escalated),
+            })
+            .ToListAsync(ct);
+
+        return [.. groups.Select(g => new IncidentAlertGroup(g.Key, g.Count, g.Last, g.First, g.Escalated))
+            .OrderByDescending(g => g.Count).ThenByDescending(g => g.LastSignalAt)];
+    }
+
+    /// <summary>
+    /// Closes one incident as noise or a false positive (v0.17.0-rc3): the ordinary close, with
+    /// the verdict as its reason, and an entry in its alert's note when an alert opened it.
+    /// </summary>
+    public async Task<LifecycleResult> CloseAsNoiseAsync(Guid incidentId, string? alertName, NoiseVerdict verdict, string? text, string actor, CancellationToken ct)
+    {
+        var result = await CloseIncidentAsync(incidentId, actor, IncidentNoise.Reason(verdict, text), ct);
+
+        if (result.Accepted && !string.IsNullOrWhiteSpace(alertName))
+        {
+            await AddAlertNoteEntryAsync(alertName, IncidentNoise.NoteEntry(verdict, 1, text), incidentId, actor, ct);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Closes every open incident of a filter as noise or a false positive (v0.17.0-rc3): the bulk
+    /// close, a count first and then the count confirmed, and one entry in the alert's note for
+    /// all of them when the filter is one alert.
+    /// </summary>
+    public async Task<BulkResult> CloseAsNoiseAsync(Mcp.McpIncidentFilter filter, NoiseVerdict verdict, string? text, string actor, int? expect, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var result = await CloseIncidentsAsync(filter, actor, IncidentNoise.Reason(verdict, text), expect, ct);
+
+        if (!result.DryRun && result.Outcome == LifecycleOutcome.Applied && result.Changed > 0
+            && filter.AlertName is { Length: > 0 } alert && !alert.EndsWith('*'))
+        {
+            await AddAlertNoteEntryAsync(alert, IncidentNoise.NoteEntry(verdict, result.Changed, text), null, actor, ct);
+        }
+
+        return result;
     }
 
     /// <summary>The distinct namespaces present in incident history, for the filter dropdown.</summary>

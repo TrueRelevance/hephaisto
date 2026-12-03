@@ -1,0 +1,137 @@
+@using Hephaisto.Agent.Agents
+@inject AgentBoard Board
+@inject IJSRuntime Js
+@implements IDisposable
+
+@* "Open in Claude Code" (v0.17.0-rc3): asks the runner on the developer machine for an EMPTY
+   agent-deck session for this issue or incident - no prompt, no message - in the owner's own group,
+   where none of the agents' rules reach it. When a session exists already (the owner's, or the
+   issue's agent's) it is shown with the line that opens it instead, and no second one is made.
+   It follows the runner's reports by itself. A title is the runner's text, rendered as text. *@
+
+@{
+    var session = Board.SessionFor(Identifier);
+    var pending = Board.PendingOpen(Identifier);
+}
+<div class="hp-claude-code @(Compact ? "is-compact" : null)" data-testid="claude-code" data-identifier="@Identifier"
+     data-state="@(session is { Live: true } ? "open" : pending is not null ? "asked" : session is not null ? "down" : "none")">
+    @if (session is { Live: true } live)
+    {
+        <span class="hp-claude-code-line" data-testid="claude-code-session" data-agent="@(live.Agent ? "true" : "false")">
+            <span class="hp-turn"><span class="glyph">&gt;</span> @(live.Agent ? "the agent's session" : "in Claude Code")</span>
+            <span class="mono" data-testid="claude-code-title">@live.Title</span>
+            @if (!Compact)
+            {
+                <span class="hp-faint" data-testid="claude-code-created">
+                    @if (live.CreatedAt is { } created)
+                    {
+                        <text>created </text><When At="created" />
+                    }
+                    else if (live.LastActivityAt is { } active)
+                    {
+                        <text>active </text><When At="active" />
+                    }
+                    <text> &middot; @live.Status on @live.Runner</text>
+                </span>
+            }
+        </span>
+        @if (!Compact)
+        {
+            <span class="hp-claude-code-line">
+                <code class="mono" data-testid="claude-code-attach">@live.AttachCommand</code>
+                <button type="button" data-testid="claude-code-copy" @onclick="() => CopyAsync(live.AttachCommand)">@(_copied switch { true => "copied", false => "copy it by hand", _ => "copy" })</button>
+            </span>
+            @if (live.Agent)
+            {
+                <span class="hp-faint">What you type there reaches the agent that works on the issue.</span>
+            }
+        }
+        else
+        {
+            <button type="button" class="hp-linkbutton" data-testid="claude-code-copy" title="@live.AttachCommand" @onclick="() => CopyAsync(live.AttachCommand)">@(_copied == true ? "copied" : "copy attach")</button>
+        }
+    }
+    else if (pending is not null)
+    {
+        <span class="hp-claude-code-line" data-testid="claude-code-asked">
+            <span class="hp-turn"><span class="glyph">~</span> asked</span>
+            <span class="mono" data-testid="claude-code-title">@pending.Title</span>
+            @if (!Compact)
+            {
+                <span class="hp-faint">asked by @pending.RequestedBy <When At="pending.AskedAt" />; the runner opens it on its next pass</span>
+            }
+        </span>
+    }
+    else
+    {
+        <button type="button" class="@(Compact ? "hp-linkbutton" : "hp-submit")" data-testid="claude-code-open"
+                disabled="@(_busy || LockedBecause is not null)" title="@(LockedBecause ?? "an empty Claude Code session for you on the developer machine, in agent-deck - no prompt is sent")"
+                @onclick="OpenAsync">@(session is null ? "open in Claude Code" : "open it again in Claude Code")</button>
+        @if (session is { } down && !Compact)
+        {
+            <span class="hp-faint" data-testid="claude-code-down"><span class="mono">@down.Title</span> is @(down.Archived ? "archived" : down.Status); opening brings it back</span>
+        }
+    }
+    @if (_message is { } message)
+    {
+        <span class="@(message.Ok ? "hp-yes" : "hp-error")" data-testid="claude-code-message"><span class="glyph">@(message.Ok ? "+" : "!!")</span> @message.Text</span>
+    }
+</div>
+
+@code {
+    /// <summary><c>owner/repo#n</c> or <c>incident &lt;id8&gt;</c>: <see cref="SessionTitles"/>.</summary>
+    [Parameter, EditorRequired] public string Identifier { get; set; } = string.Empty;
+
+    /// <summary>The whole title a new session gets: the identifier and a few words.</summary>
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+
+    /// <summary><c>owner/repo</c> whose checkout it starts in; null: the workspace root.</summary>
+    [Parameter] public string? Repository { get; set; }
+
+    /// <summary>Who asks; recorded in the runner's log.</summary>
+    [Parameter] public string Actor { get; set; } = string.Empty;
+
+    /// <summary>Why the button cannot be pressed, or null when it can.</summary>
+    [Parameter] public string? LockedBecause { get; set; }
+
+    /// <summary>A row's action: the button, or one line - no attach command.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private bool _busy;
+    private bool? _copied;
+    private (bool Ok, string Text)? _message;
+
+    private Task OpenAsync()
+    {
+        if (_busy || LockedBecause is not null || string.IsNullOrWhiteSpace(Actor))
+        {
+            _message = (false, LockedBecause ?? "Type your name above: the ask is recorded under it.");
+            return Task.CompletedTask;
+        }
+
+        _busy = true;
+        var (outcome, text) = Board.Open(Identifier, Title, Repository, Actor);
+        _message = (outcome is OwnerSessionOutcome.Asked or OwnerSessionOutcome.Exists, text);
+        _busy = false;
+
+        return Task.CompletedTask;
+    }
+
+    private async Task CopyAsync(string line)
+    {
+        try
+        {
+            _copied = await Js.InvokeAsync<bool>("hephaisto.copy", line);
+        }
+        catch (JSException)
+        {
+            _copied = false;
+        }
+    }
+
+    protected override void OnInitialized() => Board.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Board.Changed -= OnChanged;
+}

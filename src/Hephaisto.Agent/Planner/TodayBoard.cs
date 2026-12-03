@@ -104,7 +104,8 @@ public sealed record TodayIssue(BoardItem Item, TodayCard Card, bool CarriedOver
 
 /// <summary>An incident that is not over.</summary>
 /// <param name="LastSignalAt">Its newest signal: an incident quiet since before yesterday is not "now".</param>
-public sealed record TodayIncident(Guid Id, string Title, IncidentState State, DateTimeOffset Since, string? Workload, DateTimeOffset LastSignalAt);
+/// <param name="AlertName">The alert that opened it, when one did: incidents of one alert are one row (rc3).</param>
+public sealed record TodayIncident(Guid Id, string Title, IncidentState State, DateTimeOffset Since, string? Workload, DateTimeOffset LastSignalAt, string? AlertName = null);
 
 /// <summary>Everything the today view is made of, gathered by the page.</summary>
 /// <param name="Closed">Closed issues of the board; the view takes those of today and yesterday.</param>
@@ -264,30 +265,51 @@ public static class TodayBoard
                 w.Turn == TodayTurn.You && url is not null ? TodayAction.ReadFinding : url is null ? TodayAction.Details : TodayAction.Link, url, "CI", Deployment: d));
         }
 
-        // Incidents: one row each while they are current - a signal since yesterday, or an action
-        // that waits for approval - and the open ones nobody touched for longer as one row.
+        // Incidents: while they are current - a signal since yesterday, or an action that waits
+        // for approval - one row each, but one row per alert when an alert opened several (rc3:
+        // twenty incidents of one noisy alert are one thing to look at, not twenty). The open
+        // ones nobody touched for longer are one row. An action to approve is always its own row.
         var current = x.Incidents.Where(i => i.State == IncidentState.AwaitingApproval || i.LastSignalAt >= x.DoneSince).ToList();
 
-        foreach (var i in current)
+        foreach (var part in current.GroupBy(i => (Pages: Pages(i.State), Alert: i.State == IncidentState.AwaitingApproval ? null : i.AlertName)))
         {
-            var pages = i.State is IncidentState.AwaitingApproval or IncidentState.Escalated;
-            rows.Add(new TodayRow($"incident:{i.Id}", pages ? TodaySection.NeedsYou : TodaySection.Running, TodayKind.Incident,
-                pages ? TodayTurn.You : TodayTurn.Hephaisto, IncidentWord(i.State), i.Title, i.Workload ?? "incident", i.Since,
-                i.State switch
-                {
-                    IncidentState.AwaitingApproval => "an action waits for your approval",
-                    IncidentState.Escalated => "Hephaisto escalated it: a person decides",
-                    _ => "Hephaisto is on it",
-                },
-                TodayAction.OpenIncident, IncidentId: i.Id));
+            var section = part.Key.Pages ? TodaySection.NeedsYou : TodaySection.Running;
+            var turn = part.Key.Pages ? TodayTurn.You : TodayTurn.Hephaisto;
+
+            if (part.Key.Alert is { } alert && part.Count() > 1)
+            {
+                var all = part.ToList();
+                var workloads = all.Select(i => i.Workload).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var state = all.GroupBy(i => IncidentWord(i.State)).OrderByDescending(g => g.Count()).First().Key;
+                rows.Add(new TodayRow($"incidents:alert:{alert}:{(part.Key.Pages ? "you" : "running")}", section, TodayKind.Incident, turn, state,
+                    alert, $"{all.Count} incidents", all.Min(i => i.Since),
+                    $"{all.Count} open incidents of one alert, the last signal {Ago(all.Max(i => i.LastSignalAt), x.DoneSince)}"
+                        + (workloads.Count == 0 ? string.Empty : $": {string.Join(", ", workloads.Take(3))}{(workloads.Count > 3 ? $" and {workloads.Count - 3} more" : string.Empty)}"),
+                    TodayAction.OpenIncident, IncidentsHref(alert: alert), "the alert's incidents"));
+                continue;
+            }
+
+            foreach (var i in part)
+            {
+                rows.Add(new TodayRow($"incident:{i.Id}", section, TodayKind.Incident, turn, IncidentWord(i.State), i.Title, i.Workload ?? "incident", i.Since,
+                    i.State switch
+                    {
+                        IncidentState.AwaitingApproval => "an action waits for your approval",
+                        IncidentState.Escalated => "Hephaisto escalated it: a person decides",
+                        _ => "Hephaisto is on it",
+                    },
+                    TodayAction.OpenIncident, IncidentId: i.Id));
+            }
         }
 
         if (x.Incidents.Count > current.Count)
         {
             var older = x.Incidents.Except(current).ToList();
+            var alerts = older.Select(i => i.AlertName).OfType<string>().Distinct(StringComparer.Ordinal).Count();
             rows.Add(new TodayRow("incidents:older", TodaySection.Running, TodayKind.Incident, TodayTurn.Nobody, "quiet",
                 $"{older.Count} older open incidents", "incidents", older.Max(i => i.LastSignalAt),
-                "open, and no signal since yesterday: the incidents tab lists them, to close what is over", TodayAction.OpenIncident));
+                $"open, and no signal since yesterday{(alerts > 0 ? $", of {alerts} alerts" : string.Empty)}: the incidents tab groups them by alert, to close what is over or noise",
+                TodayAction.OpenIncident, IncidentsHref(quiet: true), "the quiet ones"));
         }
 
         foreach (var item in x.Closed.Where(i => !i.Open && i.ClosedAt >= x.DoneSince && !issues.Contains(i.Reference)))
@@ -296,8 +318,10 @@ public static class TodayBoard
                 item.ClosedAt, null, TodayAction.Details, ItemId: item.ItemId));
         }
 
+        // In each part the work comes first and the incidents below it (rc3): they must not drown it.
         var open = rows.Where(r => r.Section != TodaySection.Done)
             .OrderBy(r => r.Section)
+            .ThenBy(r => r.Kind == TodayKind.Incident)
             .ThenBy(r => r.Stage ?? TodayStage.Open)
             .ThenBy(r => r.Turn)
             .ThenBy(r => r.Since ?? DateTimeOffset.MaxValue);
@@ -338,6 +362,33 @@ public static class TodayBoard
             c.Words == c.Word ? c.Detail : c.Detail is { } d ? $"{c.Words}: {d}" : c.Words,
             action, c.Link, c.LinkText, item.ItemId, c.Stage, c.Stage == TodayStage.Deploying ? i.Deployment : null, CarriedOver: i.CarriedOver);
     }
+
+    private static bool Pages(IncidentState state) => state is IncidentState.AwaitingApproval or IncidentState.Escalated;
+
+    private static string Ago(DateTimeOffset at, DateTimeOffset doneSince) => at >= doneSince.AddDays(1) ? "today" : at >= doneSince ? "yesterday" : "before yesterday";
+
+    /// <summary>The incidents page narrowed to one alert, or to the open incidents quiet for a day (rc3).</summary>
+    public static string IncidentsHref(string? alert = null, bool quiet = false) =>
+        "incidents?" + string.Join('&', new[]
+        {
+            alert is null ? null : $"alert={Uri.EscapeDataString(alert)}",
+            quiet ? "signal=quiet" : null,
+        }.OfType<string>().DefaultIfEmpty("state=open"));
+
+    /// <summary>What the today view shows (rc3): everything, the work alone, or the incidents alone.</summary>
+    public static IReadOnlyList<TodayRow> Show(IReadOnlyList<TodayRow> rows, string? show) => (show ?? string.Empty).ToLowerInvariant() switch
+    {
+        ShowWork => [.. rows.Where(r => r.Kind != TodayKind.Incident)],
+        ShowIncidents => [.. rows.Where(r => r.Kind == TodayKind.Incident)],
+        _ => rows,
+    };
+
+    /// <summary>The today view's filters, as <c>?show=</c> has them.</summary>
+    public const string ShowAll = "all";
+
+    public const string ShowWork = "work";
+
+    public const string ShowIncidents = "incidents";
 
     /// <summary>An incident's state as one word.</summary>
     public static string IncidentWord(IncidentState state) => state switch

@@ -316,6 +316,51 @@ public sealed class McpWriteTests(PostgresFixture pg)
         model.Outcome.Should().Be(LifecycleOutcome.ForbiddenActor);
     }
 
+    [Fact]
+    public async Task Open_incidents_group_by_alert_and_one_alerts_close_as_noise_with_one_note_entry()
+    {
+        await pg.ResetAsync();
+        var a1 = await McpGiven.IncidentAsync(pg, "KubePodCrashLooping", Severity.Warning, IncidentState.Escalated, "shop", "api", Now.AddHours(-3));
+        var a2 = await McpGiven.IncidentAsync(pg, "KubePodCrashLooping", Severity.Warning, IncidentState.Investigating, "shop", "worker", Now.AddHours(-1));
+        var other = await McpGiven.IncidentAsync(pg, "PostgresDown", Severity.Critical, IncidentState.Escalated, "db", "pg", Now.AddHours(-2));
+        await McpGiven.IncidentAsync(pg, "KubePodCrashLooping", Severity.Warning, IncidentState.Closed, "shop", "web", Now.AddHours(-5));
+        await using var provider = Services();
+        var queries = provider.GetRequiredService<IncidentQueries>();
+
+        var groups = await queries.AlertGroupsAsync(new IncidentListQuery { OpenOnly = true }, Ct);
+        groups.Should().HaveCount(2);
+        groups[0].Should().Match<IncidentAlertGroup>(g => g.AlertName == "KubePodCrashLooping" && g.Count == 2 && g.Escalated == 1
+            && g.LastSignalAt == Now.AddHours(-1) && g.FirstOpenedAt == Now.AddHours(-3));
+
+        var quiet = await queries.ListAsync(new IncidentListQuery { OpenOnly = true, LastSignalBefore = Now.AddHours(-1.5) }, Ct);
+        quiet.Select(i => i.Id).Should().BeEquivalentTo([a1, other]);
+        quiet.Should().OnlyContain(i => i.AlertName != null);
+
+        var filter = new McpIncidentFilter { State = "open", AlertName = "KubePodCrashLooping" };
+        var dry = await queries.CloseAsNoiseAsync(filter, NoiseVerdict.Noise, null, "lead", null, Ct);
+        dry.DryRun.Should().BeTrue();
+        dry.Matched.Should().Be(2);
+
+        var done = await queries.CloseAsNoiseAsync(filter, NoiseVerdict.Noise, "restarts during the nightly deploy", "lead", 2, Ct);
+        done.Changed.Should().Be(2);
+
+        var single = await queries.CloseAsNoiseAsync(other, "PostgresDown", NoiseVerdict.FalsePositive, null, "lead", Ct);
+        single.Accepted.Should().BeTrue();
+
+        await using var db = pg.CreateContext();
+        var rows = await db.Incidents.AsNoTracking().ToDictionaryAsync(i => i.Id, Ct);
+        rows[a1].State.Should().Be(IncidentState.Closed);
+        rows[a2].State.Should().Be(IncidentState.Closed);
+        rows[other].State.Should().Be(IncidentState.Closed);
+        var closes = await db.AuditEvents.AsNoTracking().Where(a => a.Type == "incident.closed").Select(a => a.Detail).ToListAsync(Ct);
+        closes.Count(d => d!.Contains("noise: restarts during the nightly deploy")).Should().Be(2);
+        closes.Count(d => d!.Contains("false positive")).Should().Be(1);
+
+        var note = await queries.GetAlertNoteAsync("KubePodCrashLooping", Ct);
+        note!.Entries.Should().ContainSingle().Which.Text.Should().StartWith("Closed 2 open incidents of this alert as noise");
+        (await queries.GetAlertNoteAsync("PostgresDown", Ct))!.Entries.Should().ContainSingle().Which.Text.Should().Contain("false positive");
+    }
+
     private static McpIncidentActions Actions(ServiceProvider provider) =>
         new(provider.GetRequiredService<IncidentQueries>(), McpGiven.Reader(new PostgresFixtureHandle(provider).Pg, Now), new HttpContextAccessor());
 

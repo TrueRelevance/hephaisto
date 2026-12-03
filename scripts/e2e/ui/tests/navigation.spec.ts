@@ -59,6 +59,25 @@ test.describe('the navigation', () => {
     await expect(page.locator('h1')).toContainText('pull requests');
   });
 
+  test('an issue has a page of its own, and the incidents page keeps its filter in the address', async ({ page }) => {
+    // v0.17.0-rc3: any issue, on the board or not, at /issue/owner/repo/n.
+    await open(page, '/issue/acme/e2e-nav/7');
+    await expect(page.getByTestId('planner-detail')).toHaveAttribute('data-reference', 'acme/e2e-nav#7');
+    await expect(page.getByTestId('issue-github')).toHaveAttribute('href', 'https://github.com/acme/e2e-nav/issues/7');
+    await expect(page.getByTestId('issue-timeline')).toBeVisible();
+    await expect(page.getByTestId('issue-pulls')).toBeVisible();
+    await page.getByTestId('planner-detail-close').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('h1')).toContainText('today');
+
+    await open(page, '/incidents?alert=NoSuchAlert&signal=quiet');
+    await expect(page.getByTestId('filter-alert')).toHaveValue('NoSuchAlert');
+    await expect(page.getByTestId('filter-signal')).toHaveValue('quiet');
+    await page.getByTestId('filter-signal').selectOption('24h');
+    await expect(page).toHaveURL(/signal=24h/);
+    await expect(page).toHaveURL(/alert=NoSuchAlert/);
+  });
+
   test('the health page shows a number and a level for every configured tile', async ({ page }) => {
     await open(page, '/health');
     test.skip(await page.getByTestId('health-off').count() > 0, 'PRECONDITION: this install names no health tiles');

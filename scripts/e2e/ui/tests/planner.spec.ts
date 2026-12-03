@@ -616,7 +616,7 @@ test.describe('planner', () => {
       // A row reads by its title, which leads to the issue's details.
       const title = row.getByTestId('planner-row-title');
       await expect(title).toHaveText(target.title);
-      await expect(title).toHaveAttribute('href', new RegExp(`detail=${encodeURIComponent(target.itemId)}`));
+      await expect(title).toHaveAttribute('href', `issue/${ref(target).replace('#', '/')}`);
       await expect(page.getByTestId('planner-away-row')).toHaveCount(board.items.filter(i => i.day === 'NotToday').length);
 
       // Put away from the list, and brought back.
@@ -707,7 +707,9 @@ test.describe('planner', () => {
       test.skip(LIVE, 'PRECONDITION: the stand-in seeds the long description');
 
       const target = await item(page.request, 'activeSecond');
+      // The side panel's old address (v0.17.0) leads to the issue's page (rc3).
       await open(page, `/?detail=${encodeURIComponent(target.itemId)}`);
+      await expect(page).toHaveURL(new RegExp(`/issue/${ref(target).replace('#', '/')}$`));
 
       const description = page.getByTestId('planner-detail').getByTestId('planner-item-description');
       await expect(description).toContainText('Step 80');
@@ -989,10 +991,10 @@ test.describe('planner', () => {
       // does not hold goes to GitHub.
       const description = card.getByTestId('planner-item-description');
       const inside = description.locator('a', { hasText: 'acme/api#431' });
-      await expect(inside).toHaveAttribute('href', './?detail=PVTI_acme_api_431');
+      await expect(inside).toHaveAttribute('href', './issue/acme/api/431');
       expect(await inside.getAttribute('target')).toBeNull();
-      await expect(description.locator('a', { hasText: '#21' })).toHaveAttribute('href', './?detail=PVTI_acme_planning_21');
-      await expect(description.locator('a', { hasText: 'https://github.com/acme/api/issues/440' })).toHaveAttribute('href', './?detail=PVTI_acme_api_440');
+      await expect(description.locator('a', { hasText: '#21' })).toHaveAttribute('href', './issue/acme/planning/21');
+      await expect(description.locator('a', { hasText: 'https://github.com/acme/api/issues/440' })).toHaveAttribute('href', './issue/acme/api/440');
       const outside = description.locator('a', { hasText: 'acme/unknown#5' });
       await expect(outside).toHaveAttribute('href', 'https://github.com/acme/unknown/issues/5');
       await expect(outside).toHaveAttribute('target', '_blank');
@@ -1239,7 +1241,7 @@ test.describe('planner', () => {
       await expect(row.getByTestId('planner-today-close')).toBeEnabled();
       await row.getByTestId('planner-today-detail').click();
 
-      await expect(page).toHaveURL(new RegExp(`detail=${encodeURIComponent(target!.itemId)}`));
+      await expect(page).toHaveURL(new RegExp(`/issue/${ref(target!).replace('#', '/')}$`));
       const detail = page.getByTestId('planner-detail');
       const card = detail.getByTestId('planner-item');
       await expect(card).toHaveAttribute('data-reference', ref(target!));

@@ -203,4 +203,49 @@ public sealed class TodayBoardTests
         rows.Single(r => r.Key == "incidents:older").Should().Match<TodayRow>(r => r.Title == "2 older open incidents" && r.Section == TodaySection.Running);
         rows.Should().HaveCount(2);
     }
+
+    [Fact]
+    public void One_alerts_incidents_are_one_row_below_the_work_and_the_filter_shows_either_part()
+    {
+        var recent = Now.AddMinutes(-3);
+        var rows = TodayBoard.Of(Inputs(
+            issues: [Issue(Item(3), TodayStage.AgentImplementing, "implementing", TodayTurn.Agent)],
+            incidents:
+            [
+                new TodayIncident(Guid.NewGuid(), "api crash loop", IncidentState.Investigating, Now.AddHours(-2), "api", recent, "KubePodCrashLooping"),
+                new TodayIncident(Guid.NewGuid(), "worker crash loop", IncidentState.Investigating, Now.AddHours(-1), "worker", recent.AddMinutes(-1), "KubePodCrashLooping"),
+                new TodayIncident(Guid.NewGuid(), "web crash loop", IncidentState.Detected, Now.AddHours(-3), "web", recent, "KubePodCrashLooping"),
+                new TodayIncident(Guid.NewGuid(), "one of its own", IncidentState.Investigating, Now.AddHours(-1), "db", recent, "PostgresDown"),
+                new TodayIncident(Guid.NewGuid(), "approve me", IncidentState.AwaitingApproval, Now.AddHours(-1), "api", recent, "KubePodCrashLooping"),
+            ]));
+
+        var grouped = rows.Single(r => r.Key == "incidents:alert:KubePodCrashLooping:running");
+        grouped.Should().Match<TodayRow>(r => r.Title == "KubePodCrashLooping" && r.Reference == "3 incidents" && r.State == "investigating"
+            && r.Link == "incidents?alert=KubePodCrashLooping" && r.IncidentId == null && r.Since == Now.AddHours(-3));
+        grouped.Detail.Should().Contain("api, worker, web");
+        rows.Single(r => r.Title == "one of its own").IncidentId.Should().NotBeNull("one incident of an alert is its own row");
+        rows.Single(r => r.Title == "approve me").Section.Should().Be(TodaySection.NeedsYou, "an action to approve is never folded into its alert");
+
+        var running = rows.Where(r => r.Section == TodaySection.Running).ToList();
+        running[0].Kind.Should().Be(TodayKind.Issue, "the work comes first");
+        running.Skip(1).Should().OnlyContain(r => r.Kind == TodayKind.Incident, "the incidents below it");
+
+        TodayBoard.Show(rows, "work").Should().OnlyContain(r => r.Kind != TodayKind.Incident).And.HaveCount(1);
+        TodayBoard.Show(rows, "incidents").Should().OnlyContain(r => r.Kind == TodayKind.Incident).And.HaveCount(3);
+        TodayBoard.Show(rows, null).Should().HaveCount(rows.Count);
+        TodayBoard.Show(rows, "nonsense").Should().HaveCount(rows.Count, "an unknown filter shows everything");
+    }
+
+    [Fact]
+    public void The_quiet_row_leads_to_the_quiet_incidents()
+    {
+        var old = Yesterday.AddDays(-3);
+        var row = TodayBoard.Of(Inputs(incidents: [new TodayIncident(Guid.NewGuid(), "old", IncidentState.Escalated, old, "a", old, "Noisy")])).Single();
+
+        row.Key.Should().Be("incidents:older");
+        row.Link.Should().Be("incidents?signal=quiet");
+        row.Detail.Should().Contain("of 1 alerts");
+        TodayBoard.IncidentsHref().Should().Be("incidents?state=open");
+        TodayBoard.IncidentsHref(alert: "a b").Should().Be("incidents?alert=a%20b");
+    }
 }

@@ -1,6 +1,7 @@
 @page "/"
 @page "/today"
 @page "/planner"
+@page "/issue/{IssueOwner}/{IssueRepo}/{IssueNumber:int}"
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using Hephaisto.Agent.Agents
@@ -35,15 +36,30 @@
     text. An address is a link only when it is an absolute http(s) address.
 *@
 
-@if (IsToday)
+@if (IsIssue)
 {
-    var rows = TodayRows;
+    @IssuePage(_snapshot.Board)
+}
+else if (IsToday)
+{
+    var allRows = TodayRows;
+    var rows = TodayBoard.Show(allRows, ShowName);
 
     <PageTitle>hephaisto — today</PageTitle>
 
     <h1>today <span class="hp-count" data-testid="today-date">@Day</span></h1>
 
     <div class="hp-filters hp-today-bar" data-testid="today-bar">
+        @* All by default (rc3): nothing that pages is hidden unless asked, and the incidents sit
+           below the work of each part, a few at most, so they cannot drown it. *@
+        <span class="hp-seg small" data-testid="today-show">
+            @foreach (var (show, word) in ShowChoices)
+            {
+                var n = TodayBoard.Show(allRows, show).Count(r => r.Section != TodaySection.Done);
+                <a class="@(ShowName == show ? "on" : null)" aria-pressed="@Pressed(ShowName == show)" href="@(show == TodayBoard.ShowAll ? "./" : $"?show={show}")"
+                   data-testid="today-show-@show">@word <span class="hp-count">@n</span></a>
+            }
+        </span>
         @foreach (var section in Sections)
         {
             var count = rows.Count(r => r.Section == section);
@@ -83,6 +99,9 @@
     @foreach (var section in Sections)
     {
         var part = rows.Where(r => r.Section == section).ToList();
+        var work = part.Where(r => r.Kind != TodayKind.Incident).ToList();
+        var incidentRows = part.Where(r => r.Kind == TodayKind.Incident).ToList();
+        var shownIncidents = ShowName == TodayBoard.ShowAll ? incidentRows.Take(IncidentsShown).ToList() : incidentRows;
 
         <section class="hp-section hp-today-section" id="@SectionSlug(section)" data-testid="today-section" data-section="@SectionSlug(section)" data-count="@part.Count">
             <h2>@TodayBoard.Heading(section) <span class="hp-count">@part.Count</span> <span class="hp-muted">@SectionHint(section)</span></h2>
@@ -92,17 +111,36 @@
             }
             else
             {
-                <div class="hp-tlist">
-                    @foreach (var row in part)
+                @if (work.Count > 0)
+                {
+                    <div class="hp-tlist">
+                        @foreach (var row in work)
+                        {
+                            @TodayRowView(row)
+                        }
+                    </div>
+                }
+                @if (incidentRows.Count > 0)
+                {
+                    @if (work.Count > 0)
                     {
-                        @TodayRowView(row)
+                        <h3 class="hp-today-sub" data-testid="today-incidents" data-count="@incidentRows.Count">incidents <span class="hp-count">@incidentRows.Count</span></h3>
                     }
-                </div>
+                    <div class="hp-tlist" data-testid="today-incident-list">
+                        @foreach (var row in shownIncidents)
+                        {
+                            @TodayRowView(row)
+                        }
+                    </div>
+                    @if (shownIncidents.Count < incidentRows.Count)
+                    {
+                        <p class="hp-muted"><a href="?show=@TodayBoard.ShowIncidents#@SectionSlug(section)" data-testid="today-incidents-more">show all @incidentRows.Count incident rows</a></p>
+                    }
+                }
             }
         </section>
     }
 
-    @DetailSection(_snapshot.Board, "")
 }
 else
 {
@@ -501,7 +539,7 @@ else
                             <tr @key="hit.ItemId" class="@(hit.Open ? null : "is-done")" data-testid="planner-search-row" data-item="@hit.ItemId" data-reference="@hit.Reference" data-open="@(hit.Open ? "true" : "false")">
                                 <td class="c-prio"><span class="mono">@(hit.Field(PlannerQueue.PriorityField) ?? "--")</span></td>
                                 <td>
-                                    <a class="hp-planner-row-title" href="@SearchHref(hit.ItemId)" data-testid="planner-row-title">@hit.Title</a>
+                                    <a class="hp-planner-row-title" href="@PlannerService.IssueHref(hit.Repository, hit.Number)" data-testid="planner-row-title">@hit.Title</a>
                                     <span class="hp-planner-row-ref hp-planner-ids">
                                         <span class="mono">@hit.Reference</span>
                                         @if (hit.Type is { Length: > 0 } type)
@@ -737,7 +775,7 @@ else
                     <p class="hp-yes" data-testid="planner-new-opened" data-reference="@opened.Reference" data-item="@opened.ItemId">
                         <span class="glyph">+</span>
                         <span class="mono">@opened.Reference</span> is open.
-                        <a href="@PanelHref(opened.ItemId)" data-testid="planner-new-details">see its details</a>
+                        <a href="@(PlannerService.IssueHref(opened.Reference) ?? PanelHref(opened.ItemId))" data-testid="planner-new-details">see its details</a>
                         @if (Display.HttpUrl(opened.Url) is { } openedUrl)
                         {
                             <text> &middot; </text><a href="@openedUrl" target="_blank" rel="noopener">open on GitHub</a>
@@ -875,8 +913,6 @@ else
         <p class="hp-warn" data-testid="planner-locked"><span class="glyph">!</span> @locked</p>
     }
 }
-
-@DetailSection(_snapshot.Board, CloseHref)
 }
 
 @code {
@@ -972,9 +1008,22 @@ else
     [SupplyParameterFromQuery(Name = "walk")]
     public string? WalkParameter { get; set; }
 
-    /// <summary>The item the today view shows in detail, by its id.</summary>
+    /// <summary>
+    /// An item by its id, as the side panel of v0.17.0 was opened: the address leads to the
+    /// item's issue page now (rc3).
+    /// </summary>
     [SupplyParameterFromQuery(Name = "detail")]
     public string? Detail { get; set; }
+
+    /// <summary>The issue page's issue (rc3): <c>issue/{owner}/{repo}/{number}</c>.</summary>
+    [Parameter]
+    public string? IssueOwner { get; set; }
+
+    [Parameter]
+    public string? IssueRepo { get; set; }
+
+    [Parameter]
+    public int IssueNumber { get; set; }
 
     [Inject]
     private AuthenticationStateProvider? AuthProvider { get; set; }
@@ -1064,8 +1113,6 @@ else
     private IReadOnlyList<BoardItem> SearchHits =>
         Service.Search(_query, _state switch { SearchOpen => true, SearchClosed => false, _ => null });
 
-    private string SearchHref(string? itemId) =>
-        $"planner?view=search&q={Uri.EscapeDataString(_query)}&state={_state}" + (itemId is null ? string.Empty : $"&detail={Uri.EscapeDataString(itemId)}");
 
     /// <summary>Planned for a day after today, by the board's day field: the soonest first.</summary>
     private IReadOnlyList<PlannerEntry> Later => [.. _snapshot.Entries.Where(e => e.Day == PlannerDay.Later).OrderBy(e => e.PlannedFor)];
@@ -1121,6 +1168,14 @@ else
         }
 
         await LoadAsync(refresh: false);
+
+        // The side panel of v0.17.0 is the issue's own page now (rc3): an old address leads there.
+        // Not returned from: the issue page is this component too, so it keeps what is set up below.
+        if (!IsIssue && !string.IsNullOrEmpty(Detail) && Service.BoardItem(Detail) is { } detailItem)
+        {
+            Nav.NavigateTo(PlannerService.IssueHref(detailItem.Repository, detailItem.Number), replace: true);
+        }
+
         await ReadIncidentsAsync();
         _ = ListenIncidentsAsync(_cts.Token);
 
@@ -1227,7 +1282,39 @@ else
         StateHasChanged();
     });
 
-    protected override void OnParametersSet() => Position();
+    protected override void OnParametersSet()
+    {
+        Position();
+
+        if (IsIssue)
+        {
+            _ = ReadIssueNotesAsync();
+        }
+    }
+
+    /// <summary>The comments of the issue page's issue, for its stage and timeline, when they were not read yet.</summary>
+    private async Task ReadIssueNotesAsync()
+    {
+        if (Service.ItemFor(IssueRepository, IssueNumber) is not { } item || Service.Notes(item) is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await Service.ReadNotesAsync([item], _cts?.Token ?? CancellationToken.None))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            // The page shows without what the comments say.
+        }
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -1480,56 +1567,103 @@ else
         ActAsync(itemId, (actor, ct) => Service.ScheduleAsync(itemId, when, actor, ct), thenNext);
 
     /// <summary>
-    /// One issue in a panel beside the list (v0.17.0), for the today view, the backlog and the
-    /// search: its stage and next steps on top, the card with every button for an open issue (a
-    /// closed one's card offers nothing), the agent's state, its comments with the box that
-    /// messages the agent, and what Claude said. Opened and closed by the address (?detail=).
+    /// An issue's own page (v0.17.0-rc3; the owner: "a real detail view, not just the overlay on
+    /// the right"). The side panel's content - the stage, the actions, the card with every button,
+    /// the agent, the comments with the box that messages the agent, Claude's analysis and plan -
+    /// and what had no room there: the pull requests with their review rounds, the deployment's
+    /// timeline with the next check, the issue's whole timeline, and its Claude Code session. An
+    /// issue that is not on the board has a page too: what the agents, the reviewer and the
+    /// deployments know of it.
     /// </summary>
-    private RenderFragment DetailSection(Board? board, string backHref)
+    private RenderFragment IssuePage(Board? board)
     {
-        if (string.IsNullOrEmpty(Detail) || board is null)
-        {
-            return _ => { };
-        }
-
-        var detailId = Detail;
-        var detailEntry = _snapshot.Entry(detailId);
-        var detailClosed = detailEntry is null && _closed.TryGetValue(detailId, out var wasClosed) ? wasClosed : default;
+        var repository = IssueRepository;
+        var number = IssueNumber;
+        var reference = $"{repository}#{number.ToString(CultureInfo.InvariantCulture)}";
+        var boardItem = Service.ItemFor(repository, number);
+        var itemId = boardItem?.ItemId;
+        var detailEntry = itemId is null ? null : _snapshot.Entry(itemId);
+        var detailClosed = itemId is not null && detailEntry is null && _closed.TryGetValue(itemId, out var wasClosed) ? wasClosed : default;
         var detailShown = detailEntry ?? detailClosed.Entry
-            ?? (Service.BoardItem(detailId) is { Open: false } closedItem
+            ?? (boardItem is { Open: false } closedItem
                 ? new PlannerEntry(closedItem, PlannerReason.None, [], PlannerDay.Undecided, false, null, closedItem.UpdatedAt)
-                : _seen.TryGetValue(detailId, out var seen) ? seen : null);
+                : itemId is not null && _seen.TryGetValue(itemId, out var seen) ? seen : null);
         var closedHow = detailClosed.How ?? (detailShown is { Item.Open: false } ? "closed" : null);
-        var card = detailShown is null ? null : Stage(detailShown.Item);
+        var item = detailShown?.Item ?? boardItem;
+        var card = item is null ? null : Stage(item);
+        var agent = AgentsOn ? Agents.StateOf(repository, number) : null;
+        var identifier = SessionTitles.IssueIdentifier(repository, number);
+        var session = Agents.SessionFor(identifier);
+        var pulls = PullsOf(repository, item, agent);
+        var deployments = DeploymentTracker.ForIssue(reference);
+        var notes = item is null ? Service.NotesOf(reference) : Service.Notes(item);
+        var timeline = IssueTimeline.Of(new IssueTimelineInputs(item, GitHubOptions.CurrentValue.Agents.Label, notes, Triage.Run(repository, number), pulls, deployments, session));
+        var githubUrl = Display.HttpUrl(item?.Url) ?? $"https://github.com/{repository}/issues/{number.ToString(CultureInfo.InvariantCulture)}";
+        var max = GitHubOptions.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest;
 
-        return @<aside class="hp-drawer" data-testid="planner-detail" data-item="@detailId" aria-label="issue details">
-            <div class="hp-drawer-head">
-                <h2>@(detailShown?.Item.Reference ?? "issue details")</h2>
-                <a class="hp-linkbutton" href="@backHref" data-testid="planner-detail-close">close</a>
+        return @<div class="hp-issue" data-testid="planner-detail" data-item="@itemId" data-reference="@reference">
+            <PageTitle>hephaisto — @reference@(item is null ? null : $" {item.Title}")</PageTitle>
+            <p class="hp-issue-crumbs hp-muted">
+                <a href="" data-testid="planner-detail-close">today</a> <span class="hp-faint">/</span>
+                <a href="planner">planning</a> <span class="hp-faint">/</span>
+                <span class="mono">@reference</span>
+            </p>
+            <header class="hp-detail-header">
+                <h1 data-testid="issue-title">@(item?.Title ?? reference)</h1>
+                <div class="hp-badges">
+                    <span class="hp-kind kind-issue" data-testid="issue-kind"><span class="glyph">#</span> issue</span>
+                    <a class="mono" href="@githubUrl" target="_blank" rel="noopener noreferrer" data-testid="issue-github">@reference on GitHub</a>
+                    @if (item is { Open: false })
+                    {
+                        <span class="hp-chip" data-testid="issue-closed">closed</span>
+                    }
+                    @if (item?.Type is { Length: > 0 } type)
+                    {
+                        <span class="hp-chip">@type</span>
+                    }
+                </div>
+            </header>
+
+            <div class="hp-filters">
+                <span class="hp-filter-status">
+                    <ActorField Viewer="_viewer" @bind-Name="_actor" TestId="planner-actor" />
+                    <span class="hp-today-live hp-muted" title="The page follows the board, the agents, the reviewer and the deployments as they change.">
+                        live &middot; @(_snapshot.ReadAt is { } readAt ? $"board read {Display.TimeOnly(readAt)}" : _loading ? "reading the board…" : "no board")
+                    </span>
+                </span>
             </div>
-            @if (detailShown is null || card is null)
-            {
-                <p class="hp-empty" data-testid="planner-detail-gone">This item is not on the board.</p>
-            }
-            else
-            {
-                var item = detailShown.Item;
 
+            @if (_message is { } issueMessage)
+            {
+                <p class="@(issueMessage.Ok ? "hp-yes" : "hp-error")" data-testid="planner-message" data-ok="@(issueMessage.Ok ? "true" : "false")">
+                    <span class="glyph">@(issueMessage.Ok ? "+" : "!!")</span> @issueMessage.Text
+                </p>
+            }
+
+            @if (item is null)
+            {
+                <p class="hp-muted" data-testid="planner-detail-gone">
+                    @(_loading ? "Reading the board…" : "This issue is not on the board: below is what the agents, Hephaisto's reviewer and the deployments know of it.")
+                </p>
+            }
+
+            @if (card is not null && item is not null)
+            {
                 <div class="hp-drawer-actions" data-testid="planner-detail-stage" data-stage="@TodayStages.Slug(card.Stage)">
                     <span class="hp-tstate @WorkStates.Css(card.Up)" data-testid="today-state">@card.Word</span>
-                    <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(card.Up)</span> @WorkStates.Word(card.Up)</span>
+                    <span class="hp-turn" data-testid="issue-turn"><span class="glyph">@WorkStates.Glyph(card.Up)</span> @WorkStates.Word(card.Up)</span>
                     <span class="hp-muted">@card.Words@(card.Detail is { } why ? $": {why}" : null)</span>
                     @if (card.Since is { } since)
                     {
                         <span class="hp-faint">since <When At="since" Now="_now" /></span>
                     }
                 </div>
-                @if (item.Open)
+                @if (item.Open && itemId is { } openId)
                 {
                     <div class="hp-drawer-actions" data-testid="planner-detail-actions">
                         @if (card.Stage == TodayStage.CanBeDone)
                         {
-                            <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" @onclick="() => CloseAsync(detailId, false, thenNext: false)">mark done</button>
+                            <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
                         }
                         @if (Triage.Enabled && card.Stage is TodayStage.Open or TodayStage.PlanToReview)
                         {
@@ -1540,55 +1674,182 @@ else
                         {
                             @if (WithAgent(item))
                             {
-                                <button type="button" data-testid="planner-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(detailId, false)">take back from the agent</button>
+                                <button type="button" data-testid="planner-agent-stop" disabled="@RowLocked" title="take the label off: no new hand-offs to the agent" @onclick="() => AgentAsync(openId, false)">take back from the agent</button>
                             }
                             else
                             {
                                 <button type="button" class="@(card.Stage == TodayStage.PlanToReview ? "hp-submit" : null)" data-testid="planner-agent-start" disabled="@RowLocked"
                                         title="the runner on the developer machine starts a coding agent for it; to tell it something first, write it in the comment box below and press 'hand to an agent with this'"
-                                        @onclick="() => AgentAsync(detailId, true)">hand to an agent</button>
+                                        @onclick="() => AgentAsync(openId, true)">hand to an agent</button>
                             }
                         }
                         @if (detailEntry?.Active == true)
                         {
-                            <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(detailId, false)">stop working on it</button>
+                            <button type="button" data-testid="planner-active-stop" disabled="@RowLocked" @onclick="() => ActiveAsync(openId, false)">stop working on it</button>
                         }
                         else
                         {
-                            <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(detailId, true)">work on it</button>
+                            <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(openId, true)">work on it</button>
                         }
                     </div>
                 }
-                @if (TimelineOf(card, item) is { } timeline)
-                {
-                    <p><DeploymentTimelineLine Timeline="timeline" Now="_now" /></p>
-                }
-                <div class="hp-planner">
-                    <div>
-                        <PlannerItemCard @key="detailId" Entry="detailShown" Board="board" Open="@(detailEntry is not null)" ClosedHow="@closedHow"
-                                         Parent="@ParentOf(detailShown)" Deployments="DeploymentTracker.ForIssue(item.Reference)" Notes="Service.Notes(item)" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
+            }
+
+            @if (AgentsOn)
+            {
+                <section class="hp-section hp-issue-part" data-testid="issue-claude-code">
+                    <h2>Claude Code</h2>
+                    @if ((item is not null && WithAgent(item)) || agent?.Session is not null)
+                    {
+                        <p class="hp-muted" data-testid="planner-detail-agent">its coding agent: <PlannerAgentState Repository="@repository" Number="number" /></p>
+                    }
+                    <ClaudeCodeSession Identifier="@identifier" Title="@SessionTitles.Issue(repository, number, item?.Title)" Repository="@repository"
+                                       Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />
+                </section>
+            }
+
+            <div class="hp-planner hp-issue-grid">
+                <div>
+                    @if (detailShown is not null && board is not null)
+                    {
+                        <PlannerItemCard @key="itemId" Entry="detailShown" Board="board" Open="@(detailEntry is not null)" ClosedHow="@closedHow"
+                                         Parent="@ParentOf(detailShown)" Deployments="deployments" Notes="notes" Assignees="_snapshot.Assignees" BotLogin="@_snapshot.BotLogin" Now="_now"
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="true" OnToggleDescription="ToggleDescriptionAsync"
-                                         OnDay="day => DayAsync(detailId, day, thenNext: false)"
-                                         OnClose="notPlanned => CloseAsync(detailId, notPlanned, thenNext: false)"
-                                         OnField="choice => FieldAsync(detailId, choice.Field, choice.Option)"
-                                         OnAssign="choice => AssignAsync(detailId, choice.Login, choice.Assign)"
-                                         OnSchedule="when => PlanLaterAsync(detailId, when, thenNext: false)"
+                                         OnDay="day => DayAsync(itemId!, day, thenNext: false)"
+                                         OnClose="notPlanned => CloseAsync(itemId!, notPlanned, thenNext: false)"
+                                         OnField="choice => FieldAsync(itemId!, choice.Field, choice.Option)"
+                                         OnAssign="choice => AssignAsync(itemId!, choice.Login, choice.Assign)"
+                                         OnSchedule="when => PlanLaterAsync(itemId!, when, thenNext: false)"
                                          IssueLink="Service.DetailHrefFor" />
-                        @if (AgentsOn && WithAgent(item))
+                    }
+
+                    <section class="hp-section hp-issue-part" data-testid="issue-pulls">
+                        <h2>pull requests <span class="hp-count">@IssuePullCount(item, agent)</span></h2>
+                        @if (IssuePullCount(item, agent) == 0)
                         {
-                            <p class="hp-muted" data-testid="planner-detail-agent">with an agent: <PlannerAgentState Repository="@item.Repository" Number="item.Number" /></p>
+                            <p class="hp-muted" data-testid="issue-pulls-none">No pull request names it yet.</p>
                         }
-                        <PlannerCommentsPanel Repository="@item.Repository" Number="item.Number"
-                                              Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated"
-                                              ItemId="@item.ItemId" AgentsOn="AgentsOn" WithAgent="WithAgent(item)" />
-                    </div>
-                    <PlannerClaudePanel Repository="@item.Repository" Number="item.Number"
+                        else
+                        {
+                            <div class="hp-tlist">
+                                @foreach (var pr in IssuePulls(repository, item, agent))
+                                {
+                                    var row = pulls.FirstOrDefault(r => string.Equals(r.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase));
+                                    var w = row is null ? null : WorkStates.OfPull(row, deployments.FirstOrDefault(d => d.PullRequests.Any(p => string.Equals(p.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase))), max);
+                                    <article class="hp-trow" data-testid="issue-pull" data-reference="@pr.Reference" data-turn="@(w?.Turn.ToString().ToLowerInvariant())">
+                                        <div class="hp-trow-state">
+                                            @if (w is not null)
+                                            {
+                                                <span class="hp-tstate @WorkStates.Css(w.Turn)" data-testid="work-state">@w.State</span>
+                                                <span class="hp-turn"><span class="glyph">@WorkStates.Glyph(w.Turn)</span> @WorkStates.Word(w.Turn)</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="hp-state @Display.PullStateClass(pr.State)"><span class="glyph">@Display.PullStateGlyph(pr.State)</span> @Display.PullStateWord(pr.State)</span>
+                                            }
+                                        </div>
+                                        <div class="hp-trow-main">
+                                            @if (Display.HttpUrl(pr.Url) is { } prHref)
+                                            {
+                                                <a class="hp-trow-title" href="@prHref" target="_blank" rel="noopener noreferrer">@(row?.Title ?? pr.Reference)</a>
+                                            }
+                                            <span class="hp-trow-ref hp-planner-ids">
+                                                <span class="mono">@pr.Reference</span>
+                                                <span class="hp-kind kind-pull"><span class="glyph">&lt;&gt;</span> pull request</span>
+                                                @if (row is not null)
+                                                {
+                                                    <span class="hp-faint" data-testid="issue-pull-rounds">@row.Rounds of @max review rounds</span>
+                                                    @if (row.Last is { } last && Display.HttpUrl(last.Url) is { } reviewUrl)
+                                                    {
+                                                        <a href="@reviewUrl" target="_blank" rel="noopener noreferrer">last review: @Display.VerdictWord(last.Verdict)</a>
+                                                    }
+                                                }
+                                            </span>
+                                            @if (w?.Why is { } why)
+                                            {
+                                                <span class="hp-trow-detail hp-muted">@why</span>
+                                            }
+                                        </div>
+                                        <div class="hp-trow-since"><When At="pr.At" Now="_now" /></div>
+                                        <div class="hp-trow-act"></div>
+                                    </article>
+                                }
+                            </div>
+                        }
+                    </section>
+
+                    @if (deployments.Count > 0)
+                    {
+                        <section class="hp-section hp-issue-part" data-testid="issue-deployments">
+                            <h2>deployment</h2>
+                            @foreach (var d in deployments)
+                            {
+                                var dw = WorkStates.Deployment(d);
+                                <p data-testid="issue-deployment" data-state="@d.State">
+                                    <span class="hp-tstate @WorkStates.Css(dw.Turn)">@dw.State</span>
+                                    <span class="mono">@($"{d.Repository}@{d.Short}")</span>
+                                    <span class="hp-muted">@dw.Why</span>
+                                </p>
+                                <DeploymentTimelineLine Timeline="DeploymentTimeline.Of(d, notes, _now)" Now="_now" />
+                            }
+                        </section>
+                    }
+
+                    <PlannerCommentsPanel Repository="@repository" Number="number"
+                                          Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" Authenticated="_viewer.Authenticated"
+                                          ItemId="@itemId" AgentsOn="AgentsOn" WithAgent="@(item is not null && WithAgent(item))" />
+                </div>
+                <div>
+                    <section class="hp-section hp-issue-part" data-testid="issue-timeline">
+                        <h2>timeline <span class="hp-count">@timeline.Count</span></h2>
+                        @if (timeline.Count == 0)
+                        {
+                            <p class="hp-muted">Nothing is known of it yet: the board has not been read, or it is not on it.</p>
+                        }
+                        else
+                        {
+                            <ol class="hp-issue-timeline">
+                                @foreach (var e in timeline)
+                                {
+                                    <li data-testid="issue-event">
+                                        <span class="hp-issue-when"><When At="e.At" Now="_now" /></span>
+                                        <span class="hp-turn @WorkStates.Css(e.Who)"><span class="glyph">@WorkStates.Glyph(e.Who)</span></span>
+                                        @if (Display.HttpUrl(e.Url) is { } eventUrl)
+                                        {
+                                            <a href="@eventUrl" target="_blank" rel="noopener noreferrer">@e.What</a>
+                                        }
+                                        else
+                                        {
+                                            <span>@e.What</span>
+                                        }
+                                    </li>
+                                }
+                            </ol>
+                        }
+                    </section>
+                    <PlannerClaudePanel Repository="@repository" Number="number"
                                         Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />
                 </div>
-            }
-        </aside>;
+            </div>
+        </div>;
     }
+
+    /// <summary>Hephaisto's reviewer's rows of the issue's pull requests: the board's links, else the agent's own pull request.</summary>
+    private IReadOnlyList<Hephaisto.Agent.Reviews.PullRequestReviewRow> PullsOf(string repository, BoardItem? item, AgentIssueState? agent)
+    {
+        var wanted = IssuePulls(repository, item, agent).Select(p => p.Reference).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. Reviews.Snapshot.Rows.Where(r => wanted.Contains(r.Reference))];
+    }
+
+    /// <summary>The issue's pull requests: the board's links, else the one the runner says its agent opened.</summary>
+    private static IReadOnlyList<BoardPullRequest> IssuePulls(string repository, BoardItem? item, AgentIssueState? agent) =>
+        item is { PullRequests.Count: > 0 } ? item.PullRequests
+        : agent?.PullRequest is { } pr ? [new BoardPullRequest(repository, pr.Number, pr.Url,
+            pr.State switch { "merged" => BoardPullState.Merged, "closed" => BoardPullState.Closed, _ => BoardPullState.Open }, agent.SeenAt ?? DateTimeOffset.UtcNow)]
+        : [];
+
+    private static int IssuePullCount(BoardItem? item, AgentIssueState? agent) => IssuePulls(string.Empty, item, agent).Count;
 
     /// <summary>
     /// Closing an issue is the end of deciding about it, so the walk goes on - as it does after
@@ -1892,6 +2153,22 @@ else
 
     private static readonly TodaySection[] Sections = [TodaySection.NeedsYou, TodaySection.Running, TodaySection.Planned, TodaySection.Done];
 
+    /// <summary>What the today view shows (rc3): <c>?show=work</c> or <c>?show=incidents</c>; all when absent.</summary>
+    [SupplyParameterFromQuery(Name = "show")]
+    public string? Show { get; set; }
+
+    private string ShowName => Show?.ToLowerInvariant() is TodayBoard.ShowWork or TodayBoard.ShowIncidents ? Show.ToLowerInvariant() : TodayBoard.ShowAll;
+
+    private static readonly (string Show, string Word)[] ShowChoices = [(TodayBoard.ShowAll, "all"), (TodayBoard.ShowWork, "work"), (TodayBoard.ShowIncidents, "incidents")];
+
+    /// <summary>How many incident rows a part shows under its work before "show all".</summary>
+    private const int IncidentsShown = 3;
+
+    /// <summary>An issue's own page (rc3): <c>/issue/owner/repo/n</c>, this component too, so every click handler is shared.</summary>
+    private bool IsIssue => Nav.ToBaseRelativePath(Nav.Uri).StartsWith("issue/", StringComparison.OrdinalIgnoreCase) && IssueOwner is not null && IssueRepo is not null;
+
+    private string IssueRepository => $"{IssueOwner}/{IssueRepo}";
+
     /// <summary>The today view is this page at <c>/</c> (and <c>/today</c>); <c>/planner</c> is planning.</summary>
     private bool IsToday
     {
@@ -1911,8 +2188,8 @@ else
     {
         try
         {
-            var list = await Incidents.ListAsync(new IncidentListQuery { OpenOnly = true, Limit = 50 }, _cts?.Token ?? CancellationToken.None);
-            _incidents = [.. list.Where(i => !Over.Contains(i.State)).Select(i => new TodayIncident(i.Id, i.Title, i.State, i.OpenedAt, i.Workload, i.LastSignalAt))];
+            var list = await Incidents.ListAsync(new IncidentListQuery { OpenOnly = true, Limit = 200 }, _cts?.Token ?? CancellationToken.None);
+            _incidents = [.. list.Where(i => !Over.Contains(i.State)).Select(i => new TodayIncident(i.Id, i.Title, i.State, i.OpenedAt, i.Workload, i.LastSignalAt, i.AlertName))];
         }
         catch (OperationCanceledException)
         {
@@ -2016,7 +2293,7 @@ else
     };
 
     private RenderFragment TodayRowView(TodayRow row) =>
-        @<article class="hp-trow @(row.ItemId is not null && row.ItemId == Detail ? "is-open" : null) @(row.Section == TodaySection.Done ? "is-done" : null)" @key="row.Key"
+        @<article class="hp-trow @(row.Section == TodaySection.Done ? "is-done" : null)" @key="row.Key"
                   data-testid="today-row" data-key="@row.Key" data-section="@SectionSlug(row.Section)" data-kind="@row.Kind.ToString().ToLowerInvariant()"
                   data-turn="@row.Turn.ToString().ToLowerInvariant()" data-stage="@(row.Stage is { } st ? TodayStages.Slug(st) : null)"
                   data-item="@row.ItemId" data-reference="@row.Reference">
@@ -2029,9 +2306,13 @@ else
                 {
                     <a class="hp-trow-title" href="@PanelHref(itemId)" data-testid="today-title">@row.Title</a>
                 }
+                else if (row.Kind is TodayKind.Session or TodayKind.Queued && PlannerService.IssueHref(row.Reference) is { } issuePage)
+                {
+                    <a class="hp-trow-title" href="@issuePage" data-testid="today-title">@row.Title</a>
+                }
                 else if (row.Kind == TodayKind.Incident)
                 {
-                    <a class="hp-trow-title" href="@(row.IncidentId is { } incidentId ? $"incidents/{incidentId}" : "incidents")" data-testid="today-title">@row.Title</a>
+                    <a class="hp-trow-title" href="@IncidentHref(row)" data-testid="today-title">@row.Title</a>
                 }
                 else if (Display.HttpUrl(row.Link) is { } titleLink)
                 {
@@ -2043,7 +2324,7 @@ else
                 }
                 <span class="hp-trow-ref hp-planner-ids">
                     <span class="mono">@row.Reference</span>
-                    <span class="hp-chip">@KindWord(row.Kind)</span>
+                    <span class="hp-kind kind-@KindSlug(row.Kind)" data-testid="today-kind"><span class="glyph">@KindGlyph(row.Kind)</span> @KindWord(row.Kind)</span>
                     @if (row.CarriedOver)
                     {
                         <span class="hp-chip" data-testid="today-carried">from an earlier day</span>
@@ -2078,6 +2359,28 @@ else
             </div>
             <div class="hp-trow-act">@ActionView(row)</div>
         </article>;
+
+    /// <summary>An incident row's page: the incident's, or the incidents page narrowed as the row says.</summary>
+    private static string IncidentHref(TodayRow row) =>
+        row.IncidentId is { } id ? $"incidents/{id}" : row.Link is { } link && link.StartsWith("incidents", StringComparison.Ordinal) ? link : "incidents";
+
+    private static string KindSlug(TodayKind kind) => kind switch
+    {
+        TodayKind.PullRequest => "pull",
+        TodayKind.Session or TodayKind.Queued => "session",
+        TodayKind.Deployment => "deployment",
+        TodayKind.Incident => "incident",
+        _ => "issue",
+    };
+
+    private static string KindGlyph(TodayKind kind) => kind switch
+    {
+        TodayKind.PullRequest => "<>",
+        TodayKind.Session or TodayKind.Queued => ">",
+        TodayKind.Deployment => "^",
+        TodayKind.Incident => "!",
+        _ => "#",
+    };
 
     private static string KindWord(TodayKind kind) => kind switch
     {
@@ -2116,7 +2419,7 @@ else
                     <a class="hp-linkbutton hp-submit" href="@PanelHref(id)" data-testid="today-action" data-action="answer-agent">answer the agent</a>
                     break;
                 case TodayAction.OpenIncident:
-                    <a class="hp-linkbutton" href="@(row.IncidentId is { } incident ? $"incidents/{incident}" : "incidents")" data-testid="today-action" data-action="open-incident">@(row.IncidentId is null ? "open the list" : "open the incident")</a>
+                    <a class="hp-linkbutton" href="@IncidentHref(row)" data-testid="today-action" data-action="open-incident">@(row.IncidentId is not null ? "open the incident" : row.LinkText is { } listed ? $"open {listed}" : "open the list")</a>
                     break;
                 case TodayAction.Link when Display.HttpUrl(row.Link) is { } link:
                     <a class="hp-linkbutton" href="@link" target="_blank" rel="noopener" data-testid="today-action" data-action="link">open @(row.LinkText ?? "it")</a>
@@ -2138,14 +2441,11 @@ else
             }
         </text>;
 
-    /// <summary>The issue's panel over the page the person is on.</summary>
+    /// <summary>The item's issue page (rc3; the side panel before it).</summary>
     private string PanelHref(string itemId) =>
-        IsToday ? $"?detail={Uri.EscapeDataString(itemId)}"
-        : ViewName == ViewSearch ? SearchHref(itemId)
-        : $"planner?view={ViewName}&detail={Uri.EscapeDataString(itemId)}";
-
-    /// <summary>The page the panel closes to: the same view without it.</summary>
-    private string CloseHref => ViewName == ViewSearch ? SearchHref(null) : $"planner?view={ViewName}";
+        Service.BoardItem(itemId) is { } item ? PlannerService.IssueHref(item.Repository, item.Number)
+        : _seen.TryGetValue(itemId, out var seen) ? PlannerService.IssueHref(seen.Item.Repository, seen.Item.Number)
+        : "planner";
 
 
     /// <summary>

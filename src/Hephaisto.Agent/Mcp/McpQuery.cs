@@ -40,6 +40,12 @@ public sealed record McpIncidentFilter
 
     public DateTimeOffset? OpenedBefore { get; init; }
 
+    /// <summary>Only incidents whose newest signal is at or after this (v0.17.0-rc3: the incidents page's last-signal filter).</summary>
+    public DateTimeOffset? LastSignalAfter { get; init; }
+
+    /// <summary>Only incidents quiet since this: their newest signal is before it.</summary>
+    public DateTimeOffset? LastSignalBefore { get; init; }
+
     /// <summary>Applies every filter to a query over incidents.</summary>
     public IQueryable<Incident> Apply(IQueryable<Incident> incidents)
     {
@@ -109,6 +115,16 @@ public sealed record McpIncidentFilter
             incidents = incidents.Where(i => i.OpenedAt < before);
         }
 
+        if (LastSignalAfter is { } signalAfter)
+        {
+            incidents = incidents.Where(i => i.LastSignalAt >= signalAfter);
+        }
+
+        if (LastSignalBefore is { } signalBefore)
+        {
+            incidents = incidents.Where(i => i.LastSignalAt < signalBefore);
+        }
+
         return incidents;
     }
 
@@ -136,6 +152,8 @@ public sealed record McpIncidentFilter
         Add("acknowledged", Acknowledged);
         Add("openedAfter", OpenedAfter?.ToString("O", CultureInfo.InvariantCulture));
         Add("openedBefore", OpenedBefore?.ToString("O", CultureInfo.InvariantCulture));
+        Add("lastSignalAfter", LastSignalAfter?.ToString("O", CultureInfo.InvariantCulture));
+        Add("lastSignalBefore", LastSignalBefore?.ToString("O", CultureInfo.InvariantCulture));
 
         return parts.Count == 0 ? "every open incident" : string.Join(", ", parts);
     }

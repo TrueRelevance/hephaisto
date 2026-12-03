@@ -79,6 +79,8 @@ test.describe('the design language', () => {
     ['review', 'Weekly review'],
     // v0.17.0: the four tabs, the today page's bar and its rows in every turn, and a done row.
     ['today', 'Today page and tabs'],
+    // v0.17.0-rc3: the issue page's parts and "open in Claude Code".
+    ['issue-page', 'Issue page and open in Claude Code'],
   ] as const;
 
   /**

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Page, TestInfo, expect } from '@playwright/test';
+import { APIRequestContext, Page, TestInfo, expect } from '@playwright/test';
 
 /**
  * Navigate and wait until the Blazor circuit has started coming up.
@@ -142,4 +142,34 @@ export function knownRed(info: TestInfo) {
   if (entry) {
     info.fail(true, `KNOWN RED ${file} ${id} (${entry[2]}): ${entry.slice(3).join(' ')}`);
   }
+}
+
+/**
+ * Fires one Alertmanager alert at the console's webhook and waits for its incident (v0.17.0-rc3).
+ * `WEBHOOK_TOKEN` is sent when set: an install with secrets.webhookToken refuses an alert without it.
+ */
+export async function fireAlert(request: APIRequestContext, alertname: string, deployment: string, namespace = 'e2e-ui-incidents'): Promise<string> {
+  const token = process.env.WEBHOOK_TOKEN;
+  const res = await request.post('/webhooks/alertmanager', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    data: {
+      version: '4', status: 'firing', receiver: 'hephaisto',
+      alerts: [{
+        status: 'firing',
+        labels: { alertname, severity: 'warning', namespace, deployment },
+        annotations: { description: `${alertname} on ${deployment}, fired by the UI suite` },
+        startsAt: new Date().toISOString(), endsAt: '0001-01-01T00:00:00Z', fingerprint: `${alertname}-${deployment}`,
+      }],
+    },
+  });
+  expect(res.status(), 'the webhook takes the alert').toBeLessThan(300);
+
+  let id: string | undefined;
+  await expect.poll(async () => {
+    const list = await (await request.get(`/api/incidents?state=any&limit=50&alertname=${encodeURIComponent(alertname)}`)).json();
+    id = list.find((i: object) => JSON.stringify(i).includes(deployment))?.id;
+    return id;
+  }, { timeout: 30_000, message: `an incident for ${alertname} on ${deployment}` }).toBeTruthy();
+
+  return id!;
 }

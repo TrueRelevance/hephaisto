@@ -19,7 +19,8 @@ async function report(request: APIRequestContext) {
     data: {
       runner: RUNNER,
       sessions: [
-        s(1, 'running'),
+        // A human title after the identifier (v0.17.0-rc3): the same issue's session.
+        s(1, 'running', { title: 'acme/e2e-work#1 Fill the store by replaying' }),
         s(2, 'idle'),
         s(3, 'stopped', { note: 'the session was stopped by hand' }),
         s(4, 'running', { title: 'acme/e2e-work#4 analysis 0123456789abcdef0123456789abcdef' }),
@@ -67,6 +68,15 @@ test.describe('agents & pull requests', () => {
     const queued = page.locator('[data-testid="agent-row"][data-status="queued"]').filter({ hasText: 'acme/e2e-work#5' });
     await expect(queued).toHaveCount(1);
     await expect(queued.getByTestId('work-why')).toContainText('waits for a free slot');
+
+    // Every title leads to the issue's own page (rc3), on the board or not; so does a queued one.
+    await expect(rowOf('acme/e2e-work#1').getByTestId('work-title')).toHaveAttribute('href', 'issue/acme/e2e-work/1');
+    await expect(rowOf('acme/e2e-work#2').getByTestId('work-title')).toHaveAttribute('href', 'issue/acme/e2e-work/2');
+    await expect(queued.getByTestId('work-title')).toHaveAttribute('href', 'issue/acme/e2e-work/5');
+    await rowOf('acme/e2e-work#1').getByTestId('work-title').click();
+    await expect(page).toHaveURL(/\/issue\/acme\/e2e-work\/1$/);
+    await expect(page.getByTestId('planner-detail')).toHaveAttribute('data-reference', 'acme/e2e-work#1');
+    await open(page, '/agents');
 
     // The runner is listed with what it reported.
     await expect(page.locator('[data-testid="agents-runner"]').filter({ hasText: RUNNER })).toHaveCount(1);

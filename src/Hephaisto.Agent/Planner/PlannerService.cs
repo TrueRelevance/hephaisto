@@ -1323,11 +1323,22 @@ public sealed class PlannerService(
     }
 
     /// <summary>
-    /// The console's own page of an issue of the board - its detail in the today view - or null
+    /// The console's own page of an issue of the board - its issue page (v0.17.0-rc3) - or null
     /// for one the board does not hold. What an issue reference in rendered markdown links to.
     /// </summary>
     public string? DetailHrefFor(string repository, int number) =>
-        OnBoard(repository, number) is { } item ? $"./?detail={Uri.EscapeDataString(item.ItemId)}" : null;
+        OnBoard(repository, number) is { } item ? $"./{IssueHref(item.Repository, item.Number)}" : null;
+
+    /// <summary>
+    /// The issue page of any issue (v0.17.0-rc3), relative to the console's base: <c>issue/owner/repo/n</c>.
+    /// An issue that is not on the board has one too - its agent, pull requests and deployments.
+    /// </summary>
+    public static string IssueHref(string repository, int number) =>
+        $"issue/{string.Join('/', repository.Split('/', 2).Select(Uri.EscapeDataString))}/{number.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <summary>The issue page of <c>owner/repo#n</c>, or null for anything else.</summary>
+    public static string? IssueHref(string? reference) =>
+        Agents.SessionTitles.ParseIssue(reference) is { } issue ? IssueHref(issue.Repository, issue.Number) : null;
 
     /// <summary>An item of the kept board by its id, open or closed.</summary>
     /// <summary>The board's item for an issue, open or closed, or null.</summary>

@@ -95,14 +95,14 @@ public sealed class SafeMarkdownTests
     // --- issue references ----------------------------------------------------------------------
 
     private static string? Board(string repository, int number) =>
-        repository == "acme/api" && number == 431 ? "./?detail=PVTI_431" : null;
+        repository == "acme/api" && number == 431 ? "./issue/acme/api/431" : null;
 
     [Fact]
     public void A_reference_to_an_issue_is_a_link_to_the_console_when_it_knows_it_and_to_github_otherwise()
     {
         var html = SafeMarkdown.ToHtml("Steps: #431, acme/web#240 and #12.", "acme/api", Board);
 
-        html.Should().Contain("<a href=\"./?detail=PVTI_431\">#431</a>", "the console's own page, in the same tab");
+        html.Should().Contain("<a href=\"./issue/acme/api/431\">#431</a>", "the console's own page, in the same tab");
         html.Should().Contain("href=\"https://github.com/acme/web/issues/240\"").And.Contain(">acme/web#240</a>");
         html.Should().Contain("href=\"https://github.com/acme/api/issues/12\"");
         html.Split("<a ").Where(a => a.Contains("github.com")).Should().OnlyContain(a => a.Contains("target=\"_blank\"") && a.Contains("noopener"));
@@ -124,7 +124,7 @@ public sealed class SafeMarkdownTests
     {
         var html = SafeMarkdown.ToHtml("See https://github.com/acme/api/issues/431 and [the PR](https://github.com/acme/api/pull/500).", "acme/api", Board);
 
-        html.Should().Contain("<a href=\"./?detail=PVTI_431\">https://github.com/acme/api/issues/431</a>");
+        html.Should().Contain("<a href=\"./issue/acme/api/431\">https://github.com/acme/api/issues/431</a>");
         html.Should().Contain("href=\"https://github.com/acme/api/pull/500\"");
         SafeMarkdown.IssueOf("https://github.com/acme/api/pull/500#discussion").Should().Be(("acme/api", 500));
         SafeMarkdown.RepositoryOf("https://github.com/acme/api.git").Should().Be("acme/api");
