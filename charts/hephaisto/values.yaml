@@ -1017,6 +1017,8 @@ github:
     includeDrafts: false
     # e.g. renovate[bot]
     skipAuthors: []
+    # owner/repo entries an owner/* leaves out: neither listed nor reviewed.
+    skipRepositories: []
     # Off: a verdict of approve is posted as a comment, so the agent's account never counts
     # toward a branch protection's required approvals.
     approve: false

@@ -91,6 +91,8 @@ everything happening now.
   Microsoft.Extensions.* and Microsoft.Extensions.AI 11.0, OpenTelemetry 1.21, ASP.NET Core and
   EF Core 10.0.15, OpenAI 2.14. Still on .NET 10; the move to .NET 11 (#314, #315, #318) comes on
   its own.
+- **Pull request reviews** take `pullRequestReview.skipRepositories`: `owner/repo` entries an
+  `owner/*` leaves out. Their pull requests are neither listed on *agents & PRs* nor reviewed.
 
 ### Fixed
 - **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded

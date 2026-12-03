@@ -1687,6 +1687,13 @@
                 "minLength": 1
               }
             },
+            "skipRepositories": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$"
+              }
+            },
             "approve": {
               "type": "boolean",
               "description": "Post a verdict of approve as an approval. Off: as a comment, so the agent never counts toward required approvals."

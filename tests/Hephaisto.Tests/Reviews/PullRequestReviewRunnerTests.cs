@@ -432,6 +432,28 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_skipped_repository_is_neither_listed_nor_reviewed()
+    {
+        var (runner, gh, launcher) = Build(o =>
+        {
+            o.Repositories.Clear();
+            o.Repositories.AddRange(["acme/*", "other/site", "other/tool"]);
+            o.SkipRepositories.AddRange(["Acme/Web", "other/site"]);
+        });
+        gh.Found.Add(new GitHubFoundPullRequest(Repo, Pr(12, Head1)));
+        gh.Found.Add(new GitHubFoundPullRequest("acme/web", Pr(7, Head2)));
+        gh.FinishedFound = [new GitHubFoundPullRequest("acme/web", Pr(5, Head1) with { ClosedAt = new DateTimeOffset(2025, 12, 30, 0, 0, 0, TimeSpan.Zero) })];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        gh.Listed.Should().Equal(["other/tool"], "a skipped repository is not even listed");
+        launcher.Requests.Should().ContainSingle().Which.Repository.Repository.Should().Be(Repo);
+        runner.Snapshot.Rows.Should().NotContain(r => r.Repository == "acme/web", "neither its open nor its finished pull requests are shown");
+        new GitHubPullRequestReviewOptions { Enabled = true, Repositories = ["acme/*"], SkipRepositories = ["acme"] }.Problems()
+            .Should().Contain(p => p.Contains("SkipRepositories entry 'acme'", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_failed_search_keeps_the_rows_it_had()
     {
         var (runner, gh, _) = Build(o =>

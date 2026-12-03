@@ -294,7 +294,7 @@ public sealed class PullRequestReviewRunner(
         // repositories - a list per repository would be a request per repository on every pass.
         foreach (var owner in o.WholeOwners())
         {
-            bool Owned(string repository) => repository.StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase);
+            bool Owned(string repository) => repository.StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase) && !o.Skips(repository);
 
             var found = await client.SearchOpenPullRequestsAsync(owner, ct).ConfigureAwait(false);
 

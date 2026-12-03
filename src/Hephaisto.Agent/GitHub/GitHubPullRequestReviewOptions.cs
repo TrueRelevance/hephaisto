@@ -69,6 +69,12 @@ public sealed partial class GitHubPullRequestReviewOptions
     public List<string> SkipAuthors { get; set; } = [];
 
     /// <summary>
+    /// <c>owner/repo</c> entries an <c>owner/*</c> leaves out: their pull requests are neither
+    /// listed nor reviewed, e.g. a repository whose pull requests are people's work only.
+    /// </summary>
+    public List<string> SkipRepositories { get; set; } = [];
+
+    /// <summary>
     /// Whether a verdict of approve is posted as an approval. Off: it is posted as a comment, so
     /// the agent's account never counts toward a branch protection's required approvals.
     /// </summary>
@@ -94,6 +100,11 @@ public sealed partial class GitHubPullRequestReviewOptions
         foreach (var repository in Repositories.Where(r => !RepositoryName().IsMatch(r) && WholeOwner(r) is null))
         {
             problems.Add($"GitHub:PullRequestReview:Repositories entry '{repository}' is not owner/repo or owner/*.");
+        }
+
+        foreach (var repository in SkipRepositories.Where(r => !RepositoryName().IsMatch(r)))
+        {
+            problems.Add($"GitHub:PullRequestReview:SkipRepositories entry '{repository}' is not owner/repo.");
         }
 
         if (QuietFor < TimeSpan.Zero)
@@ -152,13 +163,17 @@ public sealed partial class GitHubPullRequestReviewOptions
     public IReadOnlyList<string> WholeOwners() =>
         [.. Repositories.Select(WholeOwner).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>The <c>owner/repo</c> entries an <c>owner/*</c> does not cover.</summary>
+    /// <summary>Whether <paramref name="repository"/> is in <see cref="SkipRepositories"/>.</summary>
+    public bool Skips(string repository) =>
+        SkipRepositories.Contains(repository, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The <c>owner/repo</c> entries an <c>owner/*</c> does not cover, less the skipped ones.</summary>
     public IReadOnlyList<string> SingleRepositories()
     {
         var owners = WholeOwners();
 
         return [.. Repositories
-            .Where(r => WholeOwner(r) is null && !owners.Contains(r.Split('/')[0], StringComparer.OrdinalIgnoreCase))
+            .Where(r => WholeOwner(r) is null && !owners.Contains(r.Split('/')[0], StringComparer.OrdinalIgnoreCase) && !Skips(r))
             .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 

@@ -261,6 +261,7 @@ github:
     readyLabel: ready-for-review
     includeDrafts: false
     skipAuthors: ["renovate[bot]"]
+    skipRepositories: ["acme/website"]
     approve: false
     cloneBaseUrl: https://github.com
   botLogin: hephaisto-bot

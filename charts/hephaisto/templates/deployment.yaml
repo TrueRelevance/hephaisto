@@ -951,6 +951,10 @@ spec:
             - name: GitHub__PullRequestReview__SkipAuthors__{{ $i }}
               value: {{ $a | quote }}
             {{- end }}
+            {{- range $i, $r := .skipRepositories }}
+            - name: GitHub__PullRequestReview__SkipRepositories__{{ $i }}
+              value: {{ $r | quote }}
+            {{- end }}
             - name: GitHub__PullRequestReview__Approve
               value: {{ .approve | default false | quote }}
             - name: GitHub__PullRequestReview__CloneBaseUrl
