@@ -11,7 +11,12 @@ Every `intervalSeconds` it
    `github.deployments`, an issue whose merge is in production and is to be checked (`check: true`,
    open or closed): a session started for one is told to check it read only, not to implement;
 2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto-agents` for each issue
-   that has none, in the repository's checkout - one agent per repository at a time;
+   that has none, in the repository's checkout - one agent per repository at a time. With a
+   Hephaisto of v0.17.0-rc3 or later (`humanTitles: true` in the work) the title is the identifier,
+   a space and the issue's first words (`TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild`,
+   six words or 40 characters at most), and a session still titled by the identifier alone is
+   renamed once per start. Sessions are matched by the identifier followed by the end or a space,
+   never by the whole title, so bare titles and renamed issues keep their session;
 3. hands each session the messages sent to its agent from the planner (comments of Hephaisto's
    account with the agent-message marker) that it has not handed on yet - once, when the agent's
    turn is over, or in the first message of a session it starts;
@@ -22,7 +27,15 @@ Every `intervalSeconds` it
    in the workload's checkout or `checkoutRoot`; hands its answer file on
    (`POST /api/runner/investigation`) and archives it, and archives a session Hephaisto no longer
    waits for;
-6. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents`.
+6. opens the empty sessions the owner asked for with **open in Claude Code** on an issue's or an
+   incident's page (v0.17.0-rc3, `open` in the work): in group `ownerGroup`
+   (`hephaisto-owner`), titled `owner/repo#n <words>` or `incident <id8> <words>`, in the issue's
+   checkout or `checkoutRoot`, with no prompt and no message. A live one for the identifier is
+   left as it is; an archived or stopped one is brought back rather than doubled. The owner's group
+   is not the agents': it counts toward no one-per-repository limit, gets no message or check, and
+   is never archived by the runner;
+7. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
+   owner's group as `owned`.
 
 An investigation session calls the investigation's own tools through the runner:
 
@@ -54,6 +67,7 @@ runner/start.sh                            # in tmux, for good
 | `hephaistoUrl` | the console's address |
 | `runner` | the name `/agents` shows; the host name by default |
 | `group` | the agent-deck group its sessions live in; only those are its own |
+| `ownerGroup` | the agent-deck group of the owner's empty sessions (default `hephaisto-owner`); the runner opens and reports them and does nothing else with them |
 | `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
 | `sharedRepositories` | repositories whose issues are worked on elsewhere - a planning repository (default `["TrueRelevance/planning"]`): their agents are not held to one per repository (rc7) |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |

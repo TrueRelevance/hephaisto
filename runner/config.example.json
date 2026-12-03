@@ -2,6 +2,7 @@
   "hephaistoUrl": "https://hephaisto.example.com",
   "runner": "macstudio",
   "group": "hephaisto-agents",
+  "ownerGroup": "hephaisto-owner",
   "checkoutRoot": "~/dev",
   "checkouts": {
     "acme/hephaisto": "~/hephaisto"

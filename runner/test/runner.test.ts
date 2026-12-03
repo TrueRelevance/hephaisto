@@ -20,7 +20,15 @@ import {
   parseInvestigationTitle,
   readInvestigationAnswer,
   decideStarts,
+  decideOpens,
   finishedSessions,
+  isDown,
+  ownedReports,
+  renames,
+  sessionKey,
+  shortTitle,
+  withHumanTitle,
+  type OpenAsk,
   sessionIssue,
   sessionsToRevive,
   findPullRequest,
@@ -46,10 +54,46 @@ const pr = (number: number, state: string, body: string, createdAt = '2026-12-01
 const item = (repository: string, number: number, auto = false): WorkItem => ({ itemId: `I${number}`, repository, number, title: 't', url: `https://github.com/${repository}/issues/${number}`, body: null, auto });
 const session = (title: string, status: string, archived = false): DeckSession => ({ id: title, title, path: '/x', group: 'hephaisto-agents', status, archived });
 
-test('a session of an issue is titled owner/repo#n', () => {
+test('a session of an issue is titled owner/repo#n, and a human title may follow after a space (rc3)', () => {
   assert.deepEqual(parseTitle('TrueRelevance/hephaisto-agent-sandbox#3'), { repository: 'TrueRelevance/hephaisto-agent-sandbox', number: 3 });
+  assert.deepEqual(parseTitle('TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild'), { repository: 'TrueRelevance/CaitCsvExporter', number: 58 });
   assert.equal(parseTitle('Hephaisto'), null);
   assert.equal(parseTitle('acme/api#0'), null);
+  assert.equal(parseTitle('acme/api#58x'), null, 'the number ends at a space or the end');
+  assert.equal(parseTitle(`acme/api#58 analysis ${'a'.repeat(32)} OOM`), null, 'an analysis is never the issue\'s session');
+});
+
+// The same table is SessionTitlesTests' in tests/Hephaisto.Tests/Agents: Hephaisto and the runner cut alike.
+const SHORT: [string | null, string][] = [
+  ['OOM in scratch rebuild', 'OOM in scratch rebuild'],
+  ['[Bug] CSV exporter: OOM in the scratch rebuild of the 12 segments', 'Bug CSV exporter: OOM in the'],
+  ['Ein sehr langer Titel mit Umlauten äöü und "Zitaten"', 'Ein sehr langer Titel mit Umlauten'],
+  ['Supercalifragilisticexpialidocious-and-even-longer-word-here ok', 'Supercalifragilisticexpialidocious-and-e'],
+  ["don't page for #187 - it's noise", "don't page for #187 - it's"],
+  ['Tabs\tand\nnew lines', 'Tabs and new lines'],
+  ['  ---  ', ''],
+  ['', ''],
+  [null, ''],
+];
+
+test('a short human title is the first words that fit in 40 characters, six at most, without quotes or control characters', () => {
+  for (const [title, short] of SHORT) assert.equal(shortTitle(title), short, JSON.stringify(title));
+  for (const [title] of SHORT) assert.ok(shortTitle(title).length <= 40);
+  assert.equal(withHumanTitle('TrueRelevance/CaitCsvExporter#58', 'OOM in scratch rebuild'), 'TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild');
+  assert.equal(withHumanTitle('acme/api#3', '!!'), 'acme/api#3', 'nothing readable: the identifier alone');
+});
+
+test('a session is known by its identifier, never by its whole title (rc3)', () => {
+  assert.equal(sessionKey('TrueRelevance/CaitCsvExporter#58'), 'truerelevance/caitcsvexporter#58');
+  assert.equal(sessionKey('TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild'), 'truerelevance/caitcsvexporter#58');
+  assert.equal(sessionKey('TrueRelevance/CaitCsvExporter#58 renamed since'), 'truerelevance/caitcsvexporter#58', 'a renamed issue keeps its session');
+  assert.notEqual(sessionKey('acme/api#5 x'), sessionKey('acme/api#58 x'));
+  const a = 'a'.repeat(32);
+  assert.equal(sessionKey(`acme/api#4 analysis ${a}`), `acme/api#4 analysis ${a}`);
+  assert.equal(sessionKey(`acme/api#4 analysis ${a} Why the lag`), `acme/api#4 analysis ${a}`);
+  assert.equal(sessionKey('incident 0A1B2C3D KubePodCrashLooping api'), 'incident 0a1b2c3d');
+  assert.equal(sessionKey(`shop/api investigation ${a}`), `shop/api investigation ${a}`);
+  assert.equal(sessionKey('Hephaisto'), 'hephaisto');
 });
 
 test('the pull request is the one whose description closes the issue, an open one before a merged one', () => {
@@ -101,6 +145,41 @@ test('one agent per repository, none for an issue that has a session, none witho
   );
   assert.equal(decideStarts([item('acme/web', 7)], [session('acme/web#5', 'stopped')], (r) => paths[r] ?? null)[0]!.skip, null, 'a stopped session frees its repository');
   assert.equal(decideStarts([item('acme/web', 5)], [session('acme/web#5', 'stopped', true)], () => '/x').length, 0, 'an archived session was a person\'s decision');
+  assert.equal(decideStarts([item('acme/web', 5)], [session('acme/web#5 Fix the export', 'running')], () => '/x').length, 0, 'a session with a human title is the issue\'s (rc3)');
+  assert.equal(decideStarts([item('acme/web', 7)], [session('acme/web#5 Fix the export', 'running')], () => '/x')[0]!.skip?.startsWith('an agent already'), true, 'and holds its repository');
+});
+
+test('a live session still titled by its bare identifier gets its human title once; archived ones and analyses are left (rc3)', () => {
+  const work = [{ ...item('acme/api', 3), title: 'OOM in scratch rebuild' }, { ...item('acme/api', 4), title: '!!' }];
+  const r = renames([session('acme/api#3', 'waiting'), session('acme/api#4', 'running'), session('acme/api#3 OOM in scratch rebuild', 'running'), session('acme/api#9', 'running'), session('acme/web#3', 'stopped', true)], work);
+  assert.deepEqual(r.map((x) => [x.session.title, x.title]), [['acme/api#3', 'acme/api#3 OOM in scratch rebuild']], 'not #4 (nothing readable), not a titled one, not #9 (no title known), not an archived one');
+});
+
+const open = (identifier: string, title: string, repository: string | null = 'acme/api'): OpenAsk => ({ identifier, title, repository, requestedBy: 'flo', askedAt: '2026-12-03T10:00:00Z' });
+const owned = (title: string, status: string, archived = false, at = '2026-12-02T10:00:00Z'): DeckSession => ({ id: `${title}@${at}`, title, path: '/dev/api', group: 'hephaisto-owner', status, archived, created_at: at, last_activity_at: at });
+
+test('an empty session is opened for the owner once: in the checkout, else the workspace root, and an old one comes back instead of a second (rc3)', () => {
+  const paths: Record<string, string> = { 'acme/api': '/dev/api' };
+  const pathOf = (r: string) => paths[r] ?? null;
+  const asks = [open('acme/api#3', 'acme/api#3 OOM in scratch rebuild'), open('acme/none#4', 'acme/none#4 x', 'acme/none'), open('incident 0a1b2c3d', 'incident 0a1b2c3d KubePodCrashLooping', null)];
+  assert.deepEqual(decideOpens(asks, [], pathOf, '/dev').map((d) => [d.ask.identifier, d.action, d.path]), [
+    ['acme/api#3', 'launch', '/dev/api'],
+    ['acme/none#4', 'launch', '/dev'],
+    ['incident 0a1b2c3d', 'launch', '/dev'],
+  ]);
+  assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#3 an older title', 'idle')], pathOf, '/dev'), [], 'one lives: nothing is made');
+  assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#3', 'waiting')], pathOf, '/dev'), [], 'a bare title is the same session');
+  assert.deepEqual(
+    decideOpens([asks[0]!], [owned('acme/api#3 x', 'stopped', true, '2026-12-01T00:00:00Z'), owned('acme/api#3 y', 'stopped', true, '2026-12-02T00:00:00Z')], pathOf, '/dev').map((d) => [d.action, d.session?.title]),
+    [['unarchive', 'acme/api#3 y']],
+    'the newest archived one',
+  );
+  assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#3 x', 'error')], pathOf, '/dev').map((d) => d.action), ['start']);
+  assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#33 x', 'idle')], pathOf, '/dev').map((d) => d.action), ['launch'], '#33 is not #3');
+  assert.ok(isDown('stopped') && isDown('error') && !isDown('waiting'));
+  assert.deepEqual(ownedReports([owned('acme/api#3 x', 'idle')]), [
+    { id: 'acme/api#3 x@2026-12-02T10:00:00Z', title: 'acme/api#3 x', status: 'idle', path: '/dev/api', archived: false, createdAt: '2026-12-02T10:00:00Z', lastActivityAt: '2026-12-02T10:00:00Z' },
+  ]);
 });
 
 test('the prompts name the issue as Part of, the reviewer and what not to do', () => {
@@ -177,6 +256,7 @@ test('an analysis session title names the issue and the attempt; an issue sessio
   assert.equal(parseAnalysisTitle('acme/api#12'), null);
   assert.equal(parseAnalysisTitle('acme/api#12 analysis nothex'), null);
   assert.equal(parseTitle(`acme/api#12 analysis ${attemptKey(ATTEMPT)}`), null, 'so it is never followed for pull requests, nor counted as the repository\'s agent');
+  assert.deepEqual(parseAnalysisTitle(`acme/api#12 analysis ${attemptKey(ATTEMPT)} Why the lag`), { repository: 'acme/api', number: 12, attempt: attemptKey(ATTEMPT) }, 'a human title after it (rc3)');
 });
 
 test('an analysis starts beside a busy repository, once per attempt, and only with a checkout', () => {
@@ -187,6 +267,9 @@ test('an analysis starts beside a busy repository, once per attempt, and only wi
     ['issue', 'an agent already'],
   ]);
   assert.equal(decideStarts([ask('acme/api', 7)], [session(`acme/api#7 analysis ${attemptKey(ATTEMPT)}`, 'stopped', true)], () => '/x').length, 0, 'the attempt has its session');
+  const titled = ask('acme/api', 7);
+  titled.analyse = { ...titled.analyse!, title: `acme/api#7 analysis ${attemptKey(ATTEMPT)} Why the lag` };
+  assert.equal(decideStarts([titled], [session(`acme/api#7 analysis ${attemptKey(ATTEMPT)}`, 'running')], () => '/x').length, 0, 'by the identifier, the human title aside');
   assert.match(decideStarts([ask('acme/none', 7)], [], () => null)[0]!.skip!, /no checkout of acme\/none/);
 });
 
@@ -243,6 +326,7 @@ test('an archived or stopped session comes back for a deployment check, or for m
   assert.deepEqual(sessionsToRevive([item('acme/api', 3)], [archived], (r) => r === 'acme/api#3').map((s) => s.id), ['old'], 'a message from the planner waits');
   assert.deepEqual(sessionsToRevive([check], [archived, session('acme/api#3', 'waiting')], () => true), [], 'a live session takes it as it is');
   assert.deepEqual(sessionsToRevive([check], [], () => true), [], 'no session at all: decideStarts starts one');
+  assert.deepEqual(sessionsToRevive([check], [{ ...archived, title: 'acme/api#3 OOM in scratch rebuild' }], () => false).map((s) => s.id), ['old'], 'found by its identifier (rc3)');
 });
 
 // --- Investigating incidents on this machine (v0.17.0)

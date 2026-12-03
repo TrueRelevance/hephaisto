@@ -36,6 +36,12 @@ export interface Config {
   runner: string;
   /** The agent-deck group the runner's sessions live in; only these are its own. */
   group: string;
+  /**
+   * The agent-deck group of the owner's own sessions (rc3): the empty ones "open in Claude Code"
+   * asks for. A group of their own, so none of the agents' rules reaches them - one agent per
+   * repository, messages, checks, archiving - by construction, not by a rule that could slip.
+   */
+  ownerGroup: string;
   /** owner/repo -> local checkout. */
   checkouts: Record<string, string>;
   /** Where a repository without an entry is looked for: <root>/<repo name>. */
@@ -139,6 +145,22 @@ export interface InvestigationAnswer {
   ref?: string;
 }
 
+/**
+ * An ask for an empty Claude Code session (rc3, AgentOpenAsk in src/Hephaisto.Agent/Agents/AgentBoard.cs):
+ * the owner pressed "open in Claude Code" on an issue or an incident. The runner makes sure a
+ * session titled `title` lives in the owner's group, and sends it nothing.
+ */
+export interface OpenAsk {
+  /** `owner/repo#n` or `incident <8 hex>`: what a session's title starts with. */
+  identifier: string;
+  /** The identifier, a space, and a short human title. */
+  title: string;
+  /** owner/repo whose checkout the session starts in; null: the workspace root. */
+  repository: string | null;
+  requestedBy: string;
+  askedAt: string;
+}
+
 export interface Work {
   enabled: boolean;
   reviewer: string | null;
@@ -149,6 +171,13 @@ export interface Work {
   finished?: string[] | null;
   /** Incidents Hephaisto investigates on this machine first (v0.17.0). */
   investigations?: InvestigationAsk[] | null;
+  /**
+   * Hephaisto finds sessions by their identifier, so a title may carry a human title after it
+   * (rc3). An older Hephaisto matches whole titles: then the runner titles as it always did.
+   */
+  humanTitles?: boolean;
+  /** Empty sessions the owner asked for (rc3). */
+  open?: OpenAsk[] | null;
 }
 
 /** An issue for an agent the runner did not start one for, and why (rc7): shown on the planner's card. */
@@ -166,6 +195,18 @@ export interface DeckSession {
   status: string;
   archived?: boolean;
   last_activity_at?: string;
+  created_at?: string;
+}
+
+/** A session of the owner's group, as Hephaisto shows it beside its issue or incident (rc3). */
+export interface OwnedReport {
+  id: string;
+  title: string;
+  status: string;
+  path: string | null;
+  archived: boolean;
+  createdAt: string | null;
+  lastActivityAt: string | null;
 }
 
 export interface PullRequest {
@@ -249,16 +290,72 @@ export const INVESTIGATION_DIR = join(CONFIG_DIR, 'investigation');
 // ---------------------------------------------------------------------------------------------
 // Pure: the tests are tables (runner/test/runner.test.ts)
 
-/** `owner/repo#12` -> its parts; anything else is not a session of an issue. */
+/**
+ * `owner/repo#12`, or `owner/repo#12 <a short human title>` (rc3) -> its parts; anything else -
+ * an analysis of the issue too - is not a session of an issue. The identifier is what counts:
+ * `<repo>#<n>` followed by the end or a space, so a bare title of before rc3 is still the issue's,
+ * and a renamed issue keeps its session.
+ */
 export function parseTitle(title: string): { repository: string; number: number } | null {
-  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*)$/.exec(title.trim());
-  return m ? { repository: m[1]!, number: Number(m[2]) } : null;
+  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*)(?: .*)?$/.exec(title.trim());
+  return m && !parseAnalysisTitle(title) ? { repository: m[1]!, number: Number(m[2]) } : null;
 }
 
-/** `owner/repo#12 analysis <32 hex>` -> its parts: the session of an ask for Claude's analysis. */
+/** `owner/repo#12 analysis <32 hex>`, and a human title after it (rc3) -> its parts: the session of an ask for Claude's analysis. */
 export function parseAnalysisTitle(title: string): { repository: string; number: number; attempt: string } | null {
-  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) analysis ([0-9a-f]{32})$/.exec(title.trim());
+  const m = /^([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) analysis ([0-9a-f]{32})(?: .*)?$/.exec(title.trim());
   return m ? { repository: m[1]!, number: Number(m[2]), attempt: m[3]! } : null;
+}
+
+/** At most this many characters and words of an issue's title follow a session's identifier (rc3). */
+export const SHORT_TITLE_CHARS = 40;
+export const SHORT_TITLE_WORDS = 6;
+
+/**
+ * The few words of a title a person reads in agent-deck's list (rc3): letters, digits and a little
+ * punctuation, the first six words that fit in 40 characters. SessionTitles.Short in
+ * src/Hephaisto.Agent/Agents/SessionTitles.cs is the same rule; both tests hold the same table.
+ */
+export function shortTitle(title: string | null | undefined): string {
+  const cleaned = (title ?? '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N} \-_.,:()/+&'#]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let out = '';
+  for (const word of cleaned.split(' ').filter(Boolean).slice(0, SHORT_TITLE_WORDS)) {
+    const next = out ? `${out} ${word}` : word;
+    if (next.length > SHORT_TITLE_CHARS) {
+      if (!out) out = word.slice(0, SHORT_TITLE_CHARS);
+      break;
+    }
+    out = next;
+  }
+  return out.replace(/^[\s\-_.,:)/+&'#]+/u, '').replace(/[\s\-_.,:(/+&'#]+$/u, '');
+}
+
+/** A session's title: its identifier, a space, and the short human title - or the identifier alone. */
+export function withHumanTitle(identifier: string, title: string | null | undefined): string {
+  const short = shortTitle(title);
+  return short ? `${identifier} ${short}` : identifier;
+}
+
+/**
+ * What a session is known by, in lower case (rc3): `owner/repo#n` for an issue's, `owner/repo#n
+ * analysis <attempt>` for an analysis, `incident <8 hex>` for the owner's session of an incident,
+ * an investigation's whole title, else the whole title. Everything that finds a session compares
+ * this - never the whole title, which carries a human title that may change.
+ */
+export function sessionKey(title: string): string {
+  const t = title.trim();
+  const analysis = parseAnalysisTitle(t);
+  if (analysis) return `${analysis.repository}#${analysis.number} analysis ${analysis.attempt}`.toLowerCase();
+  if (parseInvestigationTitle(t)) return t.toLowerCase();
+  const issue = parseTitle(t);
+  if (issue) return `${issue.repository}#${issue.number}`.toLowerCase();
+  const incident = /^incident ([0-9a-f]{8})(?: .*)?$/i.exec(t);
+  if (incident) return `incident ${incident[1]!.toLowerCase()}`;
+  return t.toLowerCase();
 }
 
 /** An attempt id as Hephaisto sends it (with dashes) in the form a session title holds it. */
@@ -441,11 +538,12 @@ export interface StartDecision {
  */
 export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null, shared: string[] = []): StartDecision[] {
   const unlimited = new Set(shared.map((r) => r.toLowerCase()));
-  const has = new Set(sessions.map((s) => s.title.trim().toLowerCase()));
+  // By identifier (rc3): a session titled before rc3, or before its issue was renamed, still counts.
+  const has = new Set(sessions.map((s) => sessionKey(s.title)));
   const out: StartDecision[] = [];
   // An analysis reads and answers: it needs a checkout, and never waits for the repository's agent.
   for (const item of work.filter((w) => w.analyse)) {
-    if (has.has(item.analyse!.title.toLowerCase())) continue;
+    if (has.has(sessionKey(item.analyse!.title))) continue;
     const path = pathOf(item.repository);
     out.push({ item, path, skip: path ? null : `no checkout of ${item.repository} on this machine, so Claude's analysis goes to the coder Job` });
   }
@@ -490,12 +588,71 @@ export function sessionsToRevive(work: WorkItem[], sessions: DeckSession[], wait
   const out: DeckSession[] = [];
   for (const item of work.filter((w) => !w.analyse)) {
     const title = `${item.repository}#${item.number}`.toLowerCase();
-    const mine = sessions.filter((s) => s.title.trim().toLowerCase() === title);
+    const mine = sessions.filter((s) => sessionKey(s.title) === title);
     if (mine.length === 0 || mine.some((s) => !s.archived && s.status !== 'stopped')) continue;
     if (!item.check && !waiting(title)) continue;
     out.push([...mine].sort((a, b) => (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? ''))[0]!);
   }
   return out;
+}
+
+/**
+ * The sessions to give their human title once (rc3): live sessions of an issue that is work now,
+ * still titled by the bare identifier. Archived ones are left as they are.
+ */
+export function renames(sessions: DeckSession[], work: WorkItem[]): { session: DeckSession; title: string }[] {
+  const titles = new Map(work.filter((w) => !w.analyse).map((w) => [`${w.repository}#${w.number}`.toLowerCase(), w.title] as const));
+  const out: { session: DeckSession; title: string }[] = [];
+  for (const s of sessions) {
+    const bare = s.title.trim();
+    if (s.archived || !parseTitle(bare) || bare.includes(' ')) continue;
+    const title = withHumanTitle(bare, titles.get(sessionKey(bare)));
+    if (title !== bare) out.push({ session: s, title });
+  }
+  return out;
+}
+
+/** What the runner does for an ask of the owner's (rc3): create the session, or bring an archived or stopped one back. */
+export interface OpenDecision {
+  ask: OpenAsk;
+  action: 'launch' | 'unarchive' | 'start';
+  session: DeckSession | null;
+  path: string;
+}
+
+/**
+ * The owner's asks for an empty Claude Code session (rc3), against the sessions of the owner's
+ * group: none when one lives already - a second one is never made; the newest archived or stopped
+ * one is brought back; else a new one in the repository's checkout, or the workspace root.
+ */
+export function decideOpens(asks: OpenAsk[], owned: DeckSession[], pathOf: (repository: string) => string | null, workspace: string): OpenDecision[] {
+  const out: OpenDecision[] = [];
+  for (const ask of asks) {
+    const key = ask.identifier.trim().toLowerCase();
+    const mine = owned.filter((s) => sessionKey(s.title) === key).sort((a, b) => (b.last_activity_at ?? b.created_at ?? '').localeCompare(a.last_activity_at ?? a.created_at ?? ''));
+    const path = (ask.repository ? pathOf(ask.repository) : null) ?? workspace;
+    if (mine.some((s) => !s.archived && !isDown(s.status))) continue;
+    const newest = mine[0];
+    if (!newest) out.push({ ask, action: 'launch', session: null, path });
+    else out.push({ ask, action: newest.archived ? 'unarchive' : 'start', session: newest, path: newest.path || path });
+  }
+  return out;
+}
+
+/** A session that runs nothing: stopped, or ended in an error. */
+export const isDown = (status: string): boolean => status === 'stopped' || status === 'error';
+
+/** The owner's sessions as Hephaisto shows them. */
+export function ownedReports(owned: DeckSession[]): OwnedReport[] {
+  return owned.map((s) => ({
+    id: s.id,
+    title: s.title,
+    status: s.status,
+    path: s.path || null,
+    archived: !!s.archived,
+    createdAt: s.created_at ?? null,
+    lastActivityAt: s.last_activity_at ?? null,
+  }));
 }
 
 /** What a new agent is told. The issue's own text it reads from GitHub itself. */
@@ -674,6 +831,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     hephaistoUrl: process.env.HEPHAISTO_URL ?? raw.hephaistoUrl ?? '',
     runner: raw.runner ?? hostname(),
     group: raw.group ?? 'hephaisto-agents',
+    ownerGroup: raw.ownerGroup ?? 'hephaisto-owner',
     checkouts: raw.checkouts ?? {},
     checkoutRoot: raw.checkoutRoot ?? '~/dev',
     intervalSeconds: raw.intervalSeconds ?? 30,
@@ -839,7 +997,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   const waiting = new Set<string>();
   for (const item of work.issues.filter((w) => !w.analyse && !w.check)) {
     const ref = `${item.repository}#${item.number}`.toLowerCase();
-    const dead = sessions.filter((s) => s.title.trim().toLowerCase() === ref);
+    const dead = sessions.filter((s) => sessionKey(s.title) === ref);
     if (dead.length === 0 || dead.some((s) => !s.archived && s.status !== 'stopped')) continue;
     try {
       if (pendingMessages(agentMessages(await commentsOf(item.repository, item.number), work.reviewer), state.messages?.[ref] ?? []).length) waiting.add(ref);
@@ -859,6 +1017,23 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     }
   }
   if (revived.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
+
+  // --- 0c. a human title for the sessions still titled by their identifier alone (rc3), once
+  if (work.humanTitles) {
+    let renamed = false;
+    for (const { session, title } of renames(sessions, work.issues).filter((r) => !renameTried.has(r.session.id))) {
+      renameTried.add(session.id);
+      log(`renaming ${session.title} to "${title}"${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      try {
+        await run('agent-deck', ['session', 'set', session.id, 'title', title], { timeout: 60_000 });
+        renamed = true;
+      } catch (e) {
+        problems.push(`${session.title}: could not be given its human title: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+    if (renamed) sessions = await deckSessions(cfg.group);
+  }
 
   // --- 1. start what has no session
   const queued: QueuedReport[] = [];
@@ -896,10 +1071,12 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     log(`starting an agent for ${ref} in ${d.path}${asked.length ? ` with ${asked.length} message(s)` : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;
     try {
+      // The identifier, then a few words of the issue's title (rc3) - only for a Hephaisto that finds sessions by their identifier.
+      const title = work.humanTitles ? withHumanTitle(ref, d.item.title) : ref;
       await withMessageFile(startPrompt(d.item, work.reviewer, asked), (file) =>
         run(
           'agent-deck',
-          ['launch', '-t', ref, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
+          ['launch', '-t', title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
           { timeout: 180_000 },
         ),
       );
@@ -1141,9 +1318,34 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     }
   }
 
+  // --- 3b. the owner's sessions (rc3): an empty Claude Code session for each ask - no prompt, no
+  // message - in a group of their own, which nothing above touches
+  let owned = await deckSessions(cfg.ownerGroup);
+  const opens = decideOpens(work.open ?? [], owned, pathOf, expand(cfg.checkoutRoot));
+  for (const d of opens) {
+    log(`${d.action === 'launch' ? 'opening' : d.action === 'unarchive' ? 'unarchiving and starting' : 'starting'} "${d.ask.title}" for ${d.ask.requestedBy} in ${d.path}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      if (d.action === 'launch') {
+        await run('agent-deck', ['launch', '-t', d.ask.title, '-g', cfg.ownerGroup, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-q', d.path], {
+          timeout: 180_000,
+        });
+      } else {
+        if (d.action === 'unarchive') await run('agent-deck', ['session', 'unarchive', d.session!.id], { timeout: 60_000 });
+        await run('agent-deck', ['session', 'start', d.session!.id], { timeout: 120_000 });
+      }
+    } catch (e) {
+      problems.push(`${d.ask.title}: the owner's session could not be opened: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  if (opens.length && !cfg.dryRun) owned = await deckSessions(cfg.ownerGroup);
+
   // --- 4. report
-  await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems, queued });
+  await hephaisto(cfg, token, 'POST', '/api/runner/report', { runner: cfg.runner, sessions: reports, problems, queued, owned: ownedReports(owned) });
 }
+
+/** The sessions a rename was tried for in this process: a refused one is not tried on every pass. */
+const renameTried = new Set<string>();
 
 /** The command a session calls the investigation's tools with: this file, its node, the URL - never a credential. */
 export function callCommand(cfg: Pick<Config, 'hephaistoUrl'>, attempt: string, script = fileURLToPath(import.meta.url), node = process.execPath): string {
@@ -1191,7 +1393,7 @@ export async function main(): Promise<void> {
   const cfg = loadConfig();
   const state = loadState();
   const once = process.argv.includes('--once');
-  log(`runner ${cfg.runner} -> ${cfg.hephaistoUrl}, group ${cfg.group}, every ${cfg.intervalSeconds}s${cfg.dryRun ? ', dry run' : ''}`);
+  log(`runner ${cfg.runner} -> ${cfg.hephaistoUrl}, group ${cfg.group}, owner's group ${cfg.ownerGroup}, every ${cfg.intervalSeconds}s${cfg.dryRun ? ', dry run' : ''}`);
   for (;;) {
     try {
       await pass(cfg, state);

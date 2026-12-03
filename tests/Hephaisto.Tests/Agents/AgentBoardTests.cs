@@ -217,7 +217,9 @@ public class AgentBoardTests
 
         var ask = board.Work().Issues.Should().ContainSingle(i => i.Analyse != null).Subject;
         ask.ItemId.Should().Be("PVTI_431");
-        ask.Analyse!.Title.Should().Be($"acme/api#431 analysis {start.Run!.AttemptId:N}");
+        ask.Analyse!.Title.Should().StartWith($"acme/api#431 analysis {start.Run!.AttemptId:N} ", "the identifier, then the issue's title for a person (rc3)")
+            .And.Be(SessionTitles.Analysis("acme/api", 431, start.Run!.AttemptId, ask.Title));
+        board.Work().HumanTitles.Should().BeTrue("Hephaisto finds sessions by their identifier, so the runner may add a title");
         ask.Analyse.Request.Should().Be("Why the lag?");
         ask.Analyse.RequestedBy.Should().Be("flo");
         board.FreshRunner().Should().BeNull("no runner reported yet");
@@ -228,6 +230,84 @@ public class AgentBoardTests
         triage.Run("acme/api", 431)!.Runner.Should().Be("macstudio");
         board.FreshRunner().Should().Be("macstudio");
         AgentBoard.AnalysisAttempt("acme/api#431").Should().BeNull("an issue's own session is no ask");
+        AgentBoard.AnalysisAttempt($"acme/api#431 analysis {start.Run!.AttemptId:N}").Should().Be(start.Run!.AttemptId, "a bare title of before rc3 is still found");
+        AgentBoard.AnalysisAttempt("acme/api#431 analysis of the lag").Should().BeNull("no attempt id, no analysis");
+    }
+
+    [Fact]
+    public void An_issues_session_is_found_by_its_identifier_with_or_without_a_human_title()
+    {
+        var options = new GitHubOptions { Enabled = true, Agents = new GitHubAgentOptions { Enabled = true, Logins = ["Flou21"] } };
+        var clock = new TestClock();
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), Planner(options), Reviews(options), clock);
+        var attempt = Guid.CreateVersion7();
+
+        board.Report(new AgentRunnerReport("studio",
+        [
+            new AgentSessionReport("s1", "acme/api#1 OOM in scratch rebuild", "waiting", "acme/api", 1, "/dev/api", null, 0, null, null),
+            new AgentSessionReport("s2", "acme/api#2", "running", "acme/api", 2, "/dev/api", null, 0, null, null),
+            new AgentSessionReport("s3", $"acme/api#3 analysis {attempt:N} Why the lag", "running", "acme/api", 3, "/dev/api", null, 0, null, null),
+            new AgentSessionReport("s4", "acme/api#10 a different issue", "running", "acme/api", 10, "/dev/api", null, 0, null, null),
+        ], null), "Flou21");
+
+        board.StateOf("acme/api", 1).Session.Should().Be("waiting", "a human title follows the identifier");
+        board.StateOf("acme/api", 2).Session.Should().Be("running", "a bare title of before rc3");
+        board.StateOf("acme/api", 3).Session.Should().BeNull("an analysis is no agent's session");
+        board.StateOf("acme/api", 1).Session.Should().NotBe("running", "acme/api#10 is not acme/api#1");
+    }
+
+    [Fact]
+    public void Open_in_claude_code_asks_the_runner_once_and_shows_the_session_it_reports()
+    {
+        var options = new GitHubOptions { Enabled = true, Agents = new GitHubAgentOptions { Enabled = true, Logins = ["Flou21"] } };
+        var clock = new TestClock();
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), Planner(options), Reviews(options), clock);
+        const string id = "acme/api#58";
+        var title = SessionTitles.Issue("acme/api", 58, "OOM in the scratch rebuild of the 12 segments");
+
+        board.Open(id, title, "acme/api", "flo").Outcome.Should().Be(OwnerSessionOutcome.NoRunner, "nobody would take it");
+        board.Work().Open.Should().BeEmpty();
+
+        board.Report(new AgentRunnerReport("studio", [], null), "Flou21");
+        var (outcome, _) = board.Open(id, title, "acme/api", "flo");
+
+        outcome.Should().Be(OwnerSessionOutcome.Asked);
+        board.Work().Open.Should().ContainSingle().Which.Should().Match<AgentOpenAsk>(a => a.Title == "acme/api#58 OOM in the scratch rebuild of" && a.Repository == "acme/api" && a.RequestedBy == "flo");
+        board.PendingOpen(id).Should().NotBeNull();
+
+        var created = clock.UtcNow;
+        board.Report(new AgentRunnerReport("studio", [], null, Owned: [new AgentOwnedSession("o1", title, "idle", "/dev/api", false, created, created)]), "Flou21");
+
+        board.PendingOpen(id).Should().BeNull("the runner answered it");
+        board.Work().Open.Should().BeEmpty();
+        board.SessionFor(id).Should().Match<OwnerSessionView>(v => v.Live && !v.Agent && v.CreatedAt == created && v.Runner == "studio"
+            && v.AttachCommand == "agent-deck session attach \"acme/api#58 OOM in the scratch rebuild of\"");
+        board.Open(id, title, "acme/api", "flo").Outcome.Should().Be(OwnerSessionOutcome.Exists, "never a second session for the same issue");
+        board.StateOf("acme/api", 58).Session.Should().BeNull("the owner's session is no agent's: it counts toward nothing");
+
+        board.Report(new AgentRunnerReport("studio", [], null, Owned: [new AgentOwnedSession("o1", title, "stopped", "/dev/api", false, created, created)]), "Flou21");
+        board.SessionFor(id)!.Live.Should().BeFalse();
+        board.Open(id, title, "acme/api", "flo").Outcome.Should().Be(OwnerSessionOutcome.Asked, "a stopped one is brought back by the runner");
+
+        clock.Advance(AgentBoard.OpenAskFor + TimeSpan.FromSeconds(1));
+        board.Report(new AgentRunnerReport("studio", [], null), "Flou21");
+        board.Work().Open.Should().BeEmpty("an ask nobody took expires");
+        board.PendingOpen(id).Should().BeNull();
+    }
+
+    [Fact]
+    public void Open_in_claude_code_shows_the_issues_agent_session_instead_of_making_a_second()
+    {
+        var options = new GitHubOptions { Enabled = true, Agents = new GitHubAgentOptions { Enabled = true, Logins = ["Flou21"] } };
+        var board = new AgentBoard(new Monitor<GitHubOptions>(options), Planner(options), Reviews(options), new TestClock());
+
+        board.Report(new AgentRunnerReport("studio", [new AgentSessionReport("s1", "acme/api#7 fix the lag", "waiting", "acme/api", 7, "/dev/api", null, 0, null, null)], null), "Flou21");
+
+        board.SessionFor("acme/api#7").Should().Match<OwnerSessionView>(v => v.Agent && v.Live && v.Title == "acme/api#7 fix the lag");
+        board.Open("acme/api#7", "acme/api#7 fix the lag", "acme/api", "flo").Outcome.Should().Be(OwnerSessionOutcome.Exists);
+
+        var off = new AgentBoard(new Monitor<GitHubOptions>(new GitHubOptions()), Planner(options), Reviews(options), new TestClock());
+        off.Open("acme/api#7", "acme/api#7", "acme/api", "flo").Outcome.Should().Be(OwnerSessionOutcome.Off);
     }
 
     [Fact]
