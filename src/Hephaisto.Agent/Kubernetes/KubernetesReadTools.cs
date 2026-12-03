@@ -682,7 +682,7 @@ public sealed class KubernetesReadTools(
                     ["revision", "controllerrevision", "age"],
                     owned.Select(r => new string?[]
                     {
-                        r.Revision.ToString(CultureInfo.InvariantCulture),
+                        r.Revision?.ToString(CultureInfo.InvariantCulture),
                         r.Metadata?.Name,
                         TextTable.Age(r.Metadata?.CreationTimestamp, now),
                     }),
