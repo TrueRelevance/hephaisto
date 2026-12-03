@@ -87,6 +87,10 @@ everything happening now.
   left over, put away, later); *backlog* (grouped or by status), *new issue* and *search* beside it,
   and the weekly review linked. The planner's former today view is the today page;
   `/planner?view=today` redirects there.
+- **Dependencies** (dependabot #305, #316, #317, #319): KubernetesClient 21, Google.GenAI 2.1,
+  Microsoft.Extensions.* and Microsoft.Extensions.AI 11.0, OpenTelemetry 1.21, ASP.NET Core and
+  EF Core 10.0.15, OpenAI 2.14. Still on .NET 10; the move to .NET 11 (#314, #315, #318) comes on
+  its own.
 
 ### Fixed
 - **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded
