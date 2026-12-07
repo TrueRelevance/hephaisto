@@ -79,4 +79,13 @@ public class SessionTitlesTests
             parsed.Should().Be((repository, number));
         }
     }
+
+    [Fact]
+    public void A_new_owner_session_has_the_issue_or_the_whole_incident_id_typed_in()
+    {
+        SessionTitles.IssueDraft("TrueRelevance/planning", 204)
+            .Should().Be("TrueRelevance/planning#204 (https://github.com/TrueRelevance/planning/issues/204): ");
+        SessionTitles.IncidentDraft(Guid.Parse("01a23cd0-c0a7-7e54-b4da-8e88ed4fb614"))
+            .Should().Be("Hephaisto incident 01a23cd0-c0a7-7e54-b4da-8e88ed4fb614: ");
+    }
 }

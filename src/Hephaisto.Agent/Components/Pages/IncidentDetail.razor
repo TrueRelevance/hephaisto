@@ -384,7 +384,8 @@ else
             <h2>Claude Code</h2>
             <ClaudeCodeSession Identifier="@Hephaisto.Agent.Agents.SessionTitles.IncidentIdentifier(incident.Id)"
                                Title="@Hephaisto.Agent.Agents.SessionTitles.Incident(incident.Id, AlertNameOf(incident) ?? incident.Title)"
-                               Repository="@RepositoryOf(incident)" Actor="@Actor" />
+                               Repository="@RepositoryOf(incident)" Actor="@Actor"
+                               Draft="@Hephaisto.Agent.Agents.SessionTitles.IncidentDraft(incident.Id)" />
         </section>
     }
 

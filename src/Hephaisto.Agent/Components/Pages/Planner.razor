@@ -1703,7 +1703,7 @@ else
                     {
                         <p class="hp-muted" data-testid="planner-detail-agent">its coding agent: <PlannerAgentState Repository="@repository" Number="number" /></p>
                     }
-                    <ClaudeCodeSession Identifier="@identifier" Title="@SessionTitles.Issue(repository, number, item?.Title)" Repository="@repository"
+                    <ClaudeCodeSession Identifier="@identifier" Title="@SessionTitles.Issue(repository, number, item?.Title)" Repository="@repository" Draft="@SessionTitles.IssueDraft(repository, number)"
                                        Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />
                 </section>
             }

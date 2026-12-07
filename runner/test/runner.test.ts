@@ -21,6 +21,7 @@ import {
   readInvestigationAnswer,
   decideStarts,
   decideOpens,
+  draftLine,
   finishedSessions,
   isDown,
   ownedReports,
@@ -182,6 +183,14 @@ test('an empty session is opened for the owner once: in the checkout, else the w
   assert.deepEqual(ownedReports([owned('acme/api#3 x', 'idle')]), [
     { id: 'acme/api#3 x@2026-12-02T10:00:00Z', title: 'acme/api#3 x', status: 'idle', path: '/dev/api', archived: false, createdAt: '2026-12-02T10:00:00Z', lastActivityAt: '2026-12-02T10:00:00Z' },
   ]);
+});
+
+test('a new session of the owner\'s gets what it is about typed in, as one line that sends nothing (rc8)', () => {
+  assert.equal(draftLine('acme/api#3 (https://github.com/acme/api/issues/3): '), 'acme/api#3 (https://github.com/acme/api/issues/3): ', 'the trailing space stays, to type after');
+  assert.equal(draftLine('one\r\ntwo\nthree'), 'one two three', 'a line break would send it');
+  assert.equal(draftLine('a\u0003b\u001bc'), 'abc', 'no control keys reach the pane');
+  assert.equal(draftLine('  \n '), null);
+  assert.equal(draftLine(undefined), null, 'an older Hephaisto sends none');
 });
 
 test('an issue\'s session in another group is moved into the runner\'s instead of launching a second beside it (#332)', () => {

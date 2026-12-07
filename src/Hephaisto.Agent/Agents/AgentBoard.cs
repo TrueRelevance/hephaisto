@@ -55,7 +55,7 @@ public sealed record AgentOwnedSession(string Id, string Title, string Status, s
 /// </summary>
 /// <param name="Identifier"><c>owner/repo#n</c> or <c>incident &lt;id8&gt;</c>: what the session's title starts with.</param>
 /// <param name="Repository"><c>owner/repo</c> whose checkout it starts in; null: the workspace root.</param>
-public sealed record AgentOpenAsk(string Identifier, string Title, string? Repository, string RequestedBy, DateTimeOffset AskedAt);
+public sealed record AgentOpenAsk(string Identifier, string Title, string? Repository, string RequestedBy, DateTimeOffset AskedAt, string? Draft = null);
 
 /// <summary>A session for an issue or an incident, as a page shows it beside "open in Claude Code".</summary>
 /// <param name="Agent">The issue's coding agent's session, not the owner's own: what is typed there reaches the agent.</param>
@@ -341,9 +341,10 @@ public sealed class AgentBoard(
     /// "Open in Claude Code" (rc3): asks the runner for an empty session titled
     /// <paramref name="title"/>, unless a live one for <paramref name="identifier"/> exists - then
     /// that one is the answer, and no second is made. A stopped or archived one of the owner's is
-    /// brought back by the runner rather than doubled.
+    /// brought back by the runner rather than doubled. <paramref name="draft"/> (rc8) is typed into
+    /// a new session's prompt and not sent: what the session is about.
     /// </summary>
-    public (OwnerSessionOutcome Outcome, string Message) Open(string identifier, string title, string? repository, string requestedBy)
+    public (OwnerSessionOutcome Outcome, string Message) Open(string identifier, string title, string? repository, string requestedBy, string? draft = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
 
@@ -362,7 +363,7 @@ public sealed class AgentBoard(
             return (OwnerSessionOutcome.NoRunner, "no runner on the developer machine reported lately, so nobody would open it");
         }
 
-        opens[identifier] = new AgentOpenAsk(identifier, title, repository, requestedBy, clock.UtcNow);
+        opens[identifier] = new AgentOpenAsk(identifier, title, repository, requestedBy, clock.UtcNow, string.IsNullOrWhiteSpace(draft) ? null : draft);
         Changed?.Invoke();
 
         return (OwnerSessionOutcome.Asked, $"asked the runner on {runner} for an empty session titled \"{title}\"");

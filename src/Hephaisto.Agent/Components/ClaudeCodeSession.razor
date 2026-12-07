@@ -4,7 +4,8 @@
 @implements IDisposable
 
 @* "Open in Claude Code" (v0.17.0-rc3): asks the runner on the developer machine for an EMPTY
-   agent-deck session for this issue or incident - no prompt, no message - in the owner's own group,
+   agent-deck session for this issue or incident - nothing is sent; since rc8 its prompt has the issue
+   or the incident typed in, for the owner to finish - in the owner's own group,
    where none of the agents' rules reach it. When a session exists already (the owner's, or the
    issue's agent's) it is shown with the line that opens it instead, and no second one is made.
    It follows the runner's reports by itself. A title is the runner's text, rendered as text. *@
@@ -65,7 +66,7 @@
     else
     {
         <button type="button" class="@(Compact ? "hp-linkbutton" : "hp-submit")" data-testid="claude-code-open"
-                disabled="@(_busy || LockedBecause is not null)" title="@(LockedBecause ?? "an empty Claude Code session for you on the developer machine, in agent-deck - no prompt is sent")"
+                disabled="@(_busy || LockedBecause is not null)" title="@(LockedBecause ?? "a Claude Code session for you on the developer machine, in agent-deck - the issue or incident is typed into its prompt, nothing is sent")"
                 @onclick="OpenAsync">@(session is null ? "open in Claude Code" : "open it again in Claude Code")</button>
         @if (session is { } down && !Compact)
         {
@@ -87,6 +88,9 @@
 
     /// <summary><c>owner/repo</c> whose checkout it starts in; null: the workspace root.</summary>
     [Parameter] public string? Repository { get; set; }
+
+    /// <summary>Typed into a new session's prompt, not sent (rc8): which issue or incident it is about.</summary>
+    [Parameter] public string? Draft { get; set; }
 
     /// <summary>Who asks; recorded in the runner's log.</summary>
     [Parameter] public string Actor { get; set; } = string.Empty;
@@ -110,7 +114,7 @@
         }
 
         _busy = true;
-        var (outcome, text) = Board.Open(Identifier, Title, Repository, Actor);
+        var (outcome, text) = Board.Open(Identifier, Title, Repository, Actor, Draft);
         _message = (outcome is OwnerSessionOutcome.Asked or OwnerSessionOutcome.Exists, text);
         _busy = false;
 

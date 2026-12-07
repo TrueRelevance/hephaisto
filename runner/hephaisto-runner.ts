@@ -148,7 +148,8 @@ export interface InvestigationAnswer {
 /**
  * An ask for an empty Claude Code session (rc3, AgentOpenAsk in src/Hephaisto.Agent/Agents/AgentBoard.cs):
  * the owner pressed "open in Claude Code" on an issue or an incident. The runner makes sure a
- * session titled `title` lives in the owner's group, and sends it nothing.
+ * session titled `title` lives in the owner's group, and sends it nothing: a new one gets the ask's
+ * `draft` typed into its prompt (rc8), left for the owner to finish and send.
  */
 export interface OpenAsk {
   /** `owner/repo#n` or `incident <8 hex>`: what a session's title starts with. */
@@ -159,6 +160,8 @@ export interface OpenAsk {
   repository: string | null;
   requestedBy: string;
   askedAt: string;
+  /** Typed into a new session's prompt and not sent (rc8): which issue or incident it is about. Older Hephaistos send none. */
+  draft?: string | null;
 }
 
 export interface Work {
@@ -688,6 +691,12 @@ export function decideOpens(asks: OpenAsk[], owned: DeckSession[], pathOf: (repo
     else out.push({ ask, action: newest.archived ? 'unarchive' : 'start', session: newest, path: newest.path || path });
   }
   return out;
+}
+
+/** An ask's draft as one line (rc8): a line break would send it, and the prompt is the owner's to send. */
+export function draftLine(draft: string | null | undefined): string | null {
+  const line = (draft ?? '').replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trimStart();
+  return line.trim() ? line : null;
 }
 
 /** A session that runs nothing: stopped, or ended in an error. */
@@ -1402,6 +1411,16 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         await run('agent-deck', ['launch', '-t', d.ask.title, '-g', cfg.ownerGroup, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-q', d.path], {
           timeout: 180_000,
         });
+        // what it is about, typed into the prompt and not sent: agent-deck's launch only sends
+        const draft = draftLine(d.ask.draft);
+        const made = draft ? (await deckSessions(cfg.ownerGroup)).find((s) => s.title === d.ask.title && !s.archived) : undefined;
+        if (draft && made) {
+          try {
+            await withMessageFile(draft, (msg) => run('agent-deck', ['session', 'send', made.id, '-draft', '-no-tag', '-q', '-message-file', msg], { timeout: 120_000 }));
+          } catch (e) {
+            log(`"${d.ask.title}" is open, but its prompt could not be filled in: ${(e as Error).message.split('\n')[0]}`);
+          }
+        }
       } else {
         if (d.action === 'unarchive') await run('agent-deck', ['session', 'unarchive', d.session!.id], { timeout: 60_000 });
         await run('agent-deck', ['session', 'start', d.session!.id], { timeout: 120_000 });

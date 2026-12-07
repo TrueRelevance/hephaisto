@@ -69,6 +69,16 @@ public static partial class SessionTitles
     /// <summary>The title of the owner's session for an incident: <c>incident &lt;id8&gt;</c> and its alert or title.</summary>
     public static string Incident(Guid incidentId, string? title) => With(IncidentIdentifier(incidentId), title);
 
+    /// <summary>
+    /// What the owner's new session for an issue has typed in its prompt, not sent (rc8): the issue
+    /// and its link, so the person only writes what they want.
+    /// </summary>
+    public static string IssueDraft(string repository, int number) =>
+        $"{IssueIdentifier(repository, number)} (https://github.com/{repository}/issues/{number.ToString(CultureInfo.InvariantCulture)}): ";
+
+    /// <summary>What the owner's new session for an incident has typed in its prompt, not sent (rc8): the incident's whole id.</summary>
+    public static string IncidentDraft(Guid incidentId) => $"Hephaisto incident {incidentId.ToString("D", CultureInfo.InvariantCulture)}: ";
+
     /// <summary>Whether a session's title is the identifier's: the identifier, then the end or a space. Case is ignored.</summary>
     public static bool Matches(string? title, string identifier)
     {

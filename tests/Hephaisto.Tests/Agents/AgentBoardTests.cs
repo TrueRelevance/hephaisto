@@ -269,10 +269,11 @@ public class AgentBoardTests
         board.Work().Open.Should().BeEmpty();
 
         board.Report(new AgentRunnerReport("studio", [], null), "Flou21");
-        var (outcome, _) = board.Open(id, title, "acme/api", "flo");
+        var (outcome, _) = board.Open(id, title, "acme/api", "flo", SessionTitles.IssueDraft("acme/api", 58));
 
         outcome.Should().Be(OwnerSessionOutcome.Asked);
-        board.Work().Open.Should().ContainSingle().Which.Should().Match<AgentOpenAsk>(a => a.Title == "acme/api#58 OOM in the scratch rebuild of" && a.Repository == "acme/api" && a.RequestedBy == "flo");
+        board.Work().Open.Should().ContainSingle().Which.Should().Match<AgentOpenAsk>(a => a.Title == "acme/api#58 OOM in the scratch rebuild of" && a.Repository == "acme/api" && a.RequestedBy == "flo"
+            && a.Draft == "acme/api#58 (https://github.com/acme/api/issues/58): ");
         board.PendingOpen(id).Should().NotBeNull();
 
         var created = clock.UtcNow;
