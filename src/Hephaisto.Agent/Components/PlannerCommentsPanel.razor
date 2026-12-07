@@ -25,40 +25,13 @@
     With coding agents on (v0.16.0), what is written in the box can go to the agent instead: as
     a comment with the agent-message marker, which the runner on the developer machine hands to
     the issue's session once. On an issue that is not with an agent yet, that hands it over too.
+
+    The box comes first and the comments newest first, so what was just written shows right
+    under it; the list is kept oldest first, as GitHub gives it, and only shown the other way.
 *@
 
 <section class="hp-planner-comments" data-testid="planner-comments" data-reference="@Reference">
     <h3>comments <span class="hp-count" data-testid="planner-comments-count">@(_comments?.Count ?? 0)</span></h3>
-
-    @if (_loading)
-    {
-        <p class="hp-muted">reading the comments…</p>
-    }
-    else if (_comments is null)
-    {
-        <p class="hp-error" data-testid="planner-comments-unreadable"><span class="glyph">!!</span> The comments could not be read.</p>
-    }
-    else if (_comments.Count == 0)
-    {
-        <p class="hp-muted" data-testid="planner-comments-none">Nobody has commented yet.</p>
-    }
-    else
-    {
-        @foreach (var comment in _comments)
-        {
-            <article class="hp-planner-comment" @key="comment.Id" data-testid="planner-comment">
-                <div class="hp-planner-ids">
-                    <span class="mono">@comment.Author.Login</span>
-                    <span class="hp-muted" data-testid="planner-comment-time"><When At="comment.CreatedAt" /></span>
-                    @if (Display.HttpUrl(comment.Url) is { } url)
-                    {
-                        <a class="hp-muted" href="@url" target="_blank" rel="noopener">on GitHub</a>
-                    }
-                </div>
-                <div class="hp-excerpt hp-planner-body hp-markdown" data-testid="planner-comment-body">@SafeMarkdown.Render(comment.Body, Repository, Service.DetailHrefFor)</div>
-            </article>
-        }
-    }
 
     <div class="hp-planner-comment-new">
         @if (_work is { Attempt: { } attempt } work)
@@ -107,6 +80,36 @@
             }
         </div>
     </div>
+
+    @if (_loading)
+    {
+        <p class="hp-muted">reading the comments…</p>
+    }
+    else if (_comments is null)
+    {
+        <p class="hp-error" data-testid="planner-comments-unreadable"><span class="glyph">!!</span> The comments could not be read.</p>
+    }
+    else if (_comments.Count == 0)
+    {
+        <p class="hp-muted" data-testid="planner-comments-none">Nobody has commented yet.</p>
+    }
+    else
+    {
+        @foreach (var comment in _comments.Reverse())
+        {
+            <article class="hp-planner-comment" @key="comment.Id" data-testid="planner-comment">
+                <div class="hp-planner-ids">
+                    <span class="mono">@comment.Author.Login</span>
+                    <span class="hp-muted" data-testid="planner-comment-time"><When At="comment.CreatedAt" /></span>
+                    @if (Display.HttpUrl(comment.Url) is { } url)
+                    {
+                        <a class="hp-muted" href="@url" target="_blank" rel="noopener">on GitHub</a>
+                    }
+                </div>
+                <div class="hp-excerpt hp-planner-body hp-markdown" data-testid="planner-comment-body">@SafeMarkdown.Render(comment.Body, Repository, Service.DetailHrefFor)</div>
+            </article>
+        }
+    }
 </section>
 
 @code {

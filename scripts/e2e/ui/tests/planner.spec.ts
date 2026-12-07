@@ -908,7 +908,7 @@ test.describe('planner', () => {
       });
       await comments.getByTestId('planner-comment-post').click();
       await expect(comments.getByTestId('planner-comment-message')).toContainText('the comment is on the issue');
-      await expect(comments.getByTestId('planner-comment-body').last()).toContainText(text);
+      await expect(comments.getByTestId('planner-comment-body').first()).toContainText(text);
       await expect(comments.getByTestId('planner-comment-draft')).toHaveValue('');
 
       const posted = (await (await page.request.get(`${STANDIN}/github/control/comments`)).json())
@@ -1214,8 +1214,8 @@ test.describe('planner', () => {
       await open(page, `/?detail=${encodeURIComponent(target!.itemId)}`);
       const times = page.getByTestId('planner-comment-time');
       await expect(times.first()).toBeVisible({ timeout: 30_000 });
-      // Written just now: today's, so the time alone.
-      await expect(times.last().locator('time')).toHaveText(/^\d{2}:\d{2}$/);
+      // Written just now: today's, so the time alone; the newest comes first.
+      await expect(times.first().locator('time')).toHaveText(/^\d{2}:\d{2}$/);
 
       for (const time of await times.locator('time').all()) {
         // 14:05 today, "yesterday 14:05", else the date and the time - never just "today".
