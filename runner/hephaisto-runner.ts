@@ -509,8 +509,32 @@ function quoteMessages(messages: AgentMessage[]): string[] {
   ]);
 }
 
-/** What an agent is told when messages from the planner arrive while it works on the issue. */
+/** Who the deployment checks come from: DeploymentTracker.Actor in src/Hephaisto.Agent/Deployments. */
+export const DEPLOYMENTS_FROM = 'Hephaisto deployments';
+
+/**
+ * The messages handed on in one turn (rc7): a person's apart from the deployment checks, and first.
+ * On 2026-12-07 a one-line design request for TrueRelevance/planning#204 reached its agent behind
+ * six overdue checks, ~10k characters, and the agent ran the checks with a subagent per repository
+ * instead. The checks wait for the next turn.
+ */
+export function nextMessages(pending: AgentMessage[]): AgentMessage[] {
+  const people = pending.filter((m) => m.from !== DEPLOYMENTS_FROM);
+  return people.length ? people : pending;
+}
+
+/**
+ * What an agent is told when messages from the planner arrive while it works on the issue. A
+ * person's message (rc7) is only their words and where they wrote them - the comment's link names
+ * the issue - with no instructions of the runner's around it; the deployment checks keep theirs.
+ */
 export function messageText(ref: string, messages: AgentMessage[]): string {
+  if (messages.every((m) => m.from !== DEPLOYMENTS_FROM)) {
+    return messages
+      .flatMap((m) => [m.relayed ? `${m.from} wrote on ${ref}, relayed by an agent through Hephaisto (${m.url}):` : `${m.from} wrote on ${ref} (${m.url}):`, '', m.text, ''])
+      .join('\n')
+      .trimEnd();
+  }
   return [
     `${messages.length === 1 ? 'A message' : `${messages.length} messages`} for you about ${ref}, sent from Hephaisto's planner:`,
     '',
@@ -1302,15 +1326,17 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         report.note = `${pending.length} message(s) from the planner wait for the agent's turn to end (${s.status})`;
         handed = true;
       } else if (pending.length) {
-        log(`handing ${pending.length} message(s) from the planner to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+        // A person's message alone, the deployment checks in a later turn (rc7).
+        const now = nextMessages(pending);
+        log(`handing ${now.length} message(s) from the planner to ${s.title}${now.length < pending.length ? `; ${pending.length - now.length} more wait for its next turn` : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
         handed = true;
         if (!cfg.dryRun) {
           // Recorded even when unconfirmed, as a review is: a retry would type into the pane again.
-          const sent = await withMessageFile(messageText(ref, pending), (file) =>
+          const sent = await withMessageFile(messageText(ref, now), (file) =>
             run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
           );
           if (sent.stderr.trim()) report.note = `a message from the planner was sent, but agent-deck could not confirm it arrived: look at the session`;
-          markHanded(state, ref, pending);
+          markHanded(state, ref, now);
         }
       }
     } catch (e) {

@@ -35,6 +35,7 @@ import {
   findPullRequest,
   findPullRequests,
   messageText,
+  nextMessages,
   pendingMessages,
   nextHandOff,
   ourReviews,
@@ -255,10 +256,20 @@ test('a message for the agent is Hephaisto\'s comment with the marker, without i
   assert.deepEqual(agentMessages([comment(3, 'tr-agent-dev', ours)], null), [], 'no reviewer known, no message believed');
   assert.deepEqual(pendingMessages(found, [3]).map((m) => m.id), [7]);
 
-  const text = messageText('acme/api#3', found);
-  assert.match(text, /2 messages for you about acme\/api#3/);
-  assert.match(text, /From florian, in Hephaisto's planner/);
-  assert.match(text, /relayed through Hephaisto's MCP endpoint for florian/);
+  assert.equal(
+    messageText('acme/api#3', found.slice(0, 1)),
+    'florian wrote on acme/api#3 (https://github.com/acme/api/issues/3#issuecomment-3):\n\nadd a section with the last two days',
+    'a person\'s message is their words and the link, nothing of the runner\'s around it (rc7)',
+  );
+  assert.match(messageText('acme/api#3', found), /florian wrote on acme\/api#3, relayed by an agent through Hephaisto \(https:\/\/github.com\/acme\/api\/issues\/3#issuecomment-7\):\n\nfix the review$/);
+
+  const check = '<!-- hephaisto:agent-message from=Hephaisto deployments relayed=false -->\nSettled check of the deployment\n\n<sub>For the coding agent on this issue: written by Hephaisto deployments in Hephaisto\'s planner.</sub>';
+  const mixed = agentMessages([comment(1, 'tr-agent-dev', check), comment(2, 'tr-agent-dev', check), comment(3, 'tr-agent-dev', ours)], 'tr-agent-dev');
+  assert.deepEqual(nextMessages(mixed).map((m) => m.id), [3], 'the person first and alone: planning#204 got six overdue checks around one line (2026-12-07)');
+  assert.deepEqual(nextMessages(pendingMessages(mixed, [3])).map((m) => m.id), [1, 2], 'the checks in the next turn');
+  const checks = messageText('acme/api#3', nextMessages(pendingMessages(mixed, [3])));
+  assert.match(checks, /2 messages for you about acme\/api#3/);
+  assert.match(checks, /From Hephaisto deployments, in Hephaisto's planner/);
 
   const start = startPrompt(item('acme/api', 3), 'tr-agent-dev', found.slice(0, 1));
   assert.match(start, /What you are asked, from Hephaisto's planner/);
