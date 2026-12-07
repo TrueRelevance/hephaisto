@@ -2192,6 +2192,10 @@ details > summary:hover {
     max-height: 16rem;
 }
 
+.hp-planner-comment-new {
+    margin-bottom: 0.9rem;
+}
+
 .hp-planner-comment-new textarea {
     width: 100%;
     font-family: inherit;
