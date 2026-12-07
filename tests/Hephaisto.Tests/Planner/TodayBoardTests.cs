@@ -213,6 +213,24 @@ public sealed class TodayBoardTests
     }
 
     [Fact]
+    public void The_notes_are_read_for_the_issues_of_every_followed_commit_not_only_todays()
+    {
+        // hephaisto#333, rc8's rollout on 2026-12-07: the tracker took back 27 commits of the week, the
+        // notes started empty, and CaitUrlScraper#37 - planning#203, closed 2026-12-04, its settled check
+        // answered works - sat in "running now" as a settled check, because #203's notes were never read.
+        var today = Item(1);
+        var closedToday = Item(2, open: false, closedAt: Now.AddHours(-2));
+        var closedEarlier = Item(3, open: false, closedAt: Now.AddDays(-3));
+        var unrelated = Item(4, open: false, closedAt: Now.AddDays(-3));
+        var followed = new DeploymentView("acme/web", "abc1234def", "settled check asked", [], [], ["ACME/api#3", "acme/api#2"], "1 of 1",
+            Now.AddDays(-3), Now.AddDays(-3), Now.AddDays(-3), null);
+
+        TodayBoard.NotesFor([today], [closedToday], [today, closedToday, closedEarlier, unrelated], [followed])
+            .Select(i => i.Reference).Should().Equal("acme/api#1", "acme/api#2", "acme/api#3");
+        TodayBoard.NotesFor([today], [], null, [followed]).Select(i => i.Reference).Should().Equal(["acme/api#1"], "no board read yet: only today's");
+    }
+
+    [Fact]
     public void Incidents_quiet_since_before_yesterday_are_one_row_and_an_approval_is_always_its_own()
     {
         var old = Yesterday.AddDays(-20);

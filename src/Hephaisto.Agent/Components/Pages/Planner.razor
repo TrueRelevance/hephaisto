@@ -1241,7 +1241,9 @@ else
 
         try
         {
-            var items = ForToday.Select(e => e.Item).Concat(_snapshot.ClosedToday).ToList();
+            // Also the issues of the followed commits (hephaisto#333): their answered checks are in those notes.
+            var items = TodayBoard.NotesFor(ForToday.Select(e => e.Item), _snapshot.ClosedToday, _snapshot.Board?.Items,
+                DeploymentTracker.Enabled ? DeploymentTracker.Recent : []);
 
             if (await Service.ReadNotesAsync(items, _cts?.Token ?? CancellationToken.None))
             {

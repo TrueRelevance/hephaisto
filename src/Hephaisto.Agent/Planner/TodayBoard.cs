@@ -153,6 +153,26 @@ public static class TodayBoard
         };
     }
 
+    /// <summary>
+    /// The issues whose notes the page reads (hephaisto#333): today's, those closed today, and the
+    /// issues of every followed commit. A commit stays "settled check asked" for good; only its
+    /// issue's notes - the <c>Settled check: works</c> comment - make it done. After a restart the
+    /// tracker takes back seven days of commits while the notes start empty, and an issue that is
+    /// neither today's nor closed today had its answered checks shown as the agent's, running.
+    /// </summary>
+    public static IReadOnlyList<BoardItem> NotesFor(
+        IEnumerable<BoardItem> today, IEnumerable<BoardItem> closedToday, IEnumerable<BoardItem>? board, IEnumerable<DeploymentView> followed)
+    {
+        ArgumentNullException.ThrowIfNull(today);
+        ArgumentNullException.ThrowIfNull(closedToday);
+        ArgumentNullException.ThrowIfNull(followed);
+
+        var issues = followed.SelectMany(d => d.Issues).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ofCommits = (board ?? []).Where(i => issues.Contains(i.Reference));
+
+        return [.. today.Concat(closedToday).Concat(ofCommits).DistinctBy(i => i.Reference, StringComparer.OrdinalIgnoreCase)];
+    }
+
     public static IReadOnlyList<TodayRow> Of(TodayInputs x)
     {
         ArgumentNullException.ThrowIfNull(x);
