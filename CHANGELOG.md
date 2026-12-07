@@ -48,6 +48,15 @@ everything happening now.
   `hephaisto-owner`), out of reach of the agents' rules, in the issue's checkout, the workload's
   repository's or the workspace root. A session that lives already is shown with its
   `agent-deck session attach` line instead of a second one.
+- **Open in Claude Code says what it is about** (rc8): the new session's prompt holds the issue
+  (`owner/repo#n` and its link) or `Hephaisto incident <id>: `, typed in and not sent, so it is not
+  pasted by hand. Only a session made new gets it; the runner on the developer machine needs to
+  run rc8's `hephaisto-runner.ts`.
+- **Accept a check** ([#334](https://github.com/TrueRelevance/hephaisto/issues/334), rc10): a
+  row on today whose startup or settled check said "too early to tell" or "looks wrong" has
+  *accept: works*. It writes `Settled check: works` (or `Startup check: works`) on the issue in
+  the person's name, with the commit and what the check had said, and takes `not verified` off
+  for the settled check - instead of writing that comment by hand.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so
@@ -96,6 +105,7 @@ everything happening now.
 - **The planner's text reads larger**: Claude's analysis and the comments at the description's
   size, and the boxes text is written in (a comment, what Claude should look at, a new issue's
   title and description) at the same size.
+- **An issue's comments, newest first** (rc8), with the box to write one above them.
 
 ### Fixed
 - **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded
@@ -126,6 +136,12 @@ everything happening now.
   up on before rc4 stayed on today for a week as "not followed", with a CI link and nothing to
   do. A repository that runs no CI image now drops its finished commits too, and a followed
   commit's row has *dismiss*: it leaves the page until its CI speaks again.
+- **An answered check stays answered after a restart**
+  ([#333](https://github.com/TrueRelevance/hephaisto/issues/333), rc9). The check answers are
+  read from the issue's comments, kept in memory, and were read again only for today's issues and
+  those closed today. After rc8's rollout the tracker took back the week's commits while the
+  answers were gone, and every older merged pull request sat in *running now* as "settled check",
+  the agent's turn. The answers are now read for the issue of every followed commit.
 
 ### Removed
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no

@@ -254,4 +254,44 @@ public sealed class TodayStageTests
         TodayStages.Read([Comment(1, "tr-agent-dev", PlannerService.AnalysisMarker + " -->\n#### Implementation plan\n1. do", 9)], "tr-agent-dev")
             .AnalysisHasPlan.Should().BeTrue();
     }
+
+    [Fact]
+    public void An_answer_written_through_the_planner_counts_and_hephaistos_own_ask_never_does()
+    {
+        // hephaisto#334: the accept button posts as the owner's planner comment, marker line first.
+        GitHubComment Comment(long id, string body, int minutesAgo) =>
+            new(id, body, new GitHubAccount("tr-agent-dev", id), Now.AddMinutes(-minutesAgo), Now.AddMinutes(-minutesAgo), $"https://github.com/acme/api/issues/7#issuecomment-{id}");
+
+        var ask = PlannerComment.AgentMessage("Settled check of the deployment of acme/api@abc1234 in production", "Hephaisto deployments", relayed: false);
+        var accepted = PlannerComment.Body("Settled check: works\n\nAccepted in Hephaisto's planner.", "flo");
+
+        var notes = TodayStages.Read([Comment(1, "Settled check: too early to tell", 30), Comment(2, ask, 10)], "tr-agent-dev");
+        notes.Settled!.Result.Should().Be("too early to tell", "the ask has no colon after \"check\": it is not an answer");
+
+        TodayStages.Read([Comment(1, "Settled check: too early to tell", 30), Comment(3, accepted, 5)], "tr-agent-dev")
+            .Settled.Should().Be(new CheckNote("works", Now.AddMinutes(-5), "https://github.com/acme/api/issues/7#issuecomment-3"));
+    }
+
+    [Fact]
+    public void Only_a_check_answered_with_something_other_than_works_is_the_owners_to_accept()
+    {
+        var d = new DeploymentView("acme/api", "abc1234def", "settled check asked", [], [new BoardPullRequest("acme/api", 45, "https://github.com/acme/api/pull/45", BoardPullState.Merged, Now.AddDays(-4))],
+            ["acme/api#7"], "1 of 1", Now.AddHours(-3), Now.AddHours(-2), Now.AddHours(-1), null);
+        IssueNotes Notes(CheckNote? startup, CheckNote? settled) => new(null, false, null, null, null, startup, settled);
+        var works = new CheckNote("works", Now.AddMinutes(-110), null);
+
+        TodayStages.CheckToAccept(d, Notes(works, new CheckNote("too early to tell", Now.AddMinutes(-50), null))).Should().Be("settled");
+        TodayStages.CheckToAccept(d, Notes(works, new CheckNote("looks wrong: 5xx up", Now.AddMinutes(-50), null))).Should().Be("settled");
+        TodayStages.CheckToAccept(d, Notes(works, new CheckNote("works", Now.AddMinutes(-50), null))).Should().BeNull("it is done");
+        TodayStages.CheckToAccept(d, Notes(works, new CheckNote("too early to tell", Now.AddHours(-5), null))).Should().BeNull("an answer from before the ask: the agent's turn");
+        TodayStages.CheckToAccept(d, Notes(works, null)).Should().BeNull("not answered yet: the agent's turn");
+        TodayStages.CheckToAccept(d with { State = "startup check asked", SettledAskedAt = null }, Notes(new CheckNote("looks wrong", Now.AddMinutes(-110), null), null))
+            .Should().Be("startup");
+        TodayStages.CheckToAccept(d, null).Should().BeNull("the notes are not read yet");
+        TodayStages.CheckToAccept(d with { Issues = ["acme/api#7", "acme/api#8"] }, Notes(works, new CheckNote("too early to tell", Now.AddMinutes(-50), null)))
+            .Should().BeNull("for two issues, which one would it be written on");
+
+        TodayStages.AcceptedCheck("settled", d, "too early to tell").Should().StartWith("Settled check: works\n\n")
+            .And.Contain("acme/api@abc1234 (acme/api#45), after the check said \"too early to tell\"");
+    }
 }

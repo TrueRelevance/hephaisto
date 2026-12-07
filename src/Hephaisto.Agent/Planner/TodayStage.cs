@@ -328,9 +328,60 @@ public static class TodayStages
         return new CheckNote(result.Length > 80 ? result[..80] : result, newest.CreatedAt, newest.Url);
     }
 
-    /// <summary>A comment's first line, without the bold or code marks a check may put around it.</summary>
-    private static string FirstLine(string body) => body.TrimStart().Split('\n', 2)[0].Trim().Trim('*', '`', ' ');
+    /// <summary>
+    /// A comment's first line, without the bold or code marks a check may put around it, and after
+    /// the planner's marker line (hephaisto#334): an answer written with the console's button is a
+    /// person's comment, posted with the marker first. Hephaisto's own asks start "Startup check of"
+    /// after theirs, without the colon, so they are never taken for an answer.
+    /// </summary>
+    private static string FirstLine(string body)
+    {
+        var rest = body.TrimStart();
+
+        while (rest.StartsWith("<!--", StringComparison.Ordinal) && rest.IndexOf("-->", StringComparison.Ordinal) is var end and >= 0)
+        {
+            rest = rest[(end + 3)..].TrimStart();
+        }
+
+        return rest.Split('\n', 2)[0].Trim().Trim('*', '`', ' ');
+    }
 
     private static bool IsCheck(string line) =>
         line.StartsWith("Startup check:", StringComparison.OrdinalIgnoreCase) || line.StartsWith("Settled check:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The check of <paramref name="d"/> a person can accept (hephaisto#334): the newest one asked
+    /// whose answer came after the ask and was not "works" - "too early to tell" or "looks wrong".
+    /// Null when there is none, or when the commit is for more or fewer than one issue.
+    /// </summary>
+    public static string? CheckToAccept(Deployments.DeploymentView? d, IssueNotes? notes)
+    {
+        if (d is null || d.Issues.Count != 1 || notes is null)
+        {
+            return null;
+        }
+
+        foreach (var (check, asked, answer) in new[] { ("settled", d.SettledAskedAt, notes.Settled), ("startup", d.StartupAskedAt, notes.Startup) })
+        {
+            if (asked is { } at && answer is { } said && said.At >= at)
+            {
+                return said.Result.StartsWith("works", StringComparison.OrdinalIgnoreCase) ? null : check;
+            }
+
+            if (asked is not null)
+            {
+                return null; // asked and not answered yet: the agent's turn, not the owner's
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The comment the accept button writes: the answer's first line, then whose word it is.</summary>
+    public static string AcceptedCheck(string check, Deployments.DeploymentView d, string? said) =>
+        $"{(check == "startup" ? "Startup" : "Settled")} check: works\n\n"
+        + $"Accepted in Hephaisto's planner for {d.Repository}@{d.Short}"
+        + (d.PullRequests.Count > 0 ? $" ({string.Join(", ", d.PullRequests.Select(p => p.Reference))})" : string.Empty)
+        + (string.IsNullOrWhiteSpace(said) ? "." : $", after the check said \"{said.Trim()}\".")
+        + " A person decided this, not a check: the change is taken as working.";
 }

@@ -1199,6 +1199,61 @@ public sealed class PlannerService(
     }
 
     /// <summary>
+    /// A person takes a deployment check as working (hephaisto#334): a check said "too early to
+    /// tell" or "looks wrong", and the owner decides the change works. Writes the answer the
+    /// tracker reads - first line <c>Settled check: works</c> or <c>Startup check: works</c> - as
+    /// that person's comment, takes the verify label off for the settled check, and forgets the
+    /// issue's notes so the pages read the answer at once.
+    /// </summary>
+    public async Task<(PlannerActionOutcome Outcome, string Message)> AcceptCheckAsync(Deployments.DeploymentView d, string actor, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+
+        if (d.Issues.Count != 1 || d.Issues[0].Split('#') is not [var repository, var digits] || !int.TryParse(digits, out var number))
+        {
+            return (PlannerActionOutcome.NotFound, $"{d.Repository}@{d.Short} is not for exactly one issue");
+        }
+
+        var reference = d.Issues[0];
+        var notes = NotesOf(reference);
+
+        if (TodayStages.CheckToAccept(d, notes) is not { } check)
+        {
+            return (PlannerActionOutcome.NotFound, $"no check of {d.Repository}@{d.Short} waits for a decision");
+        }
+
+        var said = check == "settled" ? notes?.Settled?.Result : notes?.Startup?.Result;
+        var (outcome, message, _) = await CommentAsync(repository, number, TodayStages.AcceptedCheck(check, d, said), actor, ct).ConfigureAwait(false);
+
+        if (outcome != PlannerActionOutcome.Done)
+        {
+            return (outcome, message);
+        }
+
+        ForgetNotes(reference);
+
+        var label = options.CurrentValue.Deployments.VerifyLabel?.Trim() ?? string.Empty;
+
+        if (check == "settled" && label.Length > 0 && OnBoard(repository, number) is { } item
+            && item.Labels.FirstOrDefault(l => string.Equals(l.Name, label, StringComparison.OrdinalIgnoreCase)) is { } on)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+
+            if (scope.ServiceProvider.GetService<IGitHubClient>() is { } client)
+            {
+                var removed = await client.RemoveLabelAsync(item.Repository, item.Number, on.Name, ct).ConfigureAwait(false);
+
+                if (!removed.Ok && removed.Outcome != GitHubOutcome.NotFound)
+                {
+                    return (PlannerActionOutcome.Done, $"the {check} check of {d.Short} is answered works on {reference}; the label '{on.Name}' stayed on: {removed.Describe()}");
+                }
+            }
+        }
+
+        return (PlannerActionOutcome.Done, $"the {check} check of {d.Repository}@{d.Short} is answered works on {reference}");
+    }
+
+    /// <summary>
     /// Closes an issue after the weekly review (#312), on the board or not: one comment that says
     /// why - <paramref name="text"/>, signed with the person's name - then the close, as completed.
     /// The comment goes first, so an issue is never closed without its reason; a refusal of the

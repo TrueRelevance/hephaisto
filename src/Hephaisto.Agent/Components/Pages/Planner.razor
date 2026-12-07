@@ -2449,7 +2449,47 @@ else
                         title="stop following this commit: it leaves the page and no check is asked for it"
                         @onclick="() => Dismiss(followedCommit)">dismiss</button>
             }
+            @if (row.Section == TodaySection.NeedsYou && row.Deployment is { } judged
+                 && TodayStages.CheckToAccept(judged, judged.Issues.Count == 1 ? Service.NotesOf(judged.Issues[0]) : null) is { } check)
+            {
+                <button type="button" class="hp-submit" data-testid="today-accept-check" data-check="@check" disabled="@RowLocked"
+                        title="@($"write \"{(check == "settled" ? "Settled" : "Startup")} check: works\" on {judged.Issues[0]} in your name: you take {judged.Short} as working although the check did not say so")"
+                        @onclick="() => AcceptCheckAsync(judged)">accept: works</button>
+            }
         </text>;
+
+    /// <summary>
+    /// The owner takes a check that said "too early to tell" or "looks wrong" as working
+    /// (hephaisto#334): the planner writes the answer on the issue, in the owner's name.
+    /// </summary>
+    private async Task AcceptCheckAsync(DeploymentView d)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        if (LockedBecause is { } locked)
+        {
+            _message = (false, locked);
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var (outcome, message) = await Service.AcceptCheckAsync(d, _viewer.Actor(_actor)!, _cts?.Token ?? CancellationToken.None);
+            _message = (outcome == PlannerActionOutcome.Done, message);
+            _now = DateTimeOffset.UtcNow;
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        _ = ReadNotesAsync();
+    }
 
     /// <summary>Stops following a commit nothing more will happen to (owner, 2026-12-03).</summary>
     private void Dismiss(DeploymentView d)

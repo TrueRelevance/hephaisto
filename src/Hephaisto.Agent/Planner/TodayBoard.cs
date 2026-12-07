@@ -382,7 +382,7 @@ public static class TodayBoard
 
         return new TodayRow($"issue:{item.Reference}", section, TodayKind.Issue, c.Up, c.Word, item.Title, item.Reference, c.Since,
             c.Words == c.Word ? c.Detail : c.Detail is { } d ? $"{c.Words}: {d}" : c.Words,
-            action, c.Link, c.LinkText, item.ItemId, c.Stage, c.Stage == TodayStage.Deploying ? i.Deployment : null, CarriedOver: i.CarriedOver);
+            action, c.Link, c.LinkText, item.ItemId, c.Stage, c.Stage is TodayStage.Deploying or TodayStage.CheckFailed ? i.Deployment : null, CarriedOver: i.CarriedOver);
     }
 
     private static bool Pages(IncidentState state) => state is IncidentState.AwaitingApproval or IncidentState.Escalated;

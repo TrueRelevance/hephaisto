@@ -863,6 +863,39 @@ public sealed class PlannerServiceTests
     }
 
     [Fact]
+    public async Task A_check_the_owner_accepts_is_answered_works_in_their_name_and_the_verify_label_comes_off()
+    {
+        // hephaisto#334, CaitApi#45 on 2026-12-07: the settled check said "too early to tell", and
+        // the owner had to write "Settled check: works" on planning#185 by hand.
+        var (planner, github, _, audit, _, options) = Parts(true, [], triage: false);
+        options.Deployments.VerifyLabel = "today"; // the label PVTI_240 carries
+        await planner.ReadAsync(false, Ct);
+
+        var asked = Given.Now.AddHours(-3);
+        github.Comments.Add(("acme/web", 240, new GitHubComment(90, "Settled check: too early to tell\nno call yet", new GitHubAccount("flo", 2),
+            asked.AddMinutes(1), asked.AddMinutes(1), "https://github.com/acme/web/issues/240#issuecomment-90")));
+        var d = new Hephaisto.Agent.Deployments.DeploymentView("acme/web", "abc1234def", "settled check asked", [],
+            [new BoardPullRequest("acme/web", 241, "https://github.com/acme/web/pull/241", BoardPullState.Merged, asked.AddHours(-1))],
+            ["acme/web#240"], "1 of 1", asked.AddMinutes(-30), asked.AddMinutes(-15), asked, null);
+
+        (await planner.AcceptCheckAsync(d, "flo", Ct)).Outcome.Should().Be(PlannerActionOutcome.NotFound, "the notes are not read: nothing is known to accept");
+
+        await planner.ReadNotesAsync([planner.Kept!.Entry("PVTI_240")!.Item], Ct);
+        var (outcome, message) = await planner.AcceptCheckAsync(d, "flo", Ct);
+
+        outcome.Should().Be(PlannerActionOutcome.Done, message);
+        message.Should().Contain("settled check of acme/web@abc1234");
+        github.Calls.Should().Contain("comment acme/web#240").And.Contain("unlabel acme/web#240 today");
+        audit.Rows.Should().ContainSingle(r => r.Type == PlannerService.AuditComment).Which.Actor.Should().Be("flo");
+        planner.NotesOf("acme/web#240").Should().BeNull("forgotten, so the page reads the answer at once");
+
+        var notes = TodayStages.Read([.. github.Comments.Where(c => c.Number == 240).Select(c => c.Comment)], "hephaisto-bot");
+        notes.Settled!.Result.Should().Be("works");
+        TodayStages.CheckToAccept(d, notes).Should().BeNull();
+        (await planner.AcceptCheckAsync(d, "flo", Ct)).Outcome.Should().Be(PlannerActionOutcome.NotFound);
+    }
+
+    [Fact]
     public async Task Search_finds_by_every_word_by_number_and_by_state_newest_first()
     {
         var (planner, _, _, _) = Build();
