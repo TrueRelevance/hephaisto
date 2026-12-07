@@ -578,6 +578,33 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
 }
 
 /**
+ * Sessions of an issue that live in another agent-deck group (#332): the owner's "open in Claude
+ * Code" session, or one a person made by hand. The runner sees only its own group, so it would
+ * launch a second session - and agent-deck refuses one with the same title and path, on every
+ * pass, forever. The issue's session is moved into the runner's group instead: the newest live
+ * one, else the newest. An owner's session whose open ask is still pending stays where it is, or
+ * the next pass would open the owner a new one.
+ */
+export function strays(work: WorkItem[], all: DeckSession[], group: string, pendingOpens: string[] = []): DeckSession[] {
+  const inGroup = (s: DeckSession) => s.group === group || s.group.endsWith(`/${group}`);
+  const has = new Set(all.filter(inGroup).map((s) => sessionKey(s.title)));
+  const keep = new Set(pendingOpens.map((i) => i.trim().toLowerCase()));
+  const newest = (a: DeckSession, b: DeckSession) => (b.last_activity_at ?? b.created_at ?? '').localeCompare(a.last_activity_at ?? a.created_at ?? '');
+  const out: DeckSession[] = [];
+  for (const item of work.filter((w) => !w.analyse)) {
+    const key = `${item.repository}#${item.number}`.toLowerCase();
+    if (has.has(key) || keep.has(key)) continue;
+    const theirs = all.filter((s) => !inGroup(s) && sessionKey(s.title) === key).sort(newest);
+    const pick = theirs.find((s) => !s.archived && !isDown(s.status)) ?? theirs[0];
+    if (pick) {
+      out.push(pick);
+      has.add(key);
+    }
+  }
+  return out;
+}
+
+/**
  * Sessions to bring back (rc8): the issue is work again and its only sessions are archived or
  * stopped - rc7 archived #194's when the merge closed it, and the startup check then reached
  * nobody, since an issue with a session (archived ones too) gets no new one. The newest is
@@ -896,11 +923,14 @@ async function hephaisto<T>(cfg: Config, token: string, method: string, path: st
   return (await res.json()) as T;
 }
 
-async function deckSessions(group: string): Promise<DeckSession[]> {
+async function allDeckSessions(): Promise<DeckSession[]> {
   const { stdout } = await run('agent-deck', ['list', '--json'], { maxBuffer: 20 * 1024 * 1024 });
   const all = JSON.parse(stdout) as DeckSession[] | { sessions: DeckSession[] };
-  const list = Array.isArray(all) ? all : all.sessions;
-  return list.filter((s) => s.group === group || s.group.endsWith(`/${group}`));
+  return Array.isArray(all) ? all : all.sessions;
+}
+
+async function deckSessions(group: string): Promise<DeckSession[]> {
+  return (await allDeckSessions()).filter((s) => s.group === group || s.group.endsWith(`/${group}`));
 }
 
 async function pullRequests(repository: string): Promise<PullRequest[]> {
@@ -977,6 +1007,20 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     const p = expand(configured ?? join(cfg.checkoutRoot, repository.split('/')[1]!));
     return existsSync(join(p, '.git')) ? p : null;
   };
+
+  // --- 0a. an issue's session in another group is moved into the runner's (#332): a second one
+  // could never be launched beside it
+  const moved = strays(work.issues, await allDeckSessions(), cfg.group, (work.open ?? []).map((a) => a.identifier));
+  for (const s of moved) {
+    log(`moving ${s.title} from group ${s.group || '(root)'} into ${cfg.group}: it is the session of an issue that is work${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await run('agent-deck', ['group', 'move', s.id, cfg.group], { timeout: 60_000 });
+    } catch (e) {
+      problems.push(`${s.title}: lives in group ${s.group || '(root)'} and could not be moved into ${cfg.group}: ${(e as Error).message.split('\n')[0]}`);
+      log(`${s.title}: could not be moved into ${cfg.group}: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
 
   let sessions = await deckSessions(cfg.group);
 
@@ -1083,6 +1127,8 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       if (asked.length) markHanded(state, ref, asked);
       if (d.item.auto) await hephaisto(cfg, token, 'POST', '/api/runner/started', { itemId: d.item.itemId });
     } catch (e) {
+      // in the log too (#332): only reported, 1,127 failed starts of one issue looked like a queue
+      log(`${ref}: the agent could not be started: ${(e as Error).message.split('\n')[0]}`);
       problems.push(`${ref}: the agent could not be started: ${(e as Error).message.split('\n')[0]}`);
       queued.push({ repository: d.item.repository, number: d.item.number, reason: `the agent could not be started (${(e as Error).message.split('\n')[0]}); the next pass tries again` });
     }

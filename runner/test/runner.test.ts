@@ -27,6 +27,7 @@ import {
   renames,
   sessionKey,
   shortTitle,
+  strays,
   withHumanTitle,
   type OpenAsk,
   sessionIssue,
@@ -180,6 +181,28 @@ test('an empty session is opened for the owner once: in the checkout, else the w
   assert.deepEqual(ownedReports([owned('acme/api#3 x', 'idle')]), [
     { id: 'acme/api#3 x@2026-12-02T10:00:00Z', title: 'acme/api#3 x', status: 'idle', path: '/dev/api', archived: false, createdAt: '2026-12-02T10:00:00Z', lastActivityAt: '2026-12-02T10:00:00Z' },
   ]);
+});
+
+test('an issue\'s session in another group is moved into the runner\'s instead of launching a second beside it (#332)', () => {
+  const work = [item('acme/api', 3), item('acme/api', 4), item('acme/api', 5)];
+  const mine = (title: string, group: string, status = 'idle', archived = false, at = '2026-12-02T10:00:00Z'): DeckSession => ({ ...owned(title, status, archived, at), group });
+  const ids = (s: DeckSession[]) => s.map((x) => x.id);
+  assert.deepEqual(ids(strays(work, [mine('acme/api#3 Site tag rules', 'hephaisto-owner')], 'hephaisto-agents')), ['acme/api#3 Site tag rules@2026-12-02T10:00:00Z'], 'the owner\'s session of #204, as seen 2026-12-07');
+  assert.deepEqual(ids(strays(work, [mine('acme/api#3 x', 'my-sessions')], 'hephaisto-agents')), ['acme/api#3 x@2026-12-02T10:00:00Z'], 'any group, not only the owner\'s');
+  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'hephaisto-owner'), session('acme/api#3', 'stopped', true)], 'hephaisto-agents'), [], 'the runner has one already, even an archived one');
+  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'hephaisto-owner')], 'hephaisto-agents', ['ACME/api#3']), [], 'the owner\'s open ask is pending: it stays theirs');
+  assert.deepEqual(strays(work, [mine('acme/api#33 x', 'hephaisto-owner'), mine('incident 0a1b2c3d x', 'hephaisto-owner'), mine('Hephaisto', 'my-sessions')], 'hephaisto-agents'), [], 'not #33, incidents or other sessions');
+  assert.deepEqual(strays([{ ...item('acme/api', 3), analyse: { attemptId: 'a', request: null } as never }], [mine('acme/api#3 x', 'hephaisto-owner')], 'hephaisto-agents'), [], 'an analysis is not the issue\'s agent');
+  assert.deepEqual(
+    ids(strays(work, [mine('acme/api#4 a', 'g', 'running', false, '2026-12-01T00:00:00Z'), mine('acme/api#4 b', 'g', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto-agents')),
+    ['acme/api#4 a@2026-12-01T00:00:00Z'],
+    'a live one before a newer archived one',
+  );
+  assert.deepEqual(
+    ids(strays(work, [mine('acme/api#5 a', 'g', 'stopped', true, '2026-12-01T00:00:00Z'), mine('acme/api#5 b', 'h', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto-agents')),
+    ['acme/api#5 b@2026-12-05T00:00:00Z'],
+    'else the newest, and only one per issue',
+  );
 });
 
 test('the prompts name the issue as Part of, the reviewer and what not to do', () => {
