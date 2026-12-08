@@ -38,6 +38,25 @@ async function pages(page: Page): Promise<string[]> {
   return paths;
 }
 
+/** The bars' boxes, read together so that no re-render falls between two of them. */
+async function geometry(page: Page) {
+  return page.evaluate(() => {
+    const box = (e: Element | null) => {
+      const r = e!.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const tabs = document.querySelector('.hp-tabs');
+    return {
+      nav: box(document.querySelector('.hp-nav')),
+      tabs: box(tabs),
+      tabsPosition: getComputedStyle(tabs!).position,
+      tab: Object.fromEntries(['nav-today', 'nav-planner', 'nav-agents', 'nav-incidents']
+        .map(id => [id, box(document.querySelector(`[data-testid="${id}"]`))])),
+      footer: box(document.querySelector('.hp-version')),
+    };
+  });
+}
+
 async function width(page: Page) {
   return page.evaluate(() => ({
     screen: document.documentElement.clientWidth,
@@ -67,31 +86,33 @@ for (const name of PHONES) {
       await open(page, '/incidents');
       const viewport = page.viewportSize()!;
 
-      const bar = page.locator('.hp-tabs');
-      await expect(bar).toBeVisible();
-      const box = (await bar.boundingBox())!;
-      expect(Math.round(box.y + box.height), 'the tab bar ends at the foot of the screen').toBe(viewport.height);
-      expect(Math.round(box.width), 'the tab bar spans the screen').toBe(viewport.width);
+      // Every box in one evaluate, retried: the circuit replaces the server-rendered DOM once
+      // it is up, and a box read in between belongs to an element that is gone (WebKit returned
+      // null for one on 2026-12-08).
+      await expect(async () => {
+        const g = await geometry(page);
+        expect(Math.round(g.tabs.bottom), 'the tab bar ends at the foot of the screen').toBe(viewport.height);
+        expect(Math.round(g.tabs.width), 'the tab bar spans the screen').toBe(viewport.width);
+        for (const [id, tab] of Object.entries(g.tab)) {
+          expect(tab.height, `${id} is ${tab.height}px tall`).toBeGreaterThanOrEqual(40);
+          expect(tab.top, `${id} is inside the bar`).toBeGreaterThanOrEqual(g.tabs.top);
+        }
 
-      for (const id of ['nav-today', 'nav-planner', 'nav-agents', 'nav-incidents']) {
-        const tab = (await page.getByTestId(id).boundingBox())!;
-        expect(tab.height, `${id} is ${tab.height}px tall`).toBeGreaterThanOrEqual(40);
-        expect(tab.y, `${id} is inside the bar`).toBeGreaterThanOrEqual(box.y);
-      }
-
-      // The bar above stays where it was, with the mode and the menu in it, and the tab bar is
-      // not drawn over it (a backdrop filter on the bar once made it the tab bar's containing
-      // block, and the "bottom" bar sat on top).
-      const nav = (await page.locator('.hp-nav').boundingBox())!;
-      expect(nav.y).toBe(0);
-      expect(nav.y + nav.height, 'the bar at the top and the tabs do not overlap').toBeLessThan(box.y);
+        // The bar above stays where it was, and the tab bar is not drawn over it (a backdrop
+        // filter on the bar once made it the tab bar's containing block, and the "bottom" bar
+        // sat on top).
+        expect(g.nav.top).toBe(0);
+        expect(g.nav.bottom, 'the bar at the top and the tabs do not overlap').toBeLessThan(g.tabs.top);
+      }).toPass();
       await expect(page.locator('.hp-mode')).toBeVisible();
       await expect(page.getByTestId('nav-more-toggle')).toBeVisible();
 
       // The last thing on the page can be scrolled clear of the bar.
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const footer = (await page.locator('.hp-version').boundingBox())!;
-      expect(footer.y + footer.height, 'the version line ends above the tab bar').toBeLessThanOrEqual((await bar.boundingBox())!.y);
+      await expect(async () => {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const g = await geometry(page);
+        expect(g.footer.bottom, 'the version line ends above the tab bar').toBeLessThanOrEqual(g.tabs.top);
+      }).toPass();
     });
 
     test('a tab is tapped, not clicked', async ({ page }) => {
@@ -118,10 +139,11 @@ test.describe('on a desktop', () => {
 
   test('the tabs stay in the bar at the top, beside the mark', async ({ page }) => {
     await open(page, '/');
-    const nav = (await page.locator('.hp-nav').boundingBox())!;
-    const bar = (await page.locator('.hp-tabs').boundingBox())!;
-    expect(await page.locator('.hp-tabs').evaluate(e => getComputedStyle(e).position)).toBe('static');
-    expect(bar.y + bar.height, 'the tabs are inside the top bar').toBeLessThanOrEqual(nav.y + nav.height);
+    await expect(async () => {
+      const g = await geometry(page);
+      expect(g.tabsPosition).toBe('static');
+      expect(g.tabs.bottom, 'the tabs are inside the top bar').toBeLessThanOrEqual(g.nav.bottom);
+    }).toPass();
     await expect(page.getByTestId('profile')).toBeVisible();
   });
 });
