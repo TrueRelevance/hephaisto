@@ -1681,9 +1681,15 @@ else
                 @if (item.Open && itemId is { } openId)
                 {
                     <div class="hp-drawer-actions" data-testid="planner-detail-actions">
+                        @* Every open issue can be marked done from its own page (owner, 2026-12-08: a
+                           merged issue whose deployment was still being checked had no button). First
+                           and the primary action only when its stage says it can be; otherwise a plain
+                           button at the END of the row, after the stage's own action - one click closes
+                           the issue on GitHub, so it is not where the eye and the cursor land first. *@
                         @if (card.Stage == TodayStage.CanBeDone)
                         {
-                            <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
+                            <button type="button" class="hp-submit" data-testid="planner-stage-done" data-suggested="true" disabled="@RowLocked"
+                                    title="close the issue on GitHub as done" @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
                         }
                         @if (Triage.Enabled && card.Stage is TodayStage.Open or TodayStage.PlanToReview)
                         {
@@ -1710,6 +1716,11 @@ else
                         else
                         {
                             <button type="button" data-testid="planner-today-start" disabled="@RowLocked" title="work on it now - and on nothing else" @onclick="() => ActiveAsync(openId, true)">work on it</button>
+                        }
+                        @if (card.Stage != TodayStage.CanBeDone)
+                        {
+                            <button type="button" data-testid="planner-stage-done" data-suggested="false" disabled="@RowLocked"
+                                    title="@($"close the issue on GitHub as done now, although it is {card.Word}")" @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
                         }
                     </div>
                 }

@@ -158,6 +158,16 @@ test.describe('the today page', () => {
     await expect(detail.getByTestId('planner-detail-stage')).toHaveAttribute('data-stage', 'open');
     await expect(detail.getByTestId('planner-detail-actions')).toBeVisible();
     await expect(detail.getByTestId('planner-agent-start').or(detail.getByTestId('planner-agent-stop'))).toBeVisible();
+    // An open issue can be marked done from its page whatever its stage (#335) - not suggested
+    // while nobody has worked on it, so a plain button, and the last of its row: one click closes
+    // the issue on GitHub. The primary variant, at ready to close, is held in planner.spec.ts on
+    // the stand-in's merged issue. A merged issue whose deployment is still being followed takes
+    // this same branch; the stand-in follows no deployment, so that stage is TodayStageTests' only.
+    const markDone = detail.getByTestId('planner-stage-done');
+    await expect(markDone).toBeVisible();
+    await expect(markDone).toHaveAttribute('data-suggested', 'false');
+    await expect(markDone).not.toHaveClass(/hp-submit/);
+    await expect(detail.getByTestId('planner-detail-actions').locator('button').last()).toHaveAttribute('data-testid', 'planner-stage-done');
     await expect(detail.getByTestId('issue-pulls')).toBeVisible();
     await expect(detail.getByTestId('issue-timeline').getByTestId('issue-event').first()).toContainText('opened by');
     await expect(detail.getByTestId('planner-comments')).toBeVisible();
