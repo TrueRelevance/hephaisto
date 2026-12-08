@@ -3390,3 +3390,287 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
     white-space: nowrap;
     text-align: right;
 }
+
+/* ------------------------------------------------------------------
+   Phones (issue 335): an iPhone 14 Pro - 393 by 852 CSS pixels, a notch above and a home bar below -
+   is a screen the console is read on, not a desktop squeezed. Everything here is inside a
+   width or pointer query, so a desktop renders exactly what it rendered before.
+   ------------------------------------------------------------------ */
+
+/* The walk keeps its rail beside the card only while the card still has room: below a tablet's
+   width the card took what was left of 27rem, and the comments under it broke one letter to a
+   line. One column, the rail after the card. */
+@media (max-width: 900px) {
+    .hp-planner {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* A table wider than the screen scrolls inside its own card, never the page: the page keeps
+   the screen's width, so the bar and every heading stay where they are. A tablet as well as a
+   phone - the incident list is laid out for about 1200px. The scroll is the wrapper's, not the
+   table's: a table made a block to scroll puts its rows in an anonymous box that shrinks to its
+   content, and a table that FITS then draws its rows narrower than its own card. The padding
+   is room for the card's shadow, which a scrolling box would clip; the margin gives it back. */
+@media (max-width: 1100px) {
+    .hp-table-scroll {
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        padding: 0.1rem 0.8rem 1rem;
+        margin: -0.1rem -0.8rem -1rem;
+    }
+}
+
+/* A phone on its side and a tablet upright (721 to 1000px): the tabs stay in the bar, which
+   was wrapping them two by two. The mark without its word, tighter pills, and a broken alert
+   path on a line of its own. */
+@media (min-width: 721px) and (max-width: 1000px) {
+    .hp-nav {
+        flex-wrap: wrap;
+        gap: 0.3rem 0.8rem;
+        padding-left: max(1rem, env(safe-area-inset-left));
+        padding-right: max(1rem, env(safe-area-inset-right));
+    }
+
+    .hp-brand-name {
+        display: none;
+    }
+
+    .hp-navlinks a {
+        padding: 0.32rem 0.6rem;
+        white-space: nowrap;
+    }
+
+    .hp-nav-alarm {
+        order: 1;
+        flex-basis: 100%;
+        margin-left: 0;
+    }
+
+    .hp-nav-alarm + .hp-navmore {
+        margin-left: auto;
+    }
+}
+
+@media (max-width: 720px) {
+    /* The bar: the mark, the mode, more and the profile on one line - the four tabs moved to the
+       foot of the screen, where a thumb is. Padding takes the notch and the rounded corners in
+       landscape (viewport-fit=cover in App.razor). */
+    /* No backdrop filter on the bar here: a filter makes an element the containing block of
+       its fixed descendants, and the tab bar below would sit at the foot of the BAR, over it. */
+    .hp-nav {
+        gap: 0.3rem 0.5rem;
+        min-height: 3rem;
+        background: var(--bg-raised);
+        backdrop-filter: none;
+        padding: max(0.4rem, env(safe-area-inset-top)) max(0.9rem, env(safe-area-inset-right))
+                 0.4rem max(0.9rem, env(safe-area-inset-left));
+    }
+
+    .hp-brand {
+        gap: 0.45rem;
+        min-width: 0;
+    }
+
+    .hp-brand-mark {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+
+    .hp-brand-name {
+        font-size: var(--text-root);
+    }
+
+    .hp-mode {
+        white-space: nowrap;
+    }
+
+    /* A broken alert path is the one thing the bar may grow for: a line of its own under the
+       mark, rather than a word drawn over the mode. */
+    .hp-nav {
+        flex-wrap: wrap;
+    }
+
+    .hp-nav-alarm {
+        order: 1;
+        flex-basis: 100%;
+        margin-left: 0;
+    }
+
+    .hp-navmore,
+    .hp-nav-alarm + .hp-navmore {
+        margin-left: auto;
+    }
+
+    .hp-navmore > summary {
+        padding: 0.45rem 0.7rem;
+        white-space: nowrap;
+    }
+
+    /* Who is signed in is the initial alone: the name is on the account page it links to. */
+    .hp-profile {
+        padding: 0.2rem;
+    }
+
+    .hp-profile [data-testid="profile-name"] {
+        display: none;
+    }
+
+    .hp-profile > span:only-child {
+        padding: 0.1rem 0.5rem;
+    }
+
+    /* The tabs: a bar of four equal parts at the foot, above the home indicator. Each part is the
+       whole tap target, not only its word. */
+    .hp-tabs {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: var(--z-sticky);
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.2rem;
+        padding: 0.25rem max(0.4rem, env(safe-area-inset-right))
+                 calc(0.25rem + env(safe-area-inset-bottom)) max(0.4rem, env(safe-area-inset-left));
+        background: color-mix(in srgb, var(--bg-raised) 92%, transparent);
+        backdrop-filter: saturate(180%) blur(12px);
+        border-top: 1px solid var(--border);
+    }
+
+    .hp-tabs a,
+    .hp-navlinks.hp-tabs a {
+        display: block;
+        padding: 0.9rem 0.2rem;
+        border-radius: var(--radius);
+        font-size: var(--text-lg);
+        line-height: 1.25;
+        text-align: center;
+    }
+
+    .hp-tabs .hp-nav-badge {
+        margin-left: 0.2rem;
+    }
+
+    /* The page ends above the tab bar, and so does the banner of a dropped connection. */
+    .hp-main {
+        padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+        padding-left: max(0.9rem, env(safe-area-inset-left));
+        padding-right: max(0.9rem, env(safe-area-inset-right));
+    }
+
+    #blazor-error-ui {
+        bottom: calc(3.4rem + env(safe-area-inset-bottom));
+    }
+
+    h1 {
+        font-size: var(--text-4xl);
+    }
+
+    .hp-planner-title {
+        font-size: var(--text-4xl);
+    }
+
+    /* A section's name keeps its line; the hint beside it goes under it. */
+    .hp-today-section h2 {
+        flex-wrap: wrap;
+        row-gap: 0.1rem;
+    }
+
+    /* In a table that scrolls, prose keeps a readable measure instead of being squeezed into
+       a strip one word wide: a cell with no column class is text. */
+    .hp-table td:not([class]) {
+        min-width: 10rem;
+    }
+
+    .hp-table td.hp-msg {
+        min-width: 16rem;
+    }
+
+    /* The incident list keeps what on-call decides by - state, severity, the title (which names
+       the workload), how long - and leaves the rest to the incident's page. */
+    .hp-incidents :is(.c-kind, .c-target, .c-num, .c-diag, .c-time:nth-last-child(3)) {
+        display: none;
+    }
+
+    /* A toolbar's controls take whole lines: the name field and refresh on one, the status
+       line under them, not a column of single words squeezed between them. */
+    .hp-filters {
+        gap: 0.6rem 0.8rem;
+        padding: 0.7rem 0.8rem;
+    }
+
+    .hp-filters label {
+        flex: 1 1 9rem;
+        min-width: 0;
+    }
+
+    .hp-filters label select {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .hp-filter-status {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        margin-left: 0;
+        gap: 0.5rem 0.8rem;
+    }
+
+    .hp-filter-status input {
+        flex: 1 1 10rem;
+        min-width: 0;
+    }
+
+    .hp-planner-search input[type="search"] {
+        min-width: 0;
+    }
+
+    .hp-planner-walk {
+        flex-wrap: wrap;
+    }
+
+    .hp-planner-later {
+        flex-wrap: wrap;
+        margin-left: 0;
+    }
+
+    .hp-planner-walk button {
+        white-space: nowrap;
+    }
+
+    /* Long references and commands wrap rather than push the card wider than the screen - but
+       not in a table, which scrolls instead: there it broke a column one letter to a line. */
+    :is(.mono, code):not(.hp-table *) {
+        overflow-wrap: anywhere;
+    }
+}
+
+/* A finger, not a pointer: iOS zooms the page into any field whose text is under 16px and does
+   not zoom back out, and the small segmented buttons were 19px tall. */
+@media (pointer: coarse) {
+    select,
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    textarea {
+        font-size: max(16px, var(--text-xl));
+    }
+
+    .hp-seg button,
+    .hp-seg > a,
+    .hp-seg.small button {
+        min-height: 2.2rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
+
+/* The narrowest phones (an iPhone SE, 320px): the mark without its word keeps the bar on one
+   line - the mode beside it is what must stay. */
+@media (max-width: 380px) {
+    .hp-brand-name {
+        display: none;
+    }
+}

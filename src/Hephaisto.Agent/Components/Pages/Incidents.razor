@@ -177,6 +177,7 @@
        firing again and again, and that is decided once per alert, not once per incident. *@
     <section class="hp-section" data-testid="incident-groups">
         <h2>by alert <span class="hp-count">@_groups.Count</span> <span class="hp-muted">the incidents this filter shows, by the alert that opened them</span></h2>
+        <div class="hp-table-scroll">
         <table class="hp-table hp-incident-groups">
             <thead>
                 <tr>
@@ -212,6 +213,7 @@
                 }
             </tbody>
         </table>
+        </div>
         @if (_groups.Count > GroupsShown)
         {
             <p class="hp-muted">and @(_groups.Count - GroupsShown) more alerts; the alert filter has them all.</p>
@@ -232,6 +234,7 @@
 }
 else
 {
+    <div class="hp-table-scroll">
     <table class="hp-table hp-incidents">
         <thead>
             <tr>
@@ -362,6 +365,7 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 @code {

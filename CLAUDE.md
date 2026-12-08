@@ -859,8 +859,9 @@ and `Pages/Moved.razor` sends `/codefixes`, `/codefixes/{id}` (an incident's att
   away, later - testids `planner-today-*`, `planner-leftover-*`, `planner-away-*`, `planner-later-*`),
   *backlog* (grouped or by status), *new issue*, *search*, and the weekly review's own page.
 - **e2e**: `incidents.spec.ts` (fires its own alerts at the webhook, `WEBHOOK_TOKEN` when the
-  install has one, and closes them again), `today.spec.ts`, `work.spec.ts`, `navigation.spec.ts`
-  and `planner.spec.ts` run in CI
+  install has one, and closes them again), `today.spec.ts`, `work.spec.ts`, `navigation.spec.ts`,
+  `planner.spec.ts` and `devices.spec.ts` (#335: phones and a tablet - no page wider than the
+  screen, the tabs a bar at the foot, 16px fields) run in CI
   (job `e2e-ui`, kind + the GitHub stand-in, `values-pager.yaml` + `values-dev-github.yaml`).
   Sessions are seeded through `POST /api/runner/report` with the stand-in's token, for issues of
   `acme/e2e-ui`, which is on no board. The stand-in has no pull requests for the reviewer and no

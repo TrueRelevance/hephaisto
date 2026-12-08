@@ -148,6 +148,7 @@
     <section class="g-sec">
       <h2>Hard component 1 — the incident table row</h2>
       <p class="g-note">Nine columns, dense, and the row that carries the most state per pixel.</p>
+      <div class="hp-table-scroll">
       <table class="hp-table">
         <thead><tr>
           <th class="c-state">state</th><th class="c-sev">sev</th><th class="c-kind">kind</th>
@@ -212,6 +213,7 @@
         </tr>
         </tbody>
       </table>
+      </div>
     </section>
 
     <section class="g-sec">
@@ -638,6 +640,7 @@ Events:
         <span class="hp-codefix-count"><span class="glyph">!</span> <strong class="mono">1</strong> awaiting approval</span>
         <span class="hp-codefix-count"><span class="glyph">+</span> <strong class="mono">3</strong> PRs opened in the last 7 days</span>
       </div>
+      <div class="hp-table-scroll">
       <table class="hp-table hp-codefixes">
         <thead><tr>
           <th class="c-state">state</th><th class="c-cf-incident">incident or issue</th><th class="c-target">workload</th>
@@ -769,6 +772,7 @@ Events:
         </tr>
         </tbody>
       </table>
+      </div>
     </section>
 
     <section class="g-sec">
@@ -952,6 +956,7 @@ so the first callback after a cold start throws NullReferenceException.</pre>
         An issue assigned to Hephaisto's account in <span class="mono">acme/api, acme/worker</span>
         becomes a work item. Its plan is answered on the issue or on the attempt's page.
       </p>
+      <div class="hp-table-scroll">
       <table class="hp-table hp-codefixes">
         <thead><tr>
           <th class="c-state">state</th><th class="c-cf-incident">issue</th><th class="c-cf-repo">repository</th>
@@ -1018,6 +1023,7 @@ so the first callback after a cold start throws NullReferenceException.</pre>
         </tr>
         </tbody>
       </table>
+      </div>
 
       <header class="hp-detail-header" data-testid="codefix-detail" style="margin-top:1.4rem">
         <h1>code fix <span class="mono">acme/api#412</span></h1>
@@ -1204,6 +1210,7 @@ Closes acme/api#412
 
         <aside class="hp-planner-queue">
           <h4>today <span class="hp-count">3</span></h4>
+          <div class="hp-table-scroll">
           <table class="hp-table">
             <tbody>
               <tr><td class="c-mark"><span class="mono sev-critical">P0</span></td><td><a class="mono" href="#">acme/billing#88</a> <span class="hp-cf-line">Refund webhook is retried after a 200</span></td></tr>
@@ -1211,14 +1218,18 @@ Closes acme/api#412
               <tr><td class="c-mark"><span class="mono hp-faint">--</span></td><td><a class="mono" href="#">acme/web#240</a> <span class="hp-cf-line">Dark mode for the invoice view</span></td></tr>
             </tbody>
           </table>
+          </div>
           <h4>put away for today <span class="hp-count">2</span></h4>
+          <div class="hp-table-scroll">
           <table class="hp-table">
             <tbody>
               <tr class="is-away"><td class="c-mark"><span class="glyph">-</span></td><td><a class="mono" href="#">acme/infra#31</a> <span class="hp-cf-line">mongo-3 cannot keep up with replication</span></td></tr>
               <tr class="is-away"><td class="c-mark"><span class="glyph">-</span></td><td><a class="mono" href="#">acme/api#405</a> <span class="hp-cf-line">Paginate the audit export</span></td></tr>
             </tbody>
           </table>
+          </div>
           <h4>up next <span class="hp-count">86</span></h4>
+          <div class="hp-table-scroll">
           <table class="hp-table">
             <tbody>
               <tr><td class="c-mark"><span class="hp-planner-ids"><span class="hp-state st-awaiting"><span class="glyph">+</span></span><span class="mono sev-info">P2</span></span></td><td><a class="mono" href="#">acme/planning#9</a> <span class="hp-cf-line">every sub-issue done &middot; Epic: one dashboard per pipeline</span></td></tr>
@@ -1227,6 +1238,7 @@ Closes acme/api#412
               <tr><td class="c-mark"></td><td class="hp-muted">and 83 more</td></tr>
             </tbody>
           </table>
+          </div>
         </aside>
       </div>
 
@@ -1247,6 +1259,7 @@ Closes acme/api#412
             <span class="hp-muted">18 open &middot; 1 for today</span>
           </span>
         </div>
+        <div class="hp-table-scroll">
         <table class="hp-table">
           <thead>
             <tr><th class="c-prio">prio</th><th class="c-issue">issue</th><th>status</th><th>Area</th><th>pull requests</th><th>last activity</th><th class="c-act">this day</th></tr>
@@ -1282,6 +1295,7 @@ Closes acme/api#412
             </tr>
           </tbody>
         </table>
+        </div>
       </section>
 
       <!-- The today view's top: the one issue worked on right now. -->

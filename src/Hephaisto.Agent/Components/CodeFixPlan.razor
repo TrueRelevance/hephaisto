@@ -145,6 +145,7 @@
             <span class="hp-warn"><span class="glyph">!</span> @Attempt.DeniedToolCalls.Count denied tool call@(Attempt.DeniedToolCalls.Count == 1 ? "" : "s")</span>
             <span class="hp-muted">— the coder asked for something its sandbox refused</span>
         </summary>
+        <div class="hp-table-scroll">
         <table class="hp-table">
             <thead>
                 <tr><th>tool</th><th>input</th><th>reason</th></tr>
@@ -160,6 +161,7 @@
                 }
             </tbody>
         </table>
+        </div>
     </details>
 }
 

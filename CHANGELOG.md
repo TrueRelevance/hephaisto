@@ -83,6 +83,14 @@ everything happening now.
   (30 min) of taking it, or no runner at all: the same investigation goes to the Job. At most
   `maxOnRunner` (2) at once; the executor's switches (in-process, emergency stop, latch) keep it
   off the runner too.
+- **The console on a phone** (rc11, #335): an iPhone 14 Pro is a screen it is read on. Below
+  720px the four tabs are a bar at the foot of the screen, the top bar keeps the mark, the mode,
+  *more* and the profile's initial, and nothing is wider than the screen - the incident list
+  (1579px on a 393px screen before) and the planner's walk (1120px, its comments one letter to a
+  line) included. A table wider than a phone or a tablet scrolls inside its card; the incident
+  list on a phone shows state, severity, title and how long. Form fields are 16px on a touch
+  screen, so iOS no longer zooms into them, and the segmented buttons are a finger's height. A
+  desktop renders exactly what it did.
 
 ### Upgrading
 - **rc3: restart the runner** (`runner/start.sh --restart`) for human titles and *open in Claude
