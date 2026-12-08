@@ -86,8 +86,10 @@ for (const name of [...PHONES, ...TABLETS]) {
       for (const path of await pages(page)) {
         await open(page, path);
         const w = await width(page);
-        expect(w.page, `${path} scrolls sideways on ${name}: ${w.page}px on a ${w.screen}px screen`).toBeLessThanOrEqual(w.screen);
-        expect(w.narrowRows, `${path} on ${name} has a table narrower than its card`).toEqual([]);
+        // Soft, so that one run names every page that is too wide, not only the first: CI's
+        // install showed /status at 373px on an iPhone SE and checked nothing after it.
+        expect.soft(w.page, `${path} scrolls sideways on ${name}: ${w.page}px on a ${w.screen}px screen`).toBeLessThanOrEqual(w.screen);
+        expect.soft(w.narrowRows, `${path} on ${name} has a table narrower than its card`).toEqual([]);
       }
     });
   });
