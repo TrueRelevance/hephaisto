@@ -326,6 +326,7 @@ else
 
                     <aside class="hp-planner-queue" data-testid="planner-rail">
                         <h4>today <span class="hp-count" data-testid="planner-rail-today-count">@ForToday.Count</span></h4>
+                        <div class="hp-table-scroll">
                         <table class="hp-table">
                             <tbody>
                                 @foreach (var e in ForToday)
@@ -341,10 +342,12 @@ else
                                 }
                             </tbody>
                         </table>
+                        </div>
 
                         <h4>put away for today <span class="hp-count" data-testid="planner-rail-away-count">@PutAway.Count</span></h4>
                         @if (PutAway.Count > 0)
                         {
+                            <div class="hp-table-scroll">
                             <table class="hp-table">
                                 <tbody>
                                     @foreach (var e in PutAway.Take(RailRows))
@@ -360,9 +363,11 @@ else
                                     }
                                 </tbody>
                             </table>
+                            </div>
                         }
 
                         <h4>up next <span class="hp-count">@(_order.Count - _index - 1)</span></h4>
+                        <div class="hp-table-scroll">
                         <table class="hp-table">
                             <tbody>
                                 @foreach (var upcoming in _order.Skip(_index + 1).Take(RailRows).Select(Known).Where(e => e is not null).Select(e => e!))
@@ -396,6 +401,7 @@ else
                                 }
                             </tbody>
                         </table>
+                        </div>
                     </aside>
                 </div>
             }
@@ -411,6 +417,7 @@ else
                 }
                 else
                 {
+                    <div class="hp-table-scroll">
                     <table class="hp-table">
                         <tbody>
                             @foreach (var e in PlannedToday)
@@ -431,6 +438,7 @@ else
                             }
                         </tbody>
                     </table>
+                    </div>
                 }
             </section>
 
@@ -442,6 +450,7 @@ else
                         Planned on an earlier day and still open. Keep each for today, put it away for today, plan it for
                         tomorrow or next week, or put it back into the backlog; closing it is here too.
                     </p>
+                    <div class="hp-table-scroll">
                     <table class="hp-table">
                         <tbody>
                             @foreach (var e in LeftOver)
@@ -466,6 +475,7 @@ else
                             }
                         </tbody>
                     </table>
+                    </div>
                 </section>
             }
             <section class="hp-section">
@@ -476,6 +486,7 @@ else
                 }
                 else
                 {
+                    <div class="hp-table-scroll">
                     <table class="hp-table">
                         <tbody>
                             @foreach (var e in PutAway)
@@ -488,12 +499,14 @@ else
                             }
                         </tbody>
                     </table>
+                    </div>
                 }
             </section>
             @if (Later.Count > 0)
             {
                 <section class="hp-section" data-testid="planner-later">
                     <h2>planned for a later day <span class="hp-count">@Later.Count</span></h2>
+                    <div class="hp-table-scroll">
                     <table class="hp-table">
                         <tbody>
                             @foreach (var e in Later)
@@ -507,6 +520,7 @@ else
                             }
                         </tbody>
                     </table>
+                    </div>
                 </section>
             }
         }
@@ -532,6 +546,7 @@ else
             }
             else
             {
+                <div class="hp-table-scroll">
                 <table class="hp-table">
                     <tbody>
                         @foreach (var hit in SearchHits)
@@ -563,6 +578,7 @@ else
                         }
                     </tbody>
                 </table>
+                </div>
             }
         }
         else if (ViewName == ViewBoard && _snapshot.Board is { } kanban)
@@ -829,6 +845,7 @@ else
                         }
                     </div>
 
+                    <div class="hp-table-scroll">
                     <table class="hp-table">
                         <thead>
                             <tr>
@@ -903,6 +920,7 @@ else
                             }
                         </tbody>
                     </table>
+                    </div>
                 </section>
             }
         }

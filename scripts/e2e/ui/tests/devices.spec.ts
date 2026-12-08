@@ -18,11 +18,17 @@ function screen(name: keyof typeof devices) {
 }
 
 const PHONES = ['iPhone 14 Pro', 'iPhone SE', 'Pixel 7'] as const;
-const TABLETS = ['iPad Mini'] as const;
+const TABLETS = ['iPad Mini', 'iPad Mini landscape'] as const;
 
-/** The tabs' pages, the menu's, and - where the install has them - an issue's and an incident's. */
+/**
+ * The tabs' pages, every page of the menu, the planner's views and the weekly review, and -
+ * where the install has them - an issue's and an incident's.
+ */
 async function pages(page: Page): Promise<string[]> {
-  const paths = ['/', '/planner', '/planner?view=all', '/planner?view=board', '/agents', '/incidents', '/status', '/search', '/account'];
+  const paths = [
+    '/', '/planner', '/planner?view=all', '/planner?view=board', '/planner/review', '/agents', '/incidents',
+    '/health', '/status', '/search', '/account',
+  ];
 
   const planner = await (await page.request.get('/api/planner')).json().catch(() => null);
   const item = planner?.items?.find((i: { repository?: string }) => i.repository);
@@ -61,6 +67,14 @@ async function width(page: Page) {
   return page.evaluate(() => ({
     screen: document.documentElement.clientWidth,
     page: document.documentElement.scrollWidth,
+    // A table whose rows are narrower than its card: what a table made a block to scroll does
+    // when it FITS - its rows shrink to their content and leave an empty band in the card.
+    narrowRows: [...document.querySelectorAll<HTMLTableElement>('table.hp-table')]
+      .filter(t => t.rows.length > 0 && t.getBoundingClientRect().width > 0)
+      .map(t => ({ card: t.clientWidth, rows: t.rows[0].getBoundingClientRect().width }))
+      // Two 1px borders and sub-pixel rounding apart; the band this catches is hundreds wide.
+      .filter(t => t.rows < t.card - 4)
+      .map(t => `${Math.round(t.rows)}px of rows in a ${t.card}px card`),
   }));
 }
 
@@ -73,6 +87,7 @@ for (const name of [...PHONES, ...TABLETS]) {
         await open(page, path);
         const w = await width(page);
         expect(w.page, `${path} scrolls sideways on ${name}: ${w.page}px on a ${w.screen}px screen`).toBeLessThanOrEqual(w.screen);
+        expect(w.narrowRows, `${path} on ${name} has a table narrower than its card`).toEqual([]);
       }
     });
   });

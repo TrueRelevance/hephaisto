@@ -3408,20 +3408,16 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
 
 /* A table wider than the screen scrolls inside its own card, never the page: the page keeps
    the screen's width, so the bar and every heading stay where they are. A tablet as well as a
-   phone - the incident list is laid out for about 1200px. */
+   phone - the incident list is laid out for about 1200px. The scroll is the wrapper's, not the
+   table's: a table made a block to scroll puts its rows in an anonymous box that shrinks to its
+   content, and a table that FITS then draws its rows narrower than its own card. The padding
+   is room for the card's shadow, which a scrolling box would clip; the margin gives it back. */
 @media (max-width: 1100px) {
-    .hp-table {
-        display: block;
-        max-width: 100%;
+    .hp-table-scroll {
         overflow-x: auto;
         overscroll-behavior-x: contain;
-    }
-
-    /* A table of rows alone (the walk's rail) still spans its card: its one body is the table
-       box then, and no header row has columns to keep in step with. */
-    .hp-table > tbody:only-child {
-        display: table;
-        width: 100%;
+        padding: 0.1rem 0.8rem 1rem;
+        margin: -0.1rem -0.8rem -1rem;
     }
 }
 
