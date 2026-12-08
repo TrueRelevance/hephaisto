@@ -158,6 +158,11 @@ test.describe('the today page', () => {
     await expect(detail.getByTestId('planner-detail-stage')).toHaveAttribute('data-stage', 'open');
     await expect(detail.getByTestId('planner-detail-actions')).toBeVisible();
     await expect(detail.getByTestId('planner-agent-start').or(detail.getByTestId('planner-agent-stop'))).toBeVisible();
+    // An open issue can be marked done from its page whatever its stage - not suggested while
+    // nobody has worked on it, so not the primary action.
+    await expect(detail.getByTestId('planner-stage-done')).toBeVisible();
+    await expect(detail.getByTestId('planner-stage-done')).toHaveAttribute('data-suggested', 'false');
+    await expect(detail.getByTestId('planner-stage-done')).not.toHaveClass(/hp-submit/);
     await expect(detail.getByTestId('issue-pulls')).toBeVisible();
     await expect(detail.getByTestId('issue-timeline').getByTestId('issue-event').first()).toContainText('opened by');
     await expect(detail.getByTestId('planner-comments')).toBeVisible();

@@ -98,6 +98,9 @@ everything happening now.
   as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
+- **An issue's page offers *mark done* at every stage** (rc11, #335), not only once its stage
+  says it can be done: a merged issue whose deployment is still being checked had no way to be
+  closed there. It is the primary button only at *ready to close*.
 - **Navigation**: *today*, *planning*, *agents & PRs*, *incidents*; health, status, search and
   account under *more*. The incident list moved from `/` to `/incidents`.
 - **Planning** (`/planner`) opens on *plan the day*, with the day's lists below the walk (planned,

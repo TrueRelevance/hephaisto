@@ -1681,10 +1681,14 @@ else
                 @if (item.Open && itemId is { } openId)
                 {
                     <div class="hp-drawer-actions" data-testid="planner-detail-actions">
-                        @if (card.Stage == TodayStage.CanBeDone)
-                        {
-                            <button type="button" class="hp-submit" data-testid="planner-stage-done" disabled="@RowLocked" @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
-                        }
+                        @* Every open issue can be marked done from its own page (owner, 2026-12-08: a
+                           merged issue whose deployment was still being checked had no button). The
+                           primary action only when its stage says it can be; otherwise a plain button
+                           that says what is still under way. *@
+                        <button type="button" class="@(card.Stage == TodayStage.CanBeDone ? "hp-submit" : null)" data-testid="planner-stage-done"
+                                data-suggested="@(card.Stage == TodayStage.CanBeDone ? "true" : "false")" disabled="@RowLocked"
+                                title="@(card.Stage == TodayStage.CanBeDone ? "close the issue on GitHub as done" : $"close the issue on GitHub as done now, although it is {card.Word}")"
+                                @onclick="() => CloseAsync(openId, false, thenNext: false)">mark done</button>
                         @if (Triage.Enabled && card.Stage is TodayStage.Open or TodayStage.PlanToReview)
                         {
                             <button type="button" class="@(card.Stage == TodayStage.Open ? "hp-submit" : null)" data-testid="planner-stage-analyse" disabled="@RowLocked"
