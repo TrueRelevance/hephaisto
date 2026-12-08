@@ -3635,6 +3635,18 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
         margin-left: 0;
     }
 
+    /* A connection on the status page: its glyph and name on one line, what it said under
+       them. Three columns kept a detail with an address in it wider than an iPhone SE. */
+    .hp-conn {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .hp-conn > :nth-child(3n) {
+        grid-column: 1 / -1;
+        overflow-wrap: anywhere;
+        margin-bottom: 0.3rem;
+    }
+
     .hp-planner-walk button {
         white-space: nowrap;
     }
