@@ -57,6 +57,10 @@ everything happening now.
   *accept: works*. It writes `Settled check: works` (or `Startup check: works`) on the issue in
   the person's name, with the commit and what the check had said, and takes `not verified` off
   for the settled check - instead of writing that comment by hand.
+- **Close with a reason** ([#339](https://github.com/TrueRelevance/hephaisto/issues/339), rc11):
+  the planner card's close row has a box for why. With text in it, *close: done* and *close: not
+  planned* post it as the person's comment first, then close the issue; when the comment is
+  refused, the issue stays open. In the walk too, which has no comment box of its own.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so
