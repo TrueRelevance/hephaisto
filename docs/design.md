@@ -416,10 +416,19 @@ past.
 
 ## What this does not cover, and is honest about
 
-- **There is no responsive design.** Zero width breakpoints. The tables are laid out expecting
-  roughly 1200px of room, and below that they scroll inside themselves rather than reflowing. This
-  console is opened on a desktop by somebody on call; a phone layout has never been attempted and
-  should not be claimed.
+- **A phone is supported, a phone design is not separate** (#335). The desktop layout is the
+  design; below it, a few width queries and one pointer query at the end of `app.css` adapt it,
+  and a desktop renders nothing of them. Between 721 and 1000px (a phone on its side, a tablet
+  upright) the bar keeps its tabs on one line: the mark without its word. Below 1100px a table wider than the screen scrolls inside
+  its card (the tables are laid out for about 1200px and do not reflow). Below 900px the planner's
+  walk is one column. Below 720px the four tabs are a bar at the foot of the screen - the top bar
+  must not get a `backdrop-filter` there, it would become the tab bar's containing block and draw
+  it over itself - the incident list drops the columns its page repeats, and toolbars take whole
+  lines. Below 380px the brand's word goes and the mark stays. On a coarse pointer, form fields are
+  at least 16px (iOS zooms into anything smaller and does not zoom back) and segmented buttons a
+  finger's height. The visual baselines are at a desktop's width; what holds the phone is
+  `scripts/e2e/ui/tests/devices.spec.ts` - no page wider than an iPhone 14 Pro, an iPhone SE, a
+  Pixel 7 or an iPad mini, the tab bar at the foot, 16px fields.
 - **There is no spacing scale.** See rule 4.
 - **The theme choice lives in one browser.** System, light or dark is chosen on the account page
   and remembered in `localStorage`, so it does not follow a person to another machine. Storing it
