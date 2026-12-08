@@ -1188,6 +1188,14 @@ test.describe('planner', () => {
       await expect(row.getByTestId('today-state')).toHaveText('merged');
       await expect(row.getByTestId('today-link')).toHaveText('#271');
 
+      // Its own page offers mark done too, as the primary action and the first of its row (#335).
+      await open(page, `/issue/${ref(merged!).replace('#', '/')}`);
+      const stageDone = page.getByTestId('planner-stage-done');
+      await expect(stageDone).toHaveAttribute('data-suggested', 'true');
+      await expect(stageDone).toHaveClass(/hp-submit/);
+      await expect(page.getByTestId('planner-detail-actions').locator('button').first()).toHaveAttribute('data-testid', 'planner-stage-done');
+      await open(page, '/');
+
       // The circuit first: the button is enabled once the page is live and knows the name.
       const done = row.getByTestId('today-action');
       await expect(done).toHaveAttribute('data-action', 'mark-done');
