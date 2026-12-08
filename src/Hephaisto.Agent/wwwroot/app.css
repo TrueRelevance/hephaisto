@@ -3686,3 +3686,10 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
         display: none;
     }
 }
+
+/* The reason that goes with closing an issue (#339): the row's full width, the buttons under it. */
+.hp-planner-close textarea {
+    flex: 1 1 100%;
+    font-family: inherit;
+    font-size: var(--text-root);
+}

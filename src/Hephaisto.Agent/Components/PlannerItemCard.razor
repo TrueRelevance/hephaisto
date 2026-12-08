@@ -1,4 +1,5 @@
 @using Hephaisto.Core.Planning
+@using Hephaisto.Agent.Planner
 @preservewhitespace true
 
 @*
@@ -322,12 +323,19 @@
             </span>
         </div>
 
-        <div class="hp-field">
+        <div class="hp-field hp-planner-close">
             <span class="hp-label">close</span>
+            @if (Open)
+            {
+                @* A reason goes with either button as the person's comment, posted before the issue closes (#339). *@
+                <textarea rows="2" maxlength="@PlannerService.MaxComment" @bind="_closeWhy" @bind:event="oninput" disabled="@Locked"
+                          placeholder="why (optional) - posted as your comment before the issue closes"
+                          data-testid="planner-close-why"></textarea>
+            }
             <button type="button" class="@(SuggestsClose ? "hp-submit" : null)" data-testid="planner-close" data-how="done"
-                    disabled="@Locked" @onclick="() => OnClose.InvokeAsync(false)">close: done</button>
+                    disabled="@Locked" @onclick="() => CloseAsync(false)">@(HasWhy ? "close: done, with this" : "close: done")</button>
             <button type="button" data-testid="planner-close" data-how="not planned"
-                    disabled="@Locked" @onclick="() => OnClose.InvokeAsync(true)">close: not planned</button>
+                    disabled="@Locked" @onclick="() => CloseAsync(true)">@(HasWhy ? "close: not planned, with this" : "close: not planned")</button>
             @if (Open && SuggestsClose)
             {
                 <span class="hp-muted" data-testid="planner-suggested">suggested: @Display.PlannerReasonWord(Entry.Reason)</span>
@@ -449,8 +457,25 @@
     [Parameter]
     public EventCallback<PlannerDay> OnDay { get; set; }
 
+    /// <summary>Close: not planned or not, and the reason written for it, posted first when there is one.</summary>
     [Parameter]
-    public EventCallback<bool> OnClose { get; set; }
+    public EventCallback<(bool NotPlanned, string? Comment)> OnClose { get; set; }
+
+    /// <summary>The reason for closing, as written so far.</summary>
+    private string _closeWhy = string.Empty;
+
+    private bool HasWhy => Open && !string.IsNullOrWhiteSpace(_closeWhy);
+
+    private async Task CloseAsync(bool notPlanned)
+    {
+        await OnClose.InvokeAsync((notPlanned, HasWhy ? _closeWhy.Trim() : null));
+
+        // Closed: the reason is on the issue. Still open, the reason stays to be seen, with the page's message.
+        if (!Open)
+        {
+            _closeWhy = string.Empty;
+        }
+    }
 
     /// <summary>The console's own page of an issue of the board, or null: what the issue's references link to.</summary>
     [Parameter]

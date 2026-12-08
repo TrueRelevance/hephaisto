@@ -252,6 +252,38 @@ public sealed class PlannerServiceTests
         audit.Rows.Single().Type.Should().Be(PlannerService.AuditClose);
     }
 
+    [Fact]
+    public async Task A_reason_given_with_close_is_the_persons_comment_and_is_posted_before_the_issue_closes()
+    {
+        // hephaisto#339: Cait#387 was closed as not planned from the planner without a word on why.
+        var (planner, github, _, audit) = Build();
+
+        var result = await planner.CloseAsync("PVTI_431", true, "flo", Ct, comment: "  Superseded by the attribution rework.  ");
+
+        result.Outcome.Should().Be(PlannerActionOutcome.Done);
+        result.Message.Should().Be("closed as not planned, the reason is on the issue");
+        github.Calls.Where(c => c.StartsWith("comment ", StringComparison.Ordinal) || c.StartsWith("close ", StringComparison.Ordinal))
+            .Should().Equal("comment acme/api#431", "close I_431 NOT_PLANNED");
+        github.Comments.Single().Comment.Body.Should().Be("<!-- hephaisto:planner-comment:flo -->\nSuperseded by the attribution rework.\n\n<sub>Written by flo in Hephaisto's planner.</sub>");
+        audit.Rows.Select(r => r.Type).Should().Equal(PlannerService.AuditComment, PlannerService.AuditClose);
+        result.Snapshot.Entry("PVTI_431").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_reason_that_is_refused_leaves_the_issue_open_and_a_blank_one_is_no_comment()
+    {
+        var (planner, github, _, _) = Build();
+
+        var refused = await planner.CloseAsync("PVTI_431", true, "flo", Ct, comment: new string('x', PlannerService.MaxComment + 1));
+
+        refused.Outcome.Should().NotBe(PlannerActionOutcome.Done);
+        refused.Message.Should().StartWith("the reason was not posted, so the issue is still open");
+        github.Calls.Should().NotContain(c => c.StartsWith("close ", StringComparison.Ordinal) || c.StartsWith("comment ", StringComparison.Ordinal));
+
+        (await planner.CloseAsync("PVTI_431", false, "flo", Ct, comment: "   ")).Message.Should().Be("closed as done");
+        github.Calls.Should().NotContain(c => c.StartsWith("comment ", StringComparison.Ordinal));
+    }
+
     // --- the day ------------------------------------------------------------------------------
 
     [Fact]

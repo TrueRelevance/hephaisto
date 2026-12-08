@@ -313,7 +313,7 @@ else
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="_showDescription" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(id, day, thenNext: day != PlannerDay.Undecided)"
-                                         OnClose="notPlanned => CloseAsync(id, notPlanned, thenNext: true)"
+                                         OnClose="close => CloseAsync(id, close.NotPlanned, thenNext: true, close.Comment)"
                                          OnField="choice => FieldAsync(id, choice.Field, choice.Option)"
                                          OnAssign="choice => AssignAsync(id, choice.Login, choice.Assign)"
                                          OnSchedule="when => PlanLaterAsync(id, when, thenNext: true)"
@@ -1748,7 +1748,7 @@ else
                                          Busy="_busy" LockedBecause="@LockedBecause"
                                          DescriptionOpen="true" OnToggleDescription="ToggleDescriptionAsync"
                                          OnDay="day => DayAsync(itemId!, day, thenNext: false)"
-                                         OnClose="notPlanned => CloseAsync(itemId!, notPlanned, thenNext: false)"
+                                         OnClose="close => CloseAsync(itemId!, close.NotPlanned, thenNext: false, close.Comment)"
                                          OnField="choice => FieldAsync(itemId!, choice.Field, choice.Option)"
                                          OnAssign="choice => AssignAsync(itemId!, choice.Login, choice.Assign)"
                                          OnSchedule="when => PlanLaterAsync(itemId!, when, thenNext: false)"
@@ -1887,8 +1887,8 @@ else
     /// Closing an issue is the end of deciding about it, so the walk goes on - as it does after
     /// today and not today. Its card is still there one step back, and says what was done.
     /// </summary>
-    private Task CloseAsync(string itemId, bool notPlanned, bool thenNext) =>
-        ActAsync(itemId, (actor, ct) => Service.CloseAsync(itemId, notPlanned, actor, ct), thenNext);
+    private Task CloseAsync(string itemId, bool notPlanned, bool thenNext, string? comment = null) =>
+        ActAsync(itemId, (actor, ct) => Service.CloseAsync(itemId, notPlanned, actor, ct, comment: comment), thenNext);
 
     private Task FieldAsync(string itemId, string field, string option) =>
         ActAsync(itemId, (actor, ct) => Service.SetFieldAsync(itemId, field, option, actor, ct), thenNext: false);

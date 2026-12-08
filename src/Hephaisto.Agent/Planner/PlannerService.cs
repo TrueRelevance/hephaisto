@@ -250,7 +250,36 @@ public sealed class PlannerService(
             return (PlannerActionOutcome.Done, $"{boardField.Name} set to {chosen.Name}", item with { Fields = fields, FieldsChangedAt = changedAt });
         });
 
-    public Task<PlannerActionResult> CloseAsync(string itemId, bool notPlanned, string actor, CancellationToken ct, AuditOrigin? origin = null) =>
+    public async Task<PlannerActionResult> CloseAsync(string itemId, bool notPlanned, string actor, CancellationToken ct, AuditOrigin? origin = null, string? comment = null)
+    {
+        // A reason given with the click is the person's comment, posted before the issue closes
+        // (#339): when GitHub or the rules refuse it, the issue stays open and nothing is lost.
+        if (Enabled && !string.IsNullOrWhiteSpace(comment))
+        {
+            var snapshot = await ReadAsync(refresh: false, ct).ConfigureAwait(false);
+
+            if (snapshot.Entry(itemId) is not { } entry)
+            {
+                return new(PlannerActionOutcome.NotFound, "that item is not among the board's open issues", snapshot);
+            }
+
+            var (outcome, message, _) = await CommentAsync(entry.Item.Repository, entry.Item.Number, comment, actor, ct, origin).ConfigureAwait(false);
+
+            if (outcome != PlannerActionOutcome.Done)
+            {
+                return new(outcome, $"the reason was not posted, so the issue is still open: {message}", snapshot);
+            }
+
+            var closed = await CloseOnlyAsync(itemId, notPlanned, actor, ct, origin).ConfigureAwait(false);
+
+            return closed.Done ? closed with { Message = $"{closed.Message}, the reason is on the issue" }
+                : closed with { Message = $"the reason is on the issue, but it is still open: {closed.Message}" };
+        }
+
+        return await CloseOnlyAsync(itemId, notPlanned, actor, ct, origin).ConfigureAwait(false);
+    }
+
+    private Task<PlannerActionResult> CloseOnlyAsync(string itemId, bool notPlanned, string actor, CancellationToken ct, AuditOrigin? origin) =>
         ActAsync(itemId, actor, origin, ct, async (client, board, entry) =>
         {
             var item = entry.Item;
