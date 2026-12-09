@@ -276,6 +276,44 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_person_asks_for_a_reviewed_head_to_be_reviewed_again_and_it_is_the_next_round()
+    {
+        // #341: CaitUrlScraper#40 kept a review written with the prompt before #340, at its head.
+        var (runner, gh, launcher) = Build(o => o.MaxReviewsPerPullRequest = 3);
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Requests.Should().BeEmpty();
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready, "nothing blocks: what #40 showed");
+
+        var (started, message) = await runner.ReviewAgainAsync(Repo, 12, "flo", Ct);
+
+        started.Should().BeTrue(message);
+        message.Should().Be("reviewing again, round 2");
+        var request = launcher.Requests.Should().ContainSingle().Subject;
+        request.PullRequest.HeadSha.Should().Be(Head1);
+        request.PreviousReviews.Should().ContainSingle().Which.Sha.Should().Be(Head1);
+        (await runner.ReviewAgainAsync(Repo, 12, "flo", Ct)).Message.Should().Be("a review of it is running already");
+
+        await runner.PassAsync(Ct);
+        gh.Posted.Single().Body.Should().Contain("round 2 of 3");
+
+        // Reviewed again, it is reviewed: the next pass starts nothing by itself.
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1), Posted(2, Head1, "request_changes", 2)];
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Requests.Should().ContainSingle();
+
+        gh.Reviews[12] = [.. gh.Reviews[12], Posted(3, Head1, "comment", 3)];
+        await runner.PassAsync(Ct, listNow: true);
+        var spent = await runner.ReviewAgainAsync(Repo, 12, "flo", Ct);
+        spent.Started.Should().BeFalse();
+        spent.Message.Should().EndWith("a person takes over");
+        launcher.Requests.Should().ContainSingle("its rounds are used up");
+        (await runner.ReviewAgainAsync(Repo, 99, "flo", Ct)).Started.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_head_moved_by_a_merge_of_its_base_is_no_new_round()
     {
         var (runner, gh, launcher) = Build();

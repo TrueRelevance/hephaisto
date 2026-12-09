@@ -67,6 +67,11 @@ everything happening now.
   not need - is a finding that names the simpler shape, and blocks when that shape removes a
   whole component. The reviewer reads every rule in dev-context's `.claude/rules/`, not only
   those whose paths it touched, and may not ask for extra code "to be safe" itself.
+- **Review again** ([#341](https://github.com/TrueRelevance/hephaisto/issues/341), rc14): a
+  reviewed pull request on the agents page has *review again* for an approver. Its current head
+  is reviewed as the next round, without the settle wait, and counts against
+  `maxReviewsPerPullRequest`; refused while a review of it runs or when its rounds are used up.
+  Until now a head with a review was never looked at again, also after the prompt changed.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so

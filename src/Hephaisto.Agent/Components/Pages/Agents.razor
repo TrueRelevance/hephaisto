@@ -4,11 +4,14 @@
 @using Hephaisto.Agent.Deployments
 @using Hephaisto.Agent.Planner
 @using Hephaisto.Agent.Reviews
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
 @inject AgentBoard Board
 @inject PullRequestReviewRunner Reviews
 @inject DeploymentTracker Deployments
 @inject PlannerService Planner
 @inject Microsoft.Extensions.Options.IOptionsMonitor<Hephaisto.Agent.GitHub.GitHubOptions> GitHubOptions
+@inject IAuthorizationService Authorization
 @implements IDisposable
 
 @*
@@ -234,6 +237,16 @@
                             {
                                 <a class="hp-planner-details hp-submit" href="@reviewHref" target="_blank" rel="noopener noreferrer" data-testid="work-review">review #@r.Number</a>
                             }
+                            @if (_viewer.MayDecide && r is { State: PullRequestReviewState.Reviewed or PullRequestReviewState.Ready, ClosedAt: null } && r.Rounds < max)
+                            {
+                                @* #341: a reviewed head is never looked at again by itself - after the prompt or the rules changed, a person asks. *@
+                                <button type="button" data-testid="work-review-again" disabled="@_busy"
+                                        title="Claude reviews this head again, as round @(r.Rounds + 1) of @max" @onclick="() => ReviewAgainAsync(r)">review again</button>
+                            }
+                            @if (_said is { } said && said.Reference == r.Reference)
+                            {
+                                <span class="@(said.Ok ? "hp-yes" : "hp-error")" data-testid="work-review-again-said">@said.Text</span>
+                            }
                         </div>
                     </article>
                 }
@@ -365,6 +378,36 @@
         r.State == PullRequestReviewState.Merged
             ? Deployments.Recent.FirstOrDefault(d => d.PullRequests.Any(p => string.Equals(p.Reference, r.Reference, StringComparison.OrdinalIgnoreCase)))
             : null;
+
+    [Inject]
+    private AuthenticationStateProvider? AuthProvider { get; set; }
+
+    private ConsoleViewer _viewer = ConsoleViewer.Anonymous;
+    private bool _busy;
+    private (string Reference, bool Ok, string Text)? _said;
+
+    protected override async Task OnInitializedAsync() =>
+        _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
+
+    private async Task ReviewAgainAsync(PullRequestReviewRow r)
+    {
+        if (_busy || !_viewer.MayDecide)
+        {
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var (started, message) = await Reviews.ReviewAgainAsync(r.Repository, r.Number, _viewer.SignedInAs ?? "an approver", CancellationToken.None);
+            _said = (r.Reference, started, message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     protected override void OnInitialized()
     {
