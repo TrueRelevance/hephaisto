@@ -61,6 +61,12 @@ everything happening now.
   the planner card's close row has a box for why. With text in it, *close: done* and *close: not
   planned* post it as the person's comment first, then close the issue; when the comment is
   refused, the issue stays open. In the walk too, which has no comment box of its own.
+- **Reviews push for simplicity** ([#340](https://github.com/TrueRelevance/hephaisto/issues/340)):
+  the pull request review checks simplicity second, after correctness. An over-built change - an
+  interface with one implementation, an option nobody asked for, retry or state the problem does
+  not need - is a finding that names the simpler shape, and blocks when that shape removes a
+  whole component. The reviewer reads every rule in dev-context's `.claude/rules/`, not only
+  those whose paths it touched, and may not ask for extra code "to be safe" itself.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so
