@@ -14,6 +14,11 @@ request's own diff - its base merged in, as in a stack of pull requests where a 
 below - is no new round: each review carries a hash of the change it reviewed, and an equal hash
 means it was reviewed already.
 
+**Review now.** When the author is done and you want the review before the five minutes are over,
+a waiting pull request on the agents & PRs page has *review now* for an approver. It skips only the
+wait: a head or a change that has its review is not reviewed twice, and the rounds and the Job slots
+still count. *Review again* is the one for a head that has its review.
+
 ## How a review happens
 
 1. Every `pollInterval` (two minutes) Hephaisto lists the open pull requests of each repository

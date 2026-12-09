@@ -72,6 +72,10 @@ everything happening now.
   is reviewed as the next round, without the settle wait, and counts against
   `maxReviewsPerPullRequest`; refused while a review of it runs or when its rounds are used up.
   Until now a head with a review was never looked at again, also after the prompt changed.
+- **Review now** ([#342](https://github.com/TrueRelevance/hephaisto/issues/342)): a pull request
+  that is waiting on the agents page has *review now* for an approver. Its head is reviewed at once
+  instead of after `settleFor`; nothing else is skipped - a head or a change that has its review is
+  not reviewed twice, and the rounds and Job slots count as before.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so

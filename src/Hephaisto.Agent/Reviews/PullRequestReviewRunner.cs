@@ -135,8 +135,11 @@ public sealed class PullRequestReviewRunner(
     /// <summary>key -> the head whose review this process saw, so an unchanged head costs no read of its reviews.</summary>
     private readonly ConcurrentDictionary<string, (string Head, int Rounds, PostedReview? Last)> seen = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>key -> the head a person asked to have reviewed again (#341), until its Job starts.</summary>
-    private readonly ConcurrentDictionary<string, string> again = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// key -> the head a person asked about, until its Job starts: <c>Again</c> reviews it even when
+    /// it has its review (#341); otherwise only its settle wait is skipped (#342).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (string Head, bool Again)> asked = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private string? botLogin;
@@ -189,7 +192,19 @@ public sealed class PullRequestReviewRunner(
     /// or the team's rules changed, a head that has its review is otherwise never looked at again.
     /// An approver's click, as "look now" is; the head counts as unreviewed until its Job starts.
     /// </summary>
-    public async Task<(bool Started, string Message)> ReviewAgainAsync(string repository, int number, string actor, CancellationToken ct)
+    public Task<(bool Started, string Message)> ReviewAgainAsync(string repository, int number, string actor, CancellationToken ct) =>
+        AskAsync(repository, number, actor, again: true, ct);
+
+    /// <summary>
+    /// Reviews a waiting pull request's head now, without the settle wait (#342): the author is
+    /// done and a person wants the review before <see cref="GitHubPullRequestReviewOptions.SettleFor"/>
+    /// has passed. Nothing else is skipped - a head or a change that has its review is not reviewed
+    /// twice, and the rounds and the Job slots still count. An approver's click, as "review again" is.
+    /// </summary>
+    public Task<(bool Started, string Message)> ReviewNowAsync(string repository, int number, string actor, CancellationToken ct) =>
+        AskAsync(repository, number, actor, again: false, ct);
+
+    private async Task<(bool Started, string Message)> AskAsync(string repository, int number, string actor, bool again, CancellationToken ct)
     {
         var key = Key(repository, number);
 
@@ -213,16 +228,27 @@ public sealed class PullRequestReviewRunner(
             return (false, $"its {row.Rounds} rounds are used up: a person takes over");
         }
 
-        again[key] = row.HeadSha;
-        seen.TryRemove(key, out _);
-        failed.TryRemove(key, out _);
-        logger.LogInformation("{Actor} asked for {PullRequest} to be reviewed again at {Head}.", actor, row.Reference, row.HeadSha[..Math.Min(12, row.HeadSha.Length)]);
+        if (!again && row.State != PullRequestReviewState.Waiting)
+        {
+            return (false, "it is not waiting for a review");
+        }
+
+        asked[key] = (row.HeadSha, again);
+
+        if (again)
+        {
+            seen.TryRemove(key, out _);
+            failed.TryRemove(key, out _);
+        }
+
+        logger.LogInformation("{Actor} asked for {PullRequest} to be reviewed {How} at {Head}.",
+            actor, row.Reference, again ? "again" : "now", row.HeadSha[..Math.Min(12, row.HeadSha.Length)]);
 
         await PassAsync(ct, listNow: true).ConfigureAwait(false);
 
         if (running.ContainsKey(key))
         {
-            return (true, $"reviewing again, round {row.Rounds + 1}");
+            return (true, $"reviewing {(again ? "again" : "now")}, round {row.Rounds + 1}");
         }
 
         // The page's rounds can be a pass old; the pass just read them from GitHub.
@@ -230,7 +256,7 @@ public sealed class PullRequestReviewRunner(
 
         if (read is { } spent && spent.Rounds >= github.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest)
         {
-            again.TryRemove(key, out _);
+            asked.TryRemove(key, out _);
             return (false, $"its {spent.Rounds} rounds are used up: a person takes over");
         }
 
@@ -305,7 +331,7 @@ public sealed class PullRequestReviewRunner(
 
             // A quiet pull request leaves its labels as they are: one that waits for a person
             // keeps its ready label while it waits.
-            if (Quiet(pr, o, now) is { } quiet && !running.ContainsKey(key) && !again.ContainsKey(key))
+            if (Quiet(pr, o, now) is { } quiet && !running.ContainsKey(key) && !asked.ContainsKey(key))
             {
                 var known = seen.TryGetValue(key, out var k) ? k : default;
                 rows.Add(new PullRequestReviewRow(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
@@ -413,6 +439,11 @@ public sealed class PullRequestReviewRunner(
             failed.TryRemove(key, out _);
         }
 
+        foreach (var key in asked.Keys.Where(k => !open.Contains(k)).ToList())
+        {
+            asked.TryRemove(key, out _);
+        }
+
         Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot);
         Changed?.Invoke();
     }
@@ -492,9 +523,12 @@ public sealed class PullRequestReviewRunner(
         {
             // Bigger rounds, not more of them: a head is reviewed once the pull request has been
             // quiet for SettleFor, so an author's burst of pushes, merges and replies is one round.
-            var asked = again.TryGetValue(key, out var head) && head == pr.HeadSha;
+            // A person who asked about this head skips the wait; only "again" also skips the
+            // checks for a review it has.
+            var ask = asked.TryGetValue(key, out var a) && a.Head == pr.HeadSha ? a : default;
+            var again = ask.Again;
 
-            if (!asked && now - pr.UpdatedAt < o.SettleFor)
+            if (ask.Head is null && now - pr.UpdatedAt < o.SettleFor)
             {
                 return Row(PullRequestReviewState.Waiting, known.Rounds, known.Last,
                     $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} minutes");
@@ -509,9 +543,15 @@ public sealed class PullRequestReviewRunner(
 
             var ours = PullRequestReviewText.Ours(reviews.Value!, bot);
             var last = ours.Count > 0 ? ours[^1] : null;
-            var reviewed = !asked && ours.Any(r => r.Sha == pr.HeadSha);
+            var reviewed = !again && ours.Any(r => r.Sha == pr.HeadSha);
             known = (reviewed || ours.Count >= o.MaxReviewsPerPullRequest ? pr.HeadSha : string.Empty, ours.Count, last);
             seen[key] = known;
+
+            if (reviewed || ours.Count >= o.MaxReviewsPerPullRequest)
+            {
+                // What was asked is done or cannot be: the page was a pass old.
+                asked.TryRemove(key, out _);
+            }
 
             if (!reviewed && ours.Count < o.MaxReviewsPerPullRequest)
             {
@@ -521,8 +561,9 @@ public sealed class PullRequestReviewRunner(
                 var files = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
                 var diff = files.Ok ? PullRequestReviewText.DiffHash(files.Value!) : null;
 
-                if (!asked && diff is not null && last?.Diff == diff)
+                if (!again && diff is not null && last?.Diff == diff)
                 {
+                    asked.TryRemove(key, out _);
                     seen[key] = (pr.HeadSha, ours.Count, last);
                     return Row(PullRequestReviewState.Reviewed, ours.Count, last,
                         $"the head moved to {pr.HeadSha[..7]} but the change is the one reviewed at {last.Sha[..7]} (its base was merged in): no new round");
@@ -583,7 +624,7 @@ public sealed class PullRequestReviewRunner(
                 job => PullRequestReviewJobSpec.RequestConfigMap(attemptId, c, json, job),
                 ct).ConfigureAwait(false);
 
-            again.TryRemove(key, out _);
+            asked.TryRemove(key, out _);
             running[key] = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, jobName, now, diff);
             failed.TryRemove(key, out _);
             logger.LogInformation("Claude is reviewing {PullRequest} at {Head}, round {Round}, in Job {Job}.", reference, pr.HeadSha[..12], round, jobName);

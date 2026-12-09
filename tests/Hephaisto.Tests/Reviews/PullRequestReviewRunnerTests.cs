@@ -276,6 +276,63 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_person_asks_for_a_settling_pull_request_to_be_reviewed_now_and_it_skips_the_wait()
+    {
+        // #342: Cait#411 was finished when it was opened, and waited five minutes all the same.
+        var clock = new TestClock(DateTimeOffset.UnixEpoch.AddMinutes(14));
+        var (runner, gh, launcher) = Build(clock: clock);
+        gh.Open.Add(Pr(12, Head1)); // updated two minutes ago
+
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Waiting);
+        launcher.Requests.Should().BeEmpty();
+
+        var (started, message) = await runner.ReviewNowAsync(Repo, 12, "flo", Ct);
+
+        started.Should().BeTrue(message);
+        message.Should().Be("reviewing now, round 1");
+        launcher.Requests.Should().ContainSingle().Which.PullRequest.HeadSha.Should().Be(Head1);
+        (await runner.ReviewNowAsync(Repo, 12, "flo", Ct)).Message.Should().Be("a review of it is running already");
+
+        await runner.PassAsync(Ct);
+        gh.Posted.Should().ContainSingle();
+
+        // Reviewed, it is not waiting: "now" asks for nothing more, "again" is the way to another round.
+        gh.Reviews[12] = [Posted(1, Head1, "request_changes", 1)];
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Reviewed);
+        (await runner.ReviewNowAsync(Repo, 12, "flo", Ct)).Message.Should().Be("it is not waiting for a review");
+
+        // A new push settles again, as it would have without the click.
+        gh.Open[0] = Pr(12, Head2) with { UpdatedAt = clock.UtcNow };
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().Note.Should().Contain("settling");
+        launcher.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Review_now_skips_only_the_wait_and_a_change_that_has_its_review_is_not_reviewed_twice()
+    {
+        var clock = new TestClock(DateTimeOffset.UnixEpoch.AddMinutes(14));
+        var (runner, gh, launcher) = Build(clock: clock);
+        var change = Change("@@ -1 +1 @@\n-a\n+b");
+        gh.Open.Add(Pr(12, Head2)); // its base was merged in two minutes ago ...
+        gh.Reviews[12] = [new GitHubPullRequestReview(1, new GitHubAccount(Bot, 9), "COMMENTED",
+            PullRequestReviewText.Body(Result("comment", "Fine."), Head1, 1, 5, diff: PullRequestReviewText.DiffHash(change)), Head1, null, "u")];
+        gh.Files[12] = change;      // ... and the change is the one reviewed
+
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().Note.Should().Contain("settling");
+
+        var (started, message) = await runner.ReviewNowAsync(Repo, 12, "flo", Ct);
+
+        started.Should().BeFalse();
+        message.Should().Contain("no new round");
+        launcher.Requests.Should().BeEmpty();
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Reviewed);
+    }
+
+    [Fact]
     public async Task A_person_asks_for_a_reviewed_head_to_be_reviewed_again_and_it_is_the_next_round()
     {
         // #341: CaitUrlScraper#40 kept a review written with the prompt before #340, at its head.

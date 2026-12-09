@@ -241,7 +241,13 @@
                             {
                                 @* #341: a reviewed head is never looked at again by itself - after the prompt or the rules changed, a person asks. *@
                                 <button type="button" data-testid="work-review-again" disabled="@_busy"
-                                        title="Claude reviews this head again, as round @(r.Rounds + 1) of @max" @onclick="() => ReviewAgainAsync(r)">review again</button>
+                                        title="Claude reviews this head again, as round @(r.Rounds + 1) of @max" @onclick="() => AskAsync(r, again: true)">review again</button>
+                            }
+                            @if (_viewer.MayDecide && r is { State: PullRequestReviewState.Waiting, ClosedAt: null } && r.Rounds < max)
+                            {
+                                @* #342: the author is done - review without the settle wait. *@
+                                <button type="button" data-testid="work-review-now" disabled="@_busy"
+                                        title="Claude reviews this head now, without waiting until nothing has happened on it for a while" @onclick="() => AskAsync(r, again: false)">review now</button>
                             }
                             @if (_said is { } said && said.Reference == r.Reference)
                             {
@@ -389,7 +395,7 @@
     protected override async Task OnInitializedAsync() =>
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
 
-    private async Task ReviewAgainAsync(PullRequestReviewRow r)
+    private async Task AskAsync(PullRequestReviewRow r, bool again)
     {
         if (_busy || !_viewer.MayDecide)
         {
@@ -400,7 +406,10 @@
 
         try
         {
-            var (started, message) = await Reviews.ReviewAgainAsync(r.Repository, r.Number, _viewer.SignedInAs ?? "an approver", CancellationToken.None);
+            var actor = _viewer.SignedInAs ?? "an approver";
+            var (started, message) = again
+                ? await Reviews.ReviewAgainAsync(r.Repository, r.Number, actor, CancellationToken.None)
+                : await Reviews.ReviewNowAsync(r.Repository, r.Number, actor, CancellationToken.None);
             _said = (r.Reference, started, message);
         }
         finally
