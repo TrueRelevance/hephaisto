@@ -18,7 +18,7 @@ namespace Hephaisto.Agent.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
@@ -533,6 +533,38 @@ namespace Hephaisto.Agent.Persistence.Migrations
                         .HasDatabaseName("ux_planner_review_verdicts_issue");
 
                     b.ToTable("planner_review_verdicts", (string)null);
+                });
+
+            modelBuilder.Entity("Hephaisto.Agent.Persistence.ReviewerSettingRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<string>("ChangedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("model");
+
+                    b.Property<string>("SecondModel")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("second_model");
+
+                    b.HasKey("Id")
+                        .HasName("pk_reviewer_setting");
+
+                    b.ToTable("reviewer_setting", (string)null);
                 });
 
             modelBuilder.Entity("Hephaisto.Agent.Persistence.TeamsBotMessage", b =>

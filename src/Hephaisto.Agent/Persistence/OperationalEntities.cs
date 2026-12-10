@@ -97,6 +97,32 @@ public sealed class WorkloadActionLock
 }
 
 /// <summary>
+/// Which model reviews pull requests, and which gives a second opinion beside it (#343). One row,
+/// id <c>singleton</c>, set in the console by an approver.
+/// </summary>
+/// <remarks>
+/// Unlike the agent's mode this is set from a web form on purpose: it chooses who writes a review
+/// - advice on GitHub - and grants nothing. A missing row is the coder's own Claude and no second
+/// opinion, which is what an install did before it existed.
+/// </remarks>
+public sealed class ReviewerSettingRow
+{
+    public const string SingletonId = "singleton";
+
+    public string Id { get; set; } = SingletonId;
+
+    /// <summary>The reviewer's model id; null: the coder's model, in a Job.</summary>
+    public string? Model { get; set; }
+
+    /// <summary>A second model that reviews every head too, and posts its own review; null: none.</summary>
+    public string? SecondModel { get; set; }
+
+    public string? ChangedBy { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+}
+
+/// <summary>
 /// The database arm of the kill switch, and the latch the runaway backstop trips.
 /// </summary>
 /// <remarks>

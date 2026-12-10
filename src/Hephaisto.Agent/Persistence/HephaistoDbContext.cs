@@ -77,6 +77,8 @@ public sealed class HephaistoDbContext(DbContextOptions<HephaistoDbContext> opti
 
     public DbSet<AgentModeRow> AgentModeRows => Set<AgentModeRow>();
 
+    public DbSet<ReviewerSettingRow> ReviewerSettings => Set<ReviewerSettingRow>();
+
     public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
 
     public DbSet<CodeFixAttempt> CodeFixAttempts => Set<CodeFixAttempt>();
@@ -725,6 +727,16 @@ public sealed class HephaistoDbContext(DbContextOptions<HephaistoDbContext> opti
                 ChangedBy = "hephaisto/system",
                 ChangedAt = DateTimeOffset.UnixEpoch,
             });
+        });
+
+        b.Entity<ReviewerSettingRow>(e =>
+        {
+            e.ToTable("reviewer_setting");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Id).HasMaxLength(32);
+            e.Property(r => r.Model).HasMaxLength(80);
+            e.Property(r => r.SecondModel).HasMaxLength(80);
+            e.Property(r => r.ChangedBy).HasMaxLength(256);
         });
 
         b.Entity<NotificationDelivery>(e =>

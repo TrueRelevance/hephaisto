@@ -52,7 +52,10 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<Planner.Review.ReviewReader>();
         services.TryAddSingleton<Planner.Review.ReviewActions>();
 
-        // Pull request reviews (v0.16.0), registered always so its page and API say "off".
+        // Pull request reviews (v0.16.0), registered always so its page and API say "off". Who
+        // reviews is chosen in the console (#343); an OpenAI model's review goes to the runner.
+        services.TryAddSingleton<Reviews.IReviewerSettings, Reviews.EfReviewerSettings>();
+        services.TryAddSingleton<Reviews.RunnerReviews>();
         services.TryAddSingleton<Reviews.PullRequestReviewRunner>();
 
         // Coding agents on a developer machine (v0.16.0), registered always: the runner's door

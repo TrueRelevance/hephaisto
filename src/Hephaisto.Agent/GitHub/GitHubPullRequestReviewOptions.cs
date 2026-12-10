@@ -83,6 +83,33 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// <summary>Where a repository is cloned from: <c>&lt;CloneBaseUrl&gt;/&lt;owner&gt;/&lt;repo&gt;</c>. GitHub Enterprise Server's host, or a stand-in.</summary>
     public string CloneBaseUrl { get; set; } = "https://github.com";
 
+    /// <summary>
+    /// The models the console offers as the reviewer and as the second opinion (#343). A model
+    /// whose id starts with <c>claude</c> reviews in the coder Job; any other is OpenAI's and
+    /// reviews on the developer machine, through the Codex CLI signed in there. Empty:
+    /// <see cref="DefaultModels"/>. Which of them reviews is chosen in the console.
+    /// </summary>
+    public List<ReviewerModelOption> Models { get; set; } = [];
+
+    public static readonly IReadOnlyList<ReviewerModelOption> DefaultModels =
+    [
+        new() { Id = "claude-opus-5-5", Label = "Opus 5.5" },
+        new() { Id = "claude-fable-5-2", Label = "Fable 5.2" },
+        new() { Id = "gpt-6.2-astra", Label = "GPT-6.2 Astra" },
+        new() { Id = "gpt-6.2-sol", Label = "GPT-6.2 Sol" },
+    ];
+
+    public IReadOnlyList<ReviewerModelOption> OfferedModels() => Models.Count > 0 ? Models : DefaultModels;
+
+    /// <summary>How long a review for the developer machine waits for a runner to take it. The reviewer's then falls back to Claude in a Job; a second opinion is left out.</summary>
+    public TimeSpan RunnerPickUpWithin { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a runner has for a review it took.</summary>
+    public TimeSpan RunnerDeadline { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Codex's reasoning effort on the runner: <c>low</c>, <c>medium</c>, <c>high</c> or <c>xhigh</c>.</summary>
+    public string RunnerReasoningEffort { get; set; } = "high";
+
     public IReadOnlyList<string> Problems()
     {
         if (!Enabled)
@@ -152,6 +179,21 @@ public sealed partial class GitHubPullRequestReviewOptions
             problems.Add("GitHub:PullRequestReview:MaxReviewsPerPullRequest must be between 1 and 20.");
         }
 
+        foreach (var model in Models.Where(m => !ModelId().IsMatch(m.Id ?? string.Empty)))
+        {
+            problems.Add($"GitHub:PullRequestReview:Models entry '{model.Id}' is not a model id (letters, digits, '.', '-', '_', ':').");
+        }
+
+        if (RunnerReasoningEffort is not ("low" or "medium" or "high" or "xhigh"))
+        {
+            problems.Add("GitHub:PullRequestReview:RunnerReasoningEffort must be low, medium, high or xhigh.");
+        }
+
+        if (RunnerPickUpWithin < TimeSpan.FromMinutes(1) || RunnerDeadline < TimeSpan.FromMinutes(2) || RunnerDeadline > TimeSpan.FromHours(2))
+        {
+            problems.Add("GitHub:PullRequestReview:RunnerPickUpWithin must be at least a minute, and RunnerDeadline between 2 minutes and 2 hours.");
+        }
+
         return problems;
     }
 
@@ -182,4 +224,21 @@ public sealed partial class GitHubPullRequestReviewOptions
 
     [GeneratedRegex(@"^([A-Za-z0-9][A-Za-z0-9-]*)/\*$")]
     private static partial Regex OwnerWildcard();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")]
+    internal static partial Regex ModelId();
+}
+
+/// <summary>A model the console offers as a pull request's reviewer (#343).</summary>
+public sealed class ReviewerModelOption
+{
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>What the console and the review say. Empty: the id.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>Claude's models review in the coder Job; every other one on the developer machine, through Codex.</summary>
+    public bool OnRunner => !Id.StartsWith("claude", StringComparison.OrdinalIgnoreCase);
+
+    public string Name => string.IsNullOrWhiteSpace(Label) ? Id : Label;
 }

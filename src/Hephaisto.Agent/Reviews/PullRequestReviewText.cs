@@ -10,7 +10,17 @@ namespace Hephaisto.Agent.Reviews;
 /// <summary>A review of Hephaisto's, as its marker states it.</summary>
 /// <param name="Round">1 for the first review of the pull request.</param>
 /// <param name="Diff">The hash of the pull request's own change that was reviewed (<see cref="PullRequestReviewText.DiffHash"/>); null on a review from before v0.16.0-rc2.</param>
-public sealed record PostedReview(long Id, string Sha, string Verdict, int Round, string Summary, DateTimeOffset? At, string Url, string? Diff = null);
+/// <param name="Model">The model that wrote it (#343); null on a review from before, which was Claude's.</param>
+/// <param name="Second">A second opinion beside the reviewer's (#343): posted, read, compared - and never the review that counts.</param>
+public sealed record PostedReview(long Id, string Sha, string Verdict, int Round, string Summary, DateTimeOffset? At, string Url, string? Diff = null, string? Model = null, bool Second = false);
+
+/// <summary>Who wrote a review (#343), as its text and its second marker say.</summary>
+/// <param name="Model">The model id; empty for the coder's own.</param>
+/// <param name="InsteadOf">Why the chosen model did not review and Claude did, when it did not.</param>
+public sealed record ReviewAuthor(string Model, string Name, bool OnRunner, bool Second = false, string? InsteadOf = null)
+{
+    public string MarkerModel => string.IsNullOrWhiteSpace(Model) ? "claude" : Model;
+}
 
 /// <summary>
 /// What a review says on GitHub, and how one of Hephaisto's is known again (v0.16.0). Pure: the
@@ -32,6 +42,13 @@ public sealed record PostedReview(long Id, string Sha, string Verdict, int Round
 public static partial class PullRequestReviewText
 {
     public const string MarkerPrefix = "<!-- hephaisto:pr-review";
+
+    /// <summary>
+    /// Who wrote it (#343): a marker of its own before the review's, so that a runner or a
+    /// Hephaisto that predates it still reads the review's marker as it always did.
+    /// </summary>
+    public static string AuthorMarker(ReviewAuthor by) =>
+        $"<!-- hephaisto:pr-review-by model={by.MarkerModel} second={(by.Second ? "true" : "false")} -->";
 
     public const int MaxSummary = 6000;
 
@@ -77,7 +94,8 @@ public static partial class PullRequestReviewText
             return null;
         }
 
-        var summary = review.Body[..m.Index].Trim();
+        var by = AuthorRegex().Match(review.Body);
+        var summary = AuthorRegex().Replace(review.Body[..m.Index], string.Empty).Trim();
         var cut = summary.IndexOf(SummaryStart, StringComparison.Ordinal);
 
         return new PostedReview(
@@ -88,7 +106,9 @@ public static partial class PullRequestReviewText
             cut >= 0 ? summary[(cut + SummaryStart.Length)..].Trim() : summary,
             review.SubmittedAt,
             review.Url,
-            m.Groups["diff"].Success ? m.Groups["diff"].Value : null);
+            m.Groups["diff"].Success ? m.Groups["diff"].Value : null,
+            by.Success ? by.Groups["model"].Value : null,
+            by.Success && by.Groups["second"].Value == "true");
     }
 
     /// <summary>Hephaisto's reviews of one pull request, oldest first.</summary>
@@ -112,7 +132,8 @@ public static partial class PullRequestReviewText
     private const string SummaryStart = "<!-- summary -->";
 
     /// <summary>The review's text: a heading, the model's summary, what happens next, and the marker last.</summary>
-    public static string Body(PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null)
+    public static string Body(
+        PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null, ReviewAuthor? by = null)
     {
         var verdict = result.Verdict ?? "comment";
         var word = verdict switch
@@ -123,7 +144,8 @@ public static partial class PullRequestReviewText
         };
 
         var sb = new StringBuilder();
-        sb.Append("**Hephaisto review** of `").Append(headSha[..Math.Min(12, headSha.Length)]).Append("`, round ")
+        sb.Append(by is { Second: true } ? $"**Hephaisto review, second opinion by {by.Name}** of `" : "**Hephaisto review** of `")
+            .Append(headSha[..Math.Min(12, headSha.Length)]).Append("`, round ")
             .Append(round).Append(" of ").Append(maxRounds).Append(": ").Append(word).Append("\n\n");
         sb.Append(SummaryStart).Append('\n');
         sb.Append(IssueComments.NeutraliseBlock(result.Summary, MaxSummary)).Append("\n\n");
@@ -143,15 +165,35 @@ public static partial class PullRequestReviewText
 
         sb.Append(round >= maxRounds
             ? "<sub>This was the last automatic review of this pull request: a person takes over from here.</sub>"
-            : "<sub>Reviewed by Claude in a read-only Job, independently of the author. Answer each comment here; a new push is reviewed again.</sub>");
+            : $"<sub>Reviewed by {Who(by)}, independently of the author. Answer each comment here; a new push is reviewed again.</sub>");
+
+        if (by is not null)
+        {
+            sb.Append("\n\n").Append(AuthorMarker(by));
+        }
+
         sb.Append("\n\n").Append(Marker(headSha, verdict, round, diff));
 
         return sb.ToString();
     }
+
+    /// <summary>The footer's "reviewed by": the model, where it ran, and why it stands in for another.</summary>
+    private static string Who(ReviewAuthor? by) => by switch
+    {
+        null => "Claude in a read-only Job",
+        { OnRunner: true } => $"{by.Name} through Codex, read-only, on the developer machine",
+        { InsteadOf: { } why } => $"{by.Name} in a read-only Job, instead of {Inert(why)}",
+        _ => $"{by.Name} in a read-only Job",
+    };
+
+    private static string Inert(string text) => IssueComments.Neutralise(text, 300);
 
     public static GitHubReviewComment Comment(PullRequestReviewComment c) =>
         new(c.Path, c.Line, IssueComments.NeutraliseBlock(c.Body, MaxComment));
 
     [GeneratedRegex(@"<!-- hephaisto:pr-review sha=(?<sha>[0-9a-f]{40,64}) verdict=(?<verdict>approve|comment|request_changes) round=(?<round>[0-9]{1,3})(?: diff=(?<diff>[0-9a-f]{12}))? -->")]
     private static partial Regex MarkerRegex();
+
+    [GeneratedRegex(@"<!-- hephaisto:pr-review-by model=(?<model>[A-Za-z0-9._:-]{1,80}) second=(?<second>true|false) -->\s*")]
+    private static partial Regex AuthorRegex();
 }

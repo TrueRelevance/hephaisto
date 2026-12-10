@@ -1,6 +1,9 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
+using Hephaisto.Agent.GitHub;
 using Hephaisto.Agent.Investigations.Jobs;
 using Hephaisto.Agent.Planner;
+using Hephaisto.Agent.Reviews;
 
 namespace Hephaisto.Agent.Agents;
 
@@ -104,8 +107,43 @@ public static class AgentEndpoints
             })
             .WithName("ReceiveRunnerInvestigation");
 
+        // A pull request review on the developer machine (#343): the runner takes it before it
+        // starts Codex - once, so two runners never review the same head - and answers it. The
+        // reviewer posts the answer; a review not taken or not answered in time goes to a Job.
+        runner.MapPost("/reviews/{attemptId:guid}/start", (Guid attemptId, HttpContext http, RunnerReviews reviews, IOptionsMonitor<GitHubOptions> github) =>
+            {
+                var (outcome, message) = reviews.Take(attemptId, RunnerName(http), github.CurrentValue.PullRequestReview.RunnerDeadline);
+
+                return outcome == RunnerReviewOutcome.Taken ? Results.Ok(new { message }) : Results.NotFound(new { message });
+            })
+            .WithName("StartRunnerReview");
+
+        runner.MapPost("/review", (RunnerReviewAnswer answer, RunnerReviews reviews) =>
+            {
+                if (answer is null || answer.AttemptId == Guid.Empty)
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["attemptId"] = ["attemptId is required."] });
+                }
+
+                var (outcome, message) = reviews.Answer(answer);
+
+                return outcome switch
+                {
+                    RunnerReviewOutcome.Taken => Results.Ok(new { message }),
+                    RunnerReviewOutcome.NotWaiting => Results.NotFound(new { message }),
+                    _ => Results.ValidationProblem(new Dictionary<string, string[]> { ["answer"] = [message] }),
+                };
+            })
+            .WithName("ReceiveRunnerReview");
+
         return runner;
     }
+
+    /// <summary>The runner's own name when it sent one (<c>?runner=</c>), else the login it authenticated with.</summary>
+    private static string RunnerName(HttpContext http) =>
+        http.Request.Query["runner"].ToString() is { Length: > 0 and <= 64 } name && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_')
+            ? name
+            : (string)http.Items[LoginItem]!;
 
     public static IEndpointRouteBuilder MapAgentEndpoints(this IEndpointRouteBuilder app)
     {

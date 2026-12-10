@@ -138,8 +138,14 @@ public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Requ
 /// identifier alone. An older Hephaisto does not send it, and the runner titles as before.
 /// </param>
 /// <param name="Open">Empty sessions the owner asked for (v0.17.0-rc3), in the owner's own group.</param>
+/// <param name="Reviews">
+/// Pull request reviews an OpenAI model does on the developer machine (#343), through the Codex
+/// CLI signed in there. A list of its own: a runner that does not know it leaves it, and Claude
+/// reviews in a Job once nobody took it.
+/// </param>
 public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null,
-    IReadOnlyList<AgentInvestigationAsk>? Investigations = null, bool HumanTitles = false, IReadOnlyList<AgentOpenAsk>? Open = null)
+    IReadOnlyList<AgentInvestigationAsk>? Investigations = null, bool HumanTitles = false, IReadOnlyList<AgentOpenAsk>? Open = null,
+    IReadOnlyList<AgentReviewAsk>? Reviews = null)
 {
     /// <summary>How long a done issue is named in <see cref="Finished"/>: long enough for a runner that was away.</summary>
     public static readonly TimeSpan FinishedFor = TimeSpan.FromDays(14);
@@ -164,7 +170,8 @@ public sealed class AgentBoard(
     IClock clock,
     Deployments.DeploymentTracker? deployments = null,
     TriageRunner? triage = null,
-    RunnerInvestigations? investigations = null) : IRunnerPresence
+    RunnerInvestigations? investigations = null,
+    RunnerReviews? runnerReviews = null) : IRunnerPresence
 {
     private readonly ConcurrentDictionary<string, AgentRunnerView> runners = new(StringComparer.OrdinalIgnoreCase);
 
@@ -253,7 +260,8 @@ public sealed class AgentBoard(
 
         if (planner.Kept is not { Board: { } board } kept)
         {
-            return new AgentWork(true, Reviewer(kept: null), agents.Label, [], "the board has not been read yet", Investigations: investigating, HumanTitles: true, Open: open);
+            return new AgentWork(true, Reviewer(kept: null), agents.Label, [], "the board has not been read yet", Investigations: investigating, HumanTitles: true, Open: open,
+                Reviews: runnerReviews?.ForRunner);
         }
 
         var openItems = kept.Entries.Select(e => e.Item).Where(i => i.Open).ToList();
@@ -310,7 +318,7 @@ public sealed class AgentBoard(
             .Select(i => i.Reference)
             .ToList();
 
-        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished, investigating, HumanTitles: true, Open: open);
+        return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished, investigating, HumanTitles: true, Open: open, Reviews: runnerReviews?.ForRunner);
     }
 
     /// <summary>

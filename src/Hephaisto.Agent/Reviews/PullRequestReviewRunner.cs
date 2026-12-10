@@ -53,6 +53,7 @@ public enum PullRequestReviewGroup
 /// <param name="Last">The newest of them, when there is one.</param>
 /// <param name="Note">Why it is skipped, or why the last Job failed.</param>
 /// <param name="ClosedAt">When it was merged or closed; null while it is open.</param>
+/// <param name="Second">The newest second opinion (#343), beside <paramref name="Last"/>.</param>
 public sealed record PullRequestReviewRow(
     string Repository,
     int Number,
@@ -66,7 +67,8 @@ public sealed record PullRequestReviewRow(
     int Rounds,
     PostedReview? Last,
     string? Note,
-    DateTimeOffset? ClosedAt = null)
+    DateTimeOffset? ClosedAt = null,
+    PostedReview? Second = null)
 {
     public string Reference => $"{Repository}#{Number}";
 
@@ -87,8 +89,26 @@ public sealed record PullRequestReviewSnapshot(bool Enabled, DateTimeOffset? Rea
     public static readonly PullRequestReviewSnapshot Off = new(false, null, [], [], null);
 }
 
-/// <summary>One Job reviewing one head.</summary>
-internal sealed record ReviewJob(string Repository, int Number, string HeadSha, int Round, bool OwnPullRequest, Guid AttemptId, string JobName, DateTimeOffset StartedAt, string? Diff = null);
+/// <summary>One review of one head: a Job's, or - <see cref="OnRunner"/> - the developer machine's (#343).</summary>
+/// <param name="JobName">The Job's name; empty while the review is with the runner.</param>
+internal sealed record ReviewJob(string Repository, int Number, string HeadSha, int Round, bool OwnPullRequest, Guid AttemptId, string JobName, DateTimeOffset StartedAt, string? Diff = null)
+{
+    public ReviewAuthor By { get; init; } = new(string.Empty, ReviewerModels.CoderDefault.Name, false);
+
+    public bool Second => By.Second;
+
+    public bool OnRunner => By.OnRunner;
+
+    /// <summary>What a Job is handed; kept so the runner's review can go to a Job instead.</summary>
+    public PullRequestReviewRequest? Request { get; init; }
+}
+
+/// <summary>What this process last read of a pull request's reviews.</summary>
+/// <param name="Head">The head with nothing left to do; anything else is read again.</param>
+internal sealed record KnownReviews(string? Head, int Rounds, PostedReview? Last, PostedReview? Second)
+{
+    public static readonly KnownReviews None = new(null, 0, null, null);
+}
 
 /// <summary>
 /// The pull request reviewer (v0.16.0): every open pull request of the listed repositories gets
@@ -116,7 +136,9 @@ public sealed class PullRequestReviewRunner(
     IOptionsMonitor<CodeFixOptions> codeFix,
     ICodeFixJobLauncher launcher,
     IClock clock,
-    ILogger<PullRequestReviewRunner> logger) : BackgroundService
+    ILogger<PullRequestReviewRunner> logger,
+    IReviewerSettings? settings = null,
+    RunnerReviews? onRunner = null) : BackgroundService
 {
     /// <summary>Beyond the Job's deadline, before a Job that never ended is given up on.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(3);
@@ -127,13 +149,20 @@ public sealed class PullRequestReviewRunner(
     /// <summary>A head whose Job failed is not asked about again sooner. A failure that repeats on every pass is a bill.</summary>
     public static readonly TimeSpan RetryFailedAfter = TimeSpan.FromHours(1);
 
+    /// <summary>slot -> its review: the pull request's key, and its key and <see cref="SecondSlot"/> for a second opinion.</summary>
     private readonly ConcurrentDictionary<string, ReviewJob> running = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>key -> (head, when, why) of the newest failed Job.</summary>
+    /// <summary>slot -> (head, when, why) of the newest failed review.</summary>
     private readonly ConcurrentDictionary<string, (string Head, DateTimeOffset At, string Why)> failed = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>key -> the head whose review this process saw, so an unchanged head costs no read of its reviews.</summary>
-    private readonly ConcurrentDictionary<string, (string Head, int Rounds, PostedReview? Last)> seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, KnownReviews> seen = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A second opinion's slot is the pull request's key and this.</summary>
+    internal const string SecondSlot = " second";
+
+    /// <summary>Who reviews, as read at the start of the pass.</summary>
+    private ReviewerChoice choice = ReviewerChoice.Default;
 
     /// <summary>
     /// key -> the head a person asked about, until its Job starts: <c>Again</c> reviews it even when
@@ -151,6 +180,39 @@ public sealed class PullRequestReviewRunner(
 
     public bool Enabled => github.CurrentValue is { Enabled: true, PullRequestReview.Enabled: true };
 
+    /// <summary>Who reviews now (#343): the reviewer's model and a second opinion's.</summary>
+    public ReviewerChoice Reviewer => settings?.Current ?? ReviewerChoice.Default;
+
+    /// <summary>
+    /// Changes who reviews (#343), from the next head on: a head that has its review is not
+    /// reviewed again because of it - <see cref="ReviewAgainAsync"/> is for that. An approver's.
+    /// </summary>
+    public async Task<(bool Changed, string Message)> SetReviewerAsync(string? model, string? secondModel, string actor, CancellationToken ct)
+    {
+        model = ReviewerModels.Normalise(model);
+        secondModel = ReviewerModels.Normalise(secondModel);
+        var o = github.CurrentValue.PullRequestReview;
+
+        if (settings is null)
+        {
+            return (false, "this install keeps no reviewer setting");
+        }
+
+        if (ReviewerModels.Problem(model, secondModel, o) is { } problem)
+        {
+            return (false, problem);
+        }
+
+        var set = await settings.SetAsync(model, secondModel, actor, ct).ConfigureAwait(false);
+        choice = set;
+        var second = set.SecondModel is null ? "no second opinion" : $"a second opinion by {ReviewerModels.Resolve(set.SecondModel, o).Name}";
+        logger.LogInformation("{Actor} set the pull request reviewer to {Model}, with {Second}.", actor, ReviewerModels.Resolve(set.Model, o).Name, second);
+        Changed?.Invoke();
+
+        return (true, $"from the next head on: {ReviewerModels.Resolve(set.Model, o).Name}, {second}");
+    }
+
+    private bool Busy(string key) => running.ContainsKey(key) || running.ContainsKey(key + SecondSlot);
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // A first pass soon after startup, then on the interval: Changed of the options is read each time.
@@ -218,7 +280,7 @@ public sealed class PullRequestReviewRunner(
             return (false, $"{repository}#{number} is not among the open pull requests");
         }
 
-        if (running.ContainsKey(key))
+        if (Busy(key))
         {
             return (false, "a review of it is running already");
         }
@@ -239,6 +301,7 @@ public sealed class PullRequestReviewRunner(
         {
             seen.TryRemove(key, out _);
             failed.TryRemove(key, out _);
+            failed.TryRemove(key + SecondSlot, out _);
         }
 
         logger.LogInformation("{Actor} asked for {PullRequest} to be reviewed {How} at {Head}.",
@@ -246,7 +309,7 @@ public sealed class PullRequestReviewRunner(
 
         await PassAsync(ct, listNow: true).ConfigureAwait(false);
 
-        if (running.ContainsKey(key))
+        if (Busy(key))
         {
             return (true, $"reviewing {(again ? "again" : "now")}, round {row.Rounds + 1}");
         }
@@ -319,6 +382,11 @@ public sealed class PullRequestReviewRunner(
             return;
         }
 
+        if (settings is not null)
+        {
+            choice = await settings.ReadAsync(ct).ConfigureAwait(false);
+        }
+
         var rows = new List<PullRequestReviewRow>();
         var problems = new List<string>();
         var now = clock.UtcNow;
@@ -331,11 +399,11 @@ public sealed class PullRequestReviewRunner(
 
             // A quiet pull request leaves its labels as they are: one that waits for a person
             // keeps its ready label while it waits.
-            if (Quiet(pr, o, now) is { } quiet && !running.ContainsKey(key) && !asked.ContainsKey(key))
+            if (Quiet(pr, o, now) is { } quiet && !Busy(key) && !asked.ContainsKey(key))
             {
-                var known = seen.TryGetValue(key, out var k) ? k : default;
+                var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;
                 rows.Add(new PullRequestReviewRow(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
-                    PullRequestReviewState.Skipped, known.Rounds, known.Last, quiet));
+                    PullRequestReviewState.Skipped, known.Rounds, known.Last, quiet, Second: known.Second));
                 return;
             }
 
@@ -350,11 +418,11 @@ public sealed class PullRequestReviewRunner(
                 return;
             }
 
-            var known = seen.TryGetValue(Key(repository, pr.Number), out var k) ? k : default;
+            var known = seen.TryGetValue(Key(repository, pr.Number), out var k) ? k : KnownReviews.None;
             rows.Add(new PullRequestReviewRow(
                 repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
                 pr.MergedAt is null ? PullRequestReviewState.Closed : PullRequestReviewState.Merged,
-                known.Rounds, known.Last, null, pr.ClosedAt));
+                known.Rounds, known.Last, null, pr.ClosedAt, known.Second));
         }
 
         // A failed read is not every pull request closing: the rows it had stay as they were, and
@@ -437,6 +505,7 @@ public sealed class PullRequestReviewRunner(
         {
             seen.TryRemove(key, out _);
             failed.TryRemove(key, out _);
+            failed.TryRemove(key + SecondSlot, out _);
         }
 
         foreach (var key in asked.Keys.Where(k => !open.Contains(k)).ToList())
@@ -456,7 +525,9 @@ public sealed class PullRequestReviewRunner(
     private async Task<PullRequestReviewRow> KeepReadyLabelAsync(
         IGitHubClient client, GitHubOpenPullRequest pr, PullRequestReviewRow row, GitHubPullRequestReviewOptions o, CancellationToken ct)
     {
-        if (row.State == PullRequestReviewState.Reviewed && row.Last is { Verdict: "approve" })
+        // A second opinion on the same head that asks for changes keeps it with the author.
+        if (row.State == PullRequestReviewState.Reviewed && row.Last is { Verdict: "approve" } last
+            && !(row.Second is { Verdict: "request_changes" } second && second.Sha == last.Sha))
         {
             row = row with { State = PullRequestReviewState.Ready };
         }
@@ -498,24 +569,23 @@ public sealed class PullRequestReviewRunner(
         IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct)
     {
         var key = Key(repository, pr.Number);
-        PullRequestReviewRow Row(PullRequestReviewState state, int rounds, PostedReview? last, string? note) =>
-            new(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt, state, rounds, last, note);
-
-        var known = seen.TryGetValue(key, out var s) ? s : default;
+        var known = seen.TryGetValue(key, out var s) ? s : KnownReviews.None;
+        PullRequestReviewRow Row(PullRequestReviewState state, string? note) =>
+            new(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt, state, known.Rounds, known.Last, note, Second: known.Second);
 
         if (pr.Draft && !o.IncludeDrafts)
         {
-            return Row(PullRequestReviewState.Skipped, known.Rounds, known.Last, "a draft: reviewed once it is ready");
+            return Row(PullRequestReviewState.Skipped, "a draft: reviewed once it is ready");
         }
 
         if (o.SkipAuthors.Contains(pr.Author.Login, StringComparer.OrdinalIgnoreCase))
         {
-            return Row(PullRequestReviewState.Skipped, known.Rounds, known.Last, $"opened by {pr.Author.Login}, whom this install does not review");
+            return Row(PullRequestReviewState.Skipped, $"opened by {pr.Author.Login}, whom this install does not review");
         }
 
-        if (running.TryGetValue(key, out var job))
+        if (RunningOf(key).FirstOrDefault() is { } job)
         {
-            return Row(PullRequestReviewState.Reviewing, job.Round - 1, known.Last, $"since {job.StartedAt:HH:mm} UTC, Job {job.JobName}");
+            return Row(PullRequestReviewState.Reviewing, RunningNote(key)) with { Rounds = job.Round - 1 };
         }
 
         // An unchanged head that was seen reviewed costs no read of its reviews.
@@ -530,80 +600,113 @@ public sealed class PullRequestReviewRunner(
 
             if (ask.Head is null && now - pr.UpdatedAt < o.SettleFor)
             {
-                return Row(PullRequestReviewState.Waiting, known.Rounds, known.Last,
-                    $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} minutes");
+                return Row(PullRequestReviewState.Waiting, $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} minutes");
             }
 
             var reviews = await client.ListPullRequestReviewsAsync(repository, pr.Number, ct).ConfigureAwait(false);
 
             if (!reviews.Ok)
             {
-                return Row(PullRequestReviewState.Waiting, known.Rounds, known.Last, $"its reviews could not be read: {reviews.Describe()}");
+                return Row(PullRequestReviewState.Waiting, $"its reviews could not be read: {reviews.Describe()}");
             }
 
             var ours = PullRequestReviewText.Ours(reviews.Value!, bot);
-            var last = ours.Count > 0 ? ours[^1] : null;
-            var reviewed = !again && ours.Any(r => r.Sha == pr.HeadSha);
-            known = (reviewed || ours.Count >= o.MaxReviewsPerPullRequest ? pr.HeadSha : string.Empty, ours.Count, last);
+            var rounds = Rounds(ours);
+            var atHead = again ? [] : ours.Where(r => r.Sha == pr.HeadSha).ToList();
+            var reviewed = atHead.Any(r => !r.Second);
+
+            // A second opinion (#343) is asked for each head the reviewer's is - or later for the
+            // same head, in the same round - and never holds the pull request up: one that cannot
+            // be had is left out for that head.
+            var secondDone = choice.SecondModel is null || atHead.Any(r => r.Second)
+                || (failed.TryGetValue(key + SecondSlot, out var sf) && sf.Head == pr.HeadSha);
+            var spent = !reviewed && rounds >= o.MaxReviewsPerPullRequest;
+            var settled = (reviewed && secondDone) || spent;
+            known = new KnownReviews(settled ? pr.HeadSha : string.Empty, rounds, ours.LastOrDefault(r => !r.Second), ours.LastOrDefault(r => r.Second));
             seen[key] = known;
 
-            if (reviewed || ours.Count >= o.MaxReviewsPerPullRequest)
+            if (settled)
             {
                 // What was asked is done or cannot be: the page was a pass old.
                 asked.TryRemove(key, out _);
             }
-
-            if (!reviewed && ours.Count < o.MaxReviewsPerPullRequest)
+            else
             {
-                // The head moved, but did the change? A merge of the base into a stacked pull
-                // request brings the base's commits and leaves the pull request's own diff as it
-                // was: that is no new round.
-                var files = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
-                var diff = files.Ok ? PullRequestReviewText.DiffHash(files.Value!) : null;
+                string? diff = null;
 
-                if (!again && diff is not null && last?.Diff == diff)
+                if (!reviewed)
                 {
-                    asked.TryRemove(key, out _);
-                    seen[key] = (pr.HeadSha, ours.Count, last);
-                    return Row(PullRequestReviewState.Reviewed, ours.Count, last,
-                        $"the head moved to {pr.HeadSha[..7]} but the change is the one reviewed at {last.Sha[..7]} (its base was merged in): no new round");
+                    // The head moved, but did the change? A merge of the base into a stacked pull
+                    // request brings the base's commits and leaves the pull request's own diff as it
+                    // was: that is no new round.
+                    var files = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
+                    diff = files.Ok ? PullRequestReviewText.DiffHash(files.Value!) : null;
+
+                    if (!again && diff is not null && known.Last is { } last && last.Diff == diff)
+                    {
+                        asked.TryRemove(key, out _);
+                        seen[key] = known = known with { Head = pr.HeadSha };
+                        return Row(PullRequestReviewState.Reviewed,
+                            $"the head moved to {pr.HeadSha[..7]} but the change is the one reviewed at {last.Sha[..7]} (its base was merged in): no new round");
+                    }
                 }
 
-                return await StartOrWaitAsync(repository, pr, bot, ours, o, now, ct, diff).ConfigureAwait(false) switch
+                var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
+                var note = reviewed ? null : await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
+
+                if (!secondDone)
                 {
-                    { } note when note.StartsWith("started", StringComparison.Ordinal) => Row(PullRequestReviewState.Reviewing, ours.Count, last, note),
-                    { } note when failed.TryGetValue(key, out var f) && f.Head == pr.HeadSha => Row(PullRequestReviewState.Failed, ours.Count, last, f.Why),
-                    var note => Row(PullRequestReviewState.Waiting, ours.Count, last, note),
-                };
+                    var secondNote = await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: true, diff, ct).ConfigureAwait(false);
+                    note ??= secondNote;
+                }
+
+                if (RunningOf(key).Any())
+                {
+                    return Row(PullRequestReviewState.Reviewing, RunningNote(key));
+                }
+
+                if (reviewed)
+                {
+                    // Its second opinion could not start; the note says why.
+                    return Row(PullRequestReviewState.Reviewed, note);
+                }
+
+                return failed.TryGetValue(key, out var f) && f.Head == pr.HeadSha
+                    ? Row(PullRequestReviewState.Failed, f.Why)
+                    : Row(PullRequestReviewState.Waiting, note);
             }
         }
 
         return known.Last is { } l && l.Sha == pr.HeadSha
-            ? Row(PullRequestReviewState.Reviewed, known.Rounds, l, null)
-            : Row(PullRequestReviewState.HandedOver, known.Rounds, known.Last, $"{known.Rounds} reviews: a person takes over");
+            ? Row(PullRequestReviewState.Reviewed, null)
+            : Row(PullRequestReviewState.HandedOver, $"{known.Rounds} reviews: a person takes over");
     }
 
-    /// <summary>Starts a Job for the head, or says why not. A note that starts with "started" is a Job.</summary>
+    /// <summary>The rounds a pull request had: a second opinion shares its round with the reviewer's.</summary>
+    internal static int Rounds(IReadOnlyList<PostedReview> ours) => ours.Count == 0 ? 0 : ours.Max(r => r.Round);
+
+    private IEnumerable<ReviewJob> RunningOf(string key) =>
+        new[] { key, key + SecondSlot }.Select(slot => running.TryGetValue(slot, out var j) ? j : null).OfType<ReviewJob>();
+
+    private string RunningNote(string key) => string.Join("; ", RunningOf(key).Select(j =>
+        $"{j.By.Name}{(j.Second ? " (second opinion)" : null)} since {j.StartedAt:HH:mm} UTC, " +
+        (j.OnRunner ? $"on {onRunner?.Find(j.AttemptId)?.Ask.Runner ?? "the developer machine, not taken yet"}" : $"Job {j.JobName}")));
+
+    /// <summary>
+    /// Starts the review of one slot - the reviewer's, or the second opinion's - or says why not.
+    /// Claude's models review in a Job; any other on the developer machine, and the reviewer's
+    /// goes to Claude in a Job when no runner is there to take it.
+    /// </summary>
     private async Task<string?> StartOrWaitAsync(
-        string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct, string? diff = null)
+        string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now,
+        int round, bool second, string? diff, CancellationToken ct)
     {
         var key = Key(repository, pr.Number);
+        var slot = second ? key + SecondSlot : key;
 
-        if (failed.TryGetValue(key, out var f) && f.Head == pr.HeadSha && now - f.At < RetryFailedAfter)
+        if (failed.TryGetValue(slot, out var f) && f.Head == pr.HeadSha && (second || now - f.At < RetryFailedAfter))
         {
-            return $"failed at {f.At:HH:mm} UTC, asked again after {f.At + RetryFailedAfter:HH:mm}: {f.Why}";
-        }
-
-        if (running.Count >= o.MaxConcurrentJobs)
-        {
-            return $"waiting for a Job slot ({o.MaxConcurrentJobs} at a time)";
-        }
-
-        var c = codeFix.CurrentValue;
-
-        if (!launcher.IsAvailable || string.IsNullOrWhiteSpace(c.Image) || string.IsNullOrWhiteSpace(c.ContextRepositoryUrl))
-        {
-            return "a review runs as a coder Job, and this install has no coder image or no dev-context to give it";
+            return second ? $"no second opinion on this head: {f.Why}" : $"failed at {f.At:HH:mm} UTC, asked again after {f.At + RetryFailedAfter:HH:mm}: {f.Why}";
         }
 
         if (pr.BaseSha.Length < 40 || pr.HeadSha.Length < 40)
@@ -611,51 +714,132 @@ public sealed class PullRequestReviewRunner(
             return "GitHub named no head or base commit";
         }
 
+        var model = ReviewerModels.Resolve(second ? choice.SecondModel : choice.Model, o);
         var attemptId = Guid.CreateVersion7();
-        var round = ours.Count + 1;
-        var request = Request(attemptId, repository, pr, ours, o, c);
+        var request = Request(attemptId, repository, pr, [.. ours.Where(r => r.Second == second)], o, codeFix.CurrentValue);
+        var job = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, string.Empty, now, diff)
+        {
+            By = new ReviewAuthor(model.Id, model.Name, model.OnRunner, second),
+            Request = request,
+        };
+
+        if (!model.OnRunner)
+        {
+            return await LaunchAsync(slot, job, ct).ConfigureAwait(false);
+        }
+
+        if (onRunner is null || RunnerAround() is not { } runner)
+        {
+            const string why = "no runner reported lately";
+
+            if (second)
+            {
+                failed[slot] = (pr.HeadSha, now, $"{model.Name} reviews on the developer machine, and {why}");
+                return $"no second opinion on this head: {failed[slot].Why}";
+            }
+
+            return await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
+        }
+
+        if (running.Values.Count(j => j.OnRunner) >= o.MaxConcurrentJobs)
+        {
+            return $"waiting for the developer machine ({o.MaxConcurrentJobs} reviews at a time)";
+        }
+
+        onRunner.Open(new AgentReviewAsk(attemptId, repository, pr.Number, pr.Url, model.Id, model.Name, o.RunnerReasoningEffort, second, round,
+            now, now + o.RunnerPickUpWithin, null, null, request));
+        Started(slot, job);
+        logger.LogInformation("{Model} is to review {Repository}#{Number} at {Head}, round {Round}{Second}, on the developer machine ({Runner} reported lately).",
+            model.Name, repository, pr.Number, pr.HeadSha[..12], round, second ? " (second opinion)" : string.Empty, runner);
+
+        return $"started on the developer machine: {model.Name}";
+    }
+
+    /// <summary>The same review by the coder's Claude in a Job, saying which model it stands in for and why.</summary>
+    private static ReviewJob InJob(ReviewJob job, string why) =>
+        job with { By = new ReviewAuthor(string.Empty, ReviewerModels.CoderDefault.Name, false, job.Second, $"{job.By.Name} ({why})") };
+
+    /// <summary>Starts a Job for the review, or says why not. A new attempt each time: a review the runner gave up has its own.</summary>
+    private async Task<string?> LaunchAsync(string slot, ReviewJob job, CancellationToken ct)
+    {
+        var o = github.CurrentValue.PullRequestReview;
+        var c = codeFix.CurrentValue;
+        var now = clock.UtcNow;
+
+        if (running.Values.Count(j => !j.OnRunner) >= o.MaxConcurrentJobs)
+        {
+            return $"waiting for a Job slot ({o.MaxConcurrentJobs} at a time)";
+        }
+
+        if (!launcher.IsAvailable || string.IsNullOrWhiteSpace(c.Image) || string.IsNullOrWhiteSpace(c.ContextRepositoryUrl))
+        {
+            return "a review runs as a coder Job, and this install has no coder image or no dev-context to give it";
+        }
+
+        var attemptId = Guid.CreateVersion7();
+        var request = job.Request! with { AttemptId = attemptId };
         var json = JsonSerializer.Serialize(request, CodeFixContract.Json);
-        var reference = $"{repository}#{pr.Number}";
+        var reference = $"{job.Repository}#{job.Number}";
 
         try
         {
             var jobName = await launcher.LaunchAsync(
-                PullRequestReviewJobSpec.Job(attemptId, reference, o, c),
-                job => PullRequestReviewJobSpec.RequestConfigMap(attemptId, c, json, job),
+                PullRequestReviewJobSpec.Job(attemptId, reference, o, c, job.By.Model),
+                k8sJob => PullRequestReviewJobSpec.RequestConfigMap(attemptId, c, json, k8sJob),
                 ct).ConfigureAwait(false);
 
-            asked.TryRemove(key, out _);
-            running[key] = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, jobName, now, diff);
-            failed.TryRemove(key, out _);
-            logger.LogInformation("Claude is reviewing {PullRequest} at {Head}, round {Round}, in Job {Job}.", reference, pr.HeadSha[..12], round, jobName);
+            Started(slot, job with { AttemptId = attemptId, JobName = jobName, StartedAt = now, Request = request });
+            logger.LogInformation("{Model} is reviewing {PullRequest} at {Head}, round {Round}{Second}, in Job {Job}.",
+                job.By.Name, reference, job.HeadSha[..12], job.Round, job.Second ? " (second opinion)" : string.Empty, jobName);
 
             return $"started Job {jobName}";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "The review Job for {PullRequest} could not be started.", reference);
-            failed[key] = (pr.HeadSha, now, $"the Job could not be started: {ex.Message}");
-            return failed[key].Why;
+            failed[slot] = (job.HeadSha, now, $"the Job could not be started: {ex.Message}");
+            return failed[slot].Why;
         }
+    }
+
+    private void Started(string slot, ReviewJob job)
+    {
+        asked.TryRemove(Key(job.Repository, job.Number), out _);
+        running[slot] = job;
+        failed.TryRemove(slot, out _);
+    }
+
+    /// <summary>A runner that reported lately, while coding agents are on; otherwise null.</summary>
+    private string? RunnerAround()
+    {
+        using var scope = scopes.CreateScope();
+        return scope.ServiceProvider.GetService<Agents.IRunnerPresence>()?.FreshRunner();
     }
 
     private async Task FollowAsync(IGitHubClient client, CancellationToken ct)
     {
         var now = clock.UtcNow;
-        var deadline = github.CurrentValue.PullRequestReview.Deadline + Grace;
+        var o = github.CurrentValue.PullRequestReview;
+        var deadline = o.Deadline + Grace;
         var any = false;
 
-        foreach (var (key, job) in running.ToArray())
+        foreach (var (slot, job) in running.ToArray())
         {
             try
             {
+                if (job.OnRunner)
+                {
+                    any |= await FollowRunnerAsync(client, slot, job, o, now, ct).ConfigureAwait(false);
+                    continue;
+                }
+
                 var observed = await launcher.ObserveAsync(job.JobName, ct).ConfigureAwait(false);
 
                 if (observed.Phase is CodeFixJobPhase.Pending or CodeFixJobPhase.Running)
                 {
                     if (now - job.StartedAt > deadline)
                     {
-                        await EndAsync(key, job, "the Job did not end within its deadline", ct).ConfigureAwait(false);
+                        await EndAsync(slot, job, "the Job did not end within its deadline", ct).ConfigureAwait(false);
                         any = true;
                     }
 
@@ -667,23 +851,23 @@ public sealed class PullRequestReviewRunner(
 
                 if (parsed.Result is not { } result)
                 {
-                    await EndAsync(key, job, observed.Phase == CodeFixJobPhase.Missing ? "the Job is gone and left no answer" : $"the Job's answer could not be read: {parsed.Violation}", ct).ConfigureAwait(false);
+                    await EndAsync(slot, job, observed.Phase == CodeFixJobPhase.Missing ? "the Job is gone and left no answer" : $"the Job's answer could not be read: {parsed.Violation}", ct).ConfigureAwait(false);
                 }
                 else if (result.Outcome != "reviewed")
                 {
-                    await EndAsync(key, job, $"Claude did not finish ({result.Outcome}){(result.Error is { } e ? $": {e}" : string.Empty)}", ct).ConfigureAwait(false);
+                    await EndAsync(slot, job, $"{job.By.Name} did not finish ({result.Outcome}){(result.Error is { } e ? $": {e}" : string.Empty)}", ct).ConfigureAwait(false);
                 }
                 else
                 {
                     var posted = await PostAsync(client, job, result, ct).ConfigureAwait(false);
-                    await EndAsync(key, job, posted, ct).ConfigureAwait(false);
+                    await EndAsync(slot, job, posted, ct).ConfigureAwait(false);
                 }
 
                 any = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogWarning(ex, "Following the review Job {Job} failed.", job.JobName);
+                logger.LogWarning(ex, "Following the review {Job} failed.", job.OnRunner ? $"of {job.Repository}#{job.Number} on the developer machine" : $"Job {job.JobName}");
             }
         }
 
@@ -694,13 +878,89 @@ public sealed class PullRequestReviewRunner(
         }
     }
 
+    /// <summary>
+    /// A review with the runner: posted once it answers; given up when no runner took it in time,
+    /// it failed there, or it was not answered in time. The reviewer's then goes to Claude in a
+    /// Job - a pull request is never left without its review because the machine was away - and a
+    /// second opinion is left out for the head.
+    /// </summary>
+    private async Task<bool> FollowRunnerAsync(IGitHubClient client, string slot, ReviewJob job, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct)
+    {
+        var state = onRunner?.Find(job.AttemptId);
+
+        if (state is { Answer: { Outcome: "reviewed" } answer })
+        {
+            var posted = await PostAsync(client, job, ResultOf(job, answer), ct).ConfigureAwait(false);
+            await EndAsync(slot, job, posted, ct).ConfigureAwait(false);
+            return true;
+        }
+
+        var why = state switch
+        {
+            null => "the review was lost on the way",
+            { Answer: { } refused } => $"it failed on {state.Value.Ask.Runner ?? "the developer machine"}: {Cap(refused.Error ?? "no reason given", 300)}",
+            { Ask.PickedUpAt: null } when now - job.StartedAt > o.RunnerPickUpWithin => $"no developer machine took it within {o.RunnerPickUpWithin.TotalMinutes:0} minutes",
+            { Ask.PickedUpAt: { } at } when now - at > o.RunnerDeadline + Grace => $"{state.Value.Ask.Runner} did not answer within {o.RunnerDeadline.TotalMinutes:0} minutes",
+            _ => null,
+        };
+
+        if (why is null)
+        {
+            return false;
+        }
+
+        if (job.Second)
+        {
+            await EndAsync(slot, job, $"{job.By.Name}: {why}", ct).ConfigureAwait(false);
+            return true;
+        }
+
+        onRunner?.Close(job.AttemptId);
+
+        if (!running.TryRemove(new KeyValuePair<string, ReviewJob>(slot, job)))
+        {
+            return false;
+        }
+
+        logger.LogWarning("{Model} did not review {Repository}#{Number} at {Head} ({Why}); Claude reviews it in a Job instead.",
+            job.By.Name, job.Repository, job.Number, job.HeadSha[..12], why);
+
+        var started = await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
+
+        if (!running.ContainsKey(slot))
+        {
+            failed[slot] = (job.HeadSha, clock.UtcNow, $"{job.By.Name}: {why}, and no Job could take it: {started}");
+        }
+
+        return true;
+    }
+
+    private static PullRequestReviewResult ResultOf(ReviewJob job, RunnerReviewAnswer a) => new()
+    {
+        AttemptId = job.AttemptId,
+        Outcome = "reviewed",
+        Verdict = a.Verdict,
+        Summary = a.Summary ?? string.Empty,
+        Comments = a.Comments ?? [],
+        HeadSha = job.HeadSha,
+        CostUsd = 0m,
+        Billing = "subscription",
+        Turns = a.Turns ?? 0,
+        SessionId = null,
+        ContextSha = null,
+        Error = null,
+        DeniedToolCalls = [],
+    };
+
     /// <summary>Posts the review; null when it was posted, else why not. A refused comment line is retried once with every comment in the text.</summary>
     private async Task<string?> PostAsync(IGitHubClient client, ReviewJob job, PullRequestReviewResult result, CancellationToken ct)
     {
         var o = github.CurrentValue.PullRequestReview;
-        var reviewEvent = PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
+
+        // A second opinion is advice beside the review that counts: a comment, whatever its verdict.
+        var reviewEvent = job.Second ? GitHubReviewEvent.Comment : PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
         var comments = result.Comments.Select(PullRequestReviewText.Comment).ToList();
-        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, diff: job.Diff);
+        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, diff: job.Diff, by: job.By);
 
         var first = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, body, comments, ct).ConfigureAwait(false);
 
@@ -715,7 +975,7 @@ public sealed class PullRequestReviewRunner(
             // 422: GitHub took a line for one outside the diff after all. The review is not lost:
             // its comments go into the text.
             logger.LogWarning("GitHub refused the review of {Repository}#{Number} with its comments ({Detail}); posting them in the text.", job.Repository, job.Number, first.Describe());
-            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, result.Comments, job.Diff);
+            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, result.Comments, job.Diff, job.By);
             var second = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, all, [], ct).ConfigureAwait(false);
 
             if (second.Ok)
@@ -732,24 +992,40 @@ public sealed class PullRequestReviewRunner(
 
     private void Remember(ReviewJob job, GitHubPullRequestReview posted, PullRequestReviewResult result)
     {
-        var last = new PostedReview(posted.Id, job.HeadSha, result.Verdict ?? "comment", job.Round, result.Summary, posted.SubmittedAt ?? clock.UtcNow, posted.Url, job.Diff);
-        seen[Key(job.Repository, job.Number)] = (job.HeadSha, job.Round, last);
+        var key = Key(job.Repository, job.Number);
+        var review = new PostedReview(posted.Id, job.HeadSha, result.Verdict ?? "comment", job.Round, result.Summary, posted.SubmittedAt ?? clock.UtcNow, posted.Url, job.Diff,
+            job.By.MarkerModel, job.Second);
+        var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;
+
+        // The head is done once its second opinion is running or not wanted; one still to start
+        // keeps it open, and the next pass reads it again.
+        var settled = choice.SecondModel is null || running.ContainsKey(key + SecondSlot);
+        seen[key] = job.Second
+            ? known with { Second = review }
+            : known with { Head = settled ? job.HeadSha : string.Empty, Rounds = Math.Max(known.Rounds, job.Round), Last = review };
+
         logger.LogInformation(
-            "Reviewed {Repository}#{Number} at {Head}: {Verdict}, {Comments} comments, ${Cost} ({Billing}).",
-            job.Repository, job.Number, job.HeadSha[..12], result.Verdict, result.Comments.Count, result.CostUsd, result.Billing);
+            "Reviewed {Repository}#{Number} at {Head} by {Model}{Second}: {Verdict}, {Comments} comments, ${Cost} ({Billing}).",
+            job.Repository, job.Number, job.HeadSha[..12], job.By.Name, job.Second ? " (second opinion)" : string.Empty, result.Verdict, result.Comments.Count, result.CostUsd, result.Billing);
     }
 
-    private async Task EndAsync(string key, ReviewJob job, string? failure, CancellationToken ct)
+    private async Task EndAsync(string slot, ReviewJob job, string? failure, CancellationToken ct)
     {
-        if (!running.TryRemove(new KeyValuePair<string, ReviewJob>(key, job)))
+        if (!running.TryRemove(new KeyValuePair<string, ReviewJob>(slot, job)))
         {
             return;
         }
 
         if (failure is not null)
         {
-            failed[key] = (job.HeadSha, clock.UtcNow, failure);
-            logger.LogWarning("The review of {Repository}#{Number} at {Head} failed: {Why}", job.Repository, job.Number, job.HeadSha[..12], failure);
+            failed[slot] = (job.HeadSha, clock.UtcNow, failure);
+            logger.LogWarning("The review of {Repository}#{Number} at {Head} by {Model} failed: {Why}", job.Repository, job.Number, job.HeadSha[..12], job.By.Name, failure);
+        }
+
+        if (job.OnRunner)
+        {
+            onRunner?.Close(job.AttemptId);
+            return;
         }
 
         try

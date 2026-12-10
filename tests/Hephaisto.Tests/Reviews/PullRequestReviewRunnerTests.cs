@@ -612,7 +612,186 @@ public class PullRequestReviewRunnerTests
             .Should().Contain(p => p.Contains("QuietFor", StringComparison.Ordinal));
     }
 
-    private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(Action<GitHubPullRequestReviewOptions>? configure = null, TestClock? clock = null)
+    // --- who reviews (#343) -----------------------------------------------------------------------
+
+    [Fact]
+    public void A_review_says_which_model_wrote_it_and_a_review_from_before_says_nothing()
+    {
+        var by = new ReviewAuthor("gpt-6.2-astra", "GPT-6.2 Astra", OnRunner: true, Second: true);
+        var body = PullRequestReviewText.Body(Result("comment", "Looks fine."), Head1, 1, 5, by: by);
+        var parsed = PullRequestReviewText.Parse(new GitHubPullRequestReview(7, new GitHubAccount(Bot, 9), "COMMENTED", body, Head1, null, "u"), Bot)!;
+
+        body.Should().StartWith("**Hephaisto review, second opinion by GPT-6.2 Astra** of");
+        body.Should().Contain("Reviewed by GPT-6.2 Astra through Codex, read-only, on the developer machine");
+        body.Should().EndWith(PullRequestReviewText.Marker(Head1, "comment", 1), "a runner or a Hephaisto from before reads the review's marker as it always did");
+        parsed.Model.Should().Be("gpt-6.2-astra");
+        parsed.Second.Should().BeTrue();
+        parsed.Summary.Should().NotContain("pr-review-by");
+
+        var old = PullRequestReviewText.Parse(Posted(1, Head1, "approve", 1), Bot)!;
+        old.Model.Should().BeNull();
+        old.Second.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_choice_names_offered_models_and_a_second_opinion_is_another_model()
+    {
+        var o = new GitHubPullRequestReviewOptions();
+
+        ReviewerModels.Problem("gpt-6.2-astra", "claude-opus-5-5", o).Should().BeNull();
+        ReviewerModels.Problem(null, null, o).Should().BeNull();
+        ReviewerModels.Problem("gpt-9", null, o).Should().Contain("not among the offered models");
+        ReviewerModels.Problem("gpt-6.2-sol", "GPT-6.2-SOL", o).Should().Contain("different model");
+        ReviewerModels.Resolve("gpt-6.2-astra", o).OnRunner.Should().BeTrue();
+        ReviewerModels.Resolve("claude-opus-5-5", o).OnRunner.Should().BeFalse();
+        ReviewerModels.Resolve(null, o).Should().BeSameAs(ReviewerModels.CoderDefault);
+    }
+
+    [Fact]
+    public async Task An_openai_reviewer_reviews_on_the_runner_and_its_answer_is_posted_under_its_name()
+    {
+        var onRunner = new RunnerReviews(new TestClock());
+        var (runner, gh, launcher) = Build(settings: new FixedReviewer("gpt-6.2-astra", null), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty("an OpenAI model does not review in a Job");
+        var ask = onRunner.ForRunner.Should().ContainSingle().Subject;
+        ask.Model.Should().Be("gpt-6.2-astra");
+        ask.Request.PullRequest.HeadSha.Should().Be(Head1);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Reviewing);
+        runner.Snapshot.Rows.Single().Note.Should().Contain("GPT-6.2 Astra").And.Contain("not taken yet");
+
+        onRunner.Take(ask.AttemptId, "macstudio", TimeSpan.FromMinutes(30)).Outcome.Should().Be(RunnerReviewOutcome.Taken);
+        onRunner.Take(ask.AttemptId, "laptop", TimeSpan.FromMinutes(30)).Outcome.Should().Be(RunnerReviewOutcome.NotWaiting, "taken once");
+        onRunner.Answer(new RunnerReviewAnswer(ask.AttemptId, "macstudio", "reviewed", "lgtm", "x", [])).Outcome.Should().Be(RunnerReviewOutcome.Invalid);
+        onRunner.Answer(new RunnerReviewAnswer(ask.AttemptId, "macstudio", "reviewed", "request_changes", "Fix the null.", [new PullRequestReviewComment("src/A.cs", 3, "Null.")]))
+            .Outcome.Should().Be(RunnerReviewOutcome.Taken);
+
+        await runner.PassAsync(Ct);
+
+        var posted = gh.Posted.Should().ContainSingle().Subject;
+        posted.Event.Should().Be(GitHubReviewEvent.RequestChanges);
+        posted.Body.Should().Contain("Reviewed by GPT-6.2 Astra through Codex").And.Contain("model=gpt-6.2-astra second=false");
+        onRunner.ForRunner.Should().BeEmpty();
+
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Reviewed);
+        runner.Snapshot.Rows.Single().Last!.Model.Should().Be("gpt-6.2-astra");
+    }
+
+    [Fact]
+    public async Task Without_a_runner_the_openai_reviewer_s_review_is_claude_s_in_a_job_and_says_so()
+    {
+        var (runner, gh, launcher) = Build(settings: new FixedReviewer("gpt-6.2-astra", null), onRunner: new RunnerReviews(new TestClock()), runner: null);
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct);
+
+        launcher.Models.Should().Equal([null], "the coder's own model");
+        gh.Posted.Single().Body.Should().Contain("instead of GPT-6.2 Astra (no runner reported lately)");
+    }
+
+    [Fact]
+    public async Task A_review_no_runner_takes_in_time_goes_to_a_job_and_one_that_failed_there_at_once()
+    {
+        var clock = new TestClock();
+        var onRunner = new RunnerReviews(clock);
+        var (runner, gh, launcher) = Build(clock: clock, settings: new FixedReviewer("gpt-6.2-sol", null), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(12, Head1));
+        gh.Open.Add(Pr(13, Head2));
+
+        await runner.PassAsync(Ct, listNow: true);
+        onRunner.ForRunner.Should().HaveCount(2);
+
+        // #13 is taken and fails on the machine: Claude takes it on the next look.
+        var failing = onRunner.ForRunner.Single(a => a.Number == 13);
+        onRunner.Take(failing.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        onRunner.Answer(new RunnerReviewAnswer(failing.AttemptId, "macstudio", "failed", null, null, null, Error: "codex is not signed in"));
+        await runner.PassAsync(Ct);
+        launcher.Requests.Should().ContainSingle().Which.PullRequest.Number.Should().Be(13);
+
+        // #12 is taken by nobody within the pick-up window.
+        clock.Advance(TimeSpan.FromMinutes(11));
+        await runner.PassAsync(Ct);
+        launcher.Requests.Select(r => r.PullRequest.Number).Should().Equal(13, 12);
+
+        await runner.PassAsync(Ct);
+        gh.Posted.Should().HaveCount(2);
+        gh.Posted.Single(p => p.Number == 13).Body.Should().Contain("instead of GPT-6.2 Sol (it failed on macstudio: codex is not signed in)");
+        gh.Posted.Single(p => p.Number == 12).Body.Should().Contain("no developer machine took it within 10 minutes");
+    }
+
+    [Fact]
+    public async Task A_second_opinion_reviews_the_same_head_in_the_same_round_and_is_posted_as_a_comment_beside_it()
+    {
+        var (runner, gh, launcher) = Build(settings: new FixedReviewer("claude-opus-5-5", "claude-fable-5-2"));
+        launcher.VerdictOf = model => model == "claude-fable-5-2" ? "request_changes" : "approve";
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Models.Should().Equal("claude-opus-5-5", "claude-fable-5-2");
+
+        await runner.PassAsync(Ct);
+        gh.Posted.Should().HaveCount(2);
+        var review = gh.Posted.Single(p => !p.Body.Contains("second opinion", StringComparison.Ordinal));
+        var second = gh.Posted.Single(p => p.Body.Contains("second opinion by Fable 5.2", StringComparison.Ordinal));
+        review.Event.Should().Be(GitHubReviewEvent.Comment, "approve is a comment unless the install approves");
+        second.Event.Should().Be(GitHubReviewEvent.Comment, "a second opinion never blocks, whatever its verdict");
+        review.Body.Should().EndWith(PullRequestReviewText.Marker(Head1, "approve", 1));
+        second.Body.Should().EndWith(PullRequestReviewText.Marker(Head1, "request_changes", 1), "the same round");
+
+        await runner.PassAsync(Ct, listNow: true);
+        var row = runner.Snapshot.Rows.Single();
+        row.State.Should().Be(PullRequestReviewState.Reviewed, "the second opinion asked for changes on the same head: not ready");
+        row.Rounds.Should().Be(1);
+        row.Second!.Verdict.Should().Be("request_changes");
+        gh.LabelWrites.Should().BeEmpty();
+        launcher.Requests.Should().HaveCount(2, "the head has both its reviews");
+
+        // A push: both review it again, as round 2, each with its own earlier review in hand.
+        gh.Open[0] = Pr(12, Head2);
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Requests.Skip(2).Select(r => r.PreviousReviews.Single().Verdict).Should().Equal("approve", "request_changes");
+        await runner.PassAsync(Ct);
+        gh.Posted.Skip(2).Should().OnlyContain(p => p.Body.Contains("round 2 of 5", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_second_opinion_on_the_developer_machine_with_no_runner_is_left_out_and_holds_nothing_up()
+    {
+        var (runner, gh, launcher) = Build(settings: new FixedReviewer(null, "gpt-6.2-astra"), onRunner: new RunnerReviews(new TestClock()), runner: null);
+        launcher.VerdictOf = _ => "approve";
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct);
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Models.Should().Equal([null]);
+        gh.Posted.Should().ContainSingle();
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready);
+        gh.LabelWrites.Should().NotBeEmpty().And.OnlyContain(w => w == "+ready-for-review #12", "the fake lists it without the label it put on");
+    }
+
+    [Fact]
+    public async Task The_reviewer_is_set_by_an_approver_to_offered_models_only()
+    {
+        var settings = new FixedReviewer(null, null);
+        var (runner, _, _) = Build(settings: settings);
+
+        (await runner.SetReviewerAsync("gpt-6.2-astra", "claude-opus-5-5", "flo", Ct)).Changed.Should().BeTrue();
+        runner.Reviewer.Should().Be(new ReviewerChoice("gpt-6.2-astra", "claude-opus-5-5", "flo", DateTimeOffset.UnixEpoch));
+        (await runner.SetReviewerAsync("gpt-9", null, "flo", Ct)).Changed.Should().BeFalse();
+        (await runner.SetReviewerAsync(" ", "", "flo", Ct)).Changed.Should().BeTrue();
+        runner.Reviewer.Model.Should().BeNull();
+        runner.Reviewer.SecondModel.Should().BeNull();
+    }
+
+    private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(
+        Action<GitHubPullRequestReviewOptions>? configure = null, TestClock? clock = null, IReviewerSettings? settings = null, RunnerReviews? onRunner = null, string? runner = null)
     {
         var gh = new FakeGitHub();
         var launcher = new FakeLauncher();
@@ -621,18 +800,41 @@ public class PullRequestReviewRunnerTests
         o.PullRequestReview.Repositories.Add(Repo);
         configure?.Invoke(o.PullRequestReview);
 
-        var services = new ServiceCollection().AddSingleton<IGitHubClient>(gh).BuildServiceProvider();
+        var services = new ServiceCollection()
+            .AddSingleton<IGitHubClient>(gh)
+            .AddSingleton<Hephaisto.Agent.Agents.IRunnerPresence>(new Presence(runner))
+            .BuildServiceProvider();
         var codeFix = new CodeFixOptions { Image = "hephaisto/coder:dev", ContextRepositoryUrl = "https://github.com/acme/dev-context" };
 
-        var runner = new PullRequestReviewRunner(
+        var reviewer = new PullRequestReviewRunner(
             services.GetRequiredService<IServiceScopeFactory>(),
             new Monitor<GitHubOptions>(o),
             new Monitor<CodeFixOptions>(codeFix),
             launcher,
             clock ?? new TestClock(),
-            NullLogger<PullRequestReviewRunner>.Instance);
+            NullLogger<PullRequestReviewRunner>.Instance,
+            settings,
+            onRunner);
 
-        return (runner, gh, launcher);
+        return (reviewer, gh, launcher);
+    }
+
+    private sealed class Presence(string? runner) : Hephaisto.Agent.Agents.IRunnerPresence
+    {
+        public string? FreshRunner() => runner;
+    }
+
+    internal sealed class FixedReviewer(string? model, string? second) : IReviewerSettings
+    {
+        public ReviewerChoice Current { get; private set; } = new(model, second);
+
+        public Task<ReviewerChoice> ReadAsync(CancellationToken ct) => Task.FromResult(Current);
+
+        public Task<ReviewerChoice> SetAsync(string? m, string? s, string actor, CancellationToken ct)
+        {
+            Current = new ReviewerChoice(m, s, actor, DateTimeOffset.UnixEpoch);
+            return Task.FromResult(Current);
+        }
     }
 
     private static GitHubOpenPullRequest Pr(int number, string head) => new(
@@ -690,6 +892,14 @@ public class PullRequestReviewRunnerTests
 
         public List<PullRequestReviewRequest> Requests { get; } = [];
 
+        /// <summary>The model each launched Job's coder was told to run (CODEFIX_MODEL), null for the coder's own.</summary>
+        public List<string?> Models { get; } = [];
+
+        /// <summary>The verdict a Job of a model answers, when set; otherwise <see cref="Answer"/>'s.</summary>
+        public Func<string?, string>? VerdictOf { get; set; }
+
+        private readonly ConcurrentDictionary<string, string?> modelOf = new();
+
         public List<string> Deleted { get; } = [];
 
         public Func<PullRequestReviewRequest, PullRequestReviewResult> Answer { get; set; } =
@@ -701,6 +911,9 @@ public class PullRequestReviewRunnerTests
         {
             var parsed = JsonSerializer.Deserialize<PullRequestReviewRequest>(request(spec).Data["request.json"], CodeFixContract.Json)!;
             Requests.Add(parsed);
+            var model = spec.Spec.Template.Spec.Containers.SelectMany(c => c.Env ?? []).FirstOrDefault(e => e.Name == "CODEFIX_MODEL")?.Value;
+            Models.Add(model);
+            modelOf[spec.Metadata.Name] = model;
             jobs[spec.Metadata.Name] = (parsed, 0);
             return Task.FromResult(spec.Metadata.Name);
         }
@@ -712,8 +925,17 @@ public class PullRequestReviewRunnerTests
             return Task.FromResult(new CodeFixJobObservation(CodeFixJobPhase.Succeeded, null));
         }
 
-        public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct) =>
-            Task.FromResult<string?>("progress\n" + CodeFixResultParser.Frame(JsonSerializer.Serialize(Answer(jobs[jobName].Request), CodeFixContract.Json)));
+        public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct)
+        {
+            var answer = Answer(jobs[jobName].Request);
+
+            if (VerdictOf is { } verdictOf)
+            {
+                answer = answer with { Verdict = verdictOf(modelOf[jobName]) };
+            }
+
+            return Task.FromResult<string?>("progress\n" + CodeFixResultParser.Frame(JsonSerializer.Serialize(answer, CodeFixContract.Json)));
+        }
 
         public Task DeleteAsync(string jobName, CancellationToken ct)
         {

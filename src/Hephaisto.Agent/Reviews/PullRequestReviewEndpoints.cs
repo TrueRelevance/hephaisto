@@ -28,6 +28,32 @@ public static class PullRequestReviewEndpoints
             .WithName("RunPullRequestReviewPass")
             .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
 
+        // Who reviews (#343): the reviewer's model and a second opinion's, from the next head on.
+        app.MapGet("/api/reviews/reviewer", (PullRequestReviewRunner runner, Microsoft.Extensions.Options.IOptionsMonitor<GitHub.GitHubOptions> github) =>
+                TypedResults.Ok(new
+                {
+                    model = runner.Reviewer.Model,
+                    secondModel = runner.Reviewer.SecondModel,
+                    changedBy = runner.Reviewer.ChangedBy,
+                    changedAt = runner.Reviewer.ChangedAt,
+                    offered = github.CurrentValue.PullRequestReview.OfferedModels().Select(m => new { id = m.Id, label = m.Name, onRunner = m.OnRunner }),
+                }))
+            .WithName("ReadPullRequestReviewer");
+
+        app.MapPut("/api/reviews/reviewer", async (ReviewerRequest body, HttpContext http, PullRequestReviewRunner runner, CancellationToken ct) =>
+            {
+                var actor = http.User.Identity?.Name is { Length: > 0 } name ? name : "an approver";
+                var (changed, message) = await runner.SetReviewerAsync(body.Model, body.SecondModel, actor, ct).ConfigureAwait(false);
+
+                return changed ? Results.Ok(new { message }) : Results.ValidationProblem(new Dictionary<string, string[]> { ["model"] = [message] });
+            })
+            .WithName("SetPullRequestReviewer")
+            .RequireAuthorization(AuthenticationExtensions.ApprovePolicy);
+
         return app;
     }
+
+    /// <param name="Model">null or empty: the coder's own model.</param>
+    /// <param name="SecondModel">null or empty: no second opinion.</param>
+    public sealed record ReviewerRequest(string? Model, string? SecondModel);
 }

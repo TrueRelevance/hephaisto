@@ -57,6 +57,15 @@ everything happening now.
   *accept: works*. It writes `Settled check: works` (or `Startup check: works`) on the issue in
   the person's name, with the commit and what the check had said, and takes `not verified` off
   for the settled check - instead of writing that comment by hand.
+- **Who reviews pull requests, chosen on the page** ([#343](https://github.com/TrueRelevance/hephaisto/issues/343)):
+  the agents & PRs page has a *reviewer* and a *second opinion*, set by an approver and kept in
+  the database (`reviewer_setting`, a migration). A Claude model reviews in the Job as before; an
+  OpenAI model (GPT-6.2 Astra, Sol) reviews on the developer machine, where the runner runs the
+  Codex CLI signed in there, read-only, with the same prompt. When no runner takes it within ten
+  minutes or Codex fails, Claude reviews in a Job instead and says so. A second opinion reviews the
+  same head in the same round and posts its own review beside the first - always as a comment -
+  and the page shows both verdicts and how often they agreed. The runner on the developer machine
+  needs this release's `hephaisto-runner.ts` and `codex login`.
 - **Close with a reason** ([#339](https://github.com/TrueRelevance/hephaisto/issues/339), rc11):
   the planner card's close row has a box for why. With text in it, *close: done* and *close: not
   planned* post it as the person's comment first, then close the issue; when the comment is

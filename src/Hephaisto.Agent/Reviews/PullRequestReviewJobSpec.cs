@@ -27,7 +27,7 @@ public static class PullRequestReviewJobSpec
 
     public static string ConfigMapName(Guid attemptId) => JobName(attemptId) + "-req";
 
-    public static V1Job Job(Guid attemptId, string pullRequest, GitHubPullRequestReviewOptions review, CodeFixOptions o)
+    public static V1Job Job(Guid attemptId, string pullRequest, GitHubPullRequestReviewOptions review, CodeFixOptions o, string? model = null)
     {
         ArgumentNullException.ThrowIfNull(review);
         ArgumentNullException.ThrowIfNull(o);
@@ -49,7 +49,7 @@ public static class PullRequestReviewJobSpec
                 [
                     new CodeFixJobSpec.ContainerShape(CodeFixJobSpec.PrepareContainerName, "prepare", PrepareSecretKeys, []),
                     new CodeFixJobSpec.ContainerShape(
-                        CodeFixJobSpec.ContainerName, "coder", CodeFixJobSpec.CoderKeysFor(o.Sdk), CodeFixJobSpec.CoderEnv(o.Model)),
+                        CodeFixJobSpec.ContainerName, "coder", CodeFixJobSpec.CoderKeysFor(o.Sdk), CodeFixJobSpec.CoderEnv(string.IsNullOrWhiteSpace(model) ? o.Model : model)),
                 ],
                 review.Deadline,
                 WorkspaceSize,

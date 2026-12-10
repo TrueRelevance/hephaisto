@@ -175,6 +175,68 @@
             }
         </p>
 
+        @* #343: who reviews - the reviewer's model and a second opinion's - from the next head on. *@
+        <div class="hp-filters" data-testid="reviewer">
+            @if (_viewer.MayDecide)
+            {
+                <label>
+                    reviewer
+                    <select value="@(_model ?? string.Empty)" @onchange="e => _model = ReviewerModels.Normalise(e.Value as string)" data-testid="reviewer-model">
+                        <option value="">@ReviewerModels.CoderDefault.Name</option>
+                        @foreach (var m in Offered)
+                        {
+                            <option value="@m.Id">@m.Name@(m.OnRunner ? " (Codex, developer machine)" : null)</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    second opinion
+                    <select value="@(_second ?? string.Empty)" @onchange="e => _second = ReviewerModels.Normalise(e.Value as string)" data-testid="reviewer-second">
+                        <option value="">none</option>
+                        @foreach (var m in Offered)
+                        {
+                            <option value="@m.Id">@m.Name@(m.OnRunner ? " (Codex, developer machine)" : null)</option>
+                        }
+                    </select>
+                </label>
+                <button type="button" class="hp-submit" data-testid="reviewer-save" disabled="@(_busy || !ReviewerChanged)" @onclick="SaveReviewerAsync">save</button>
+            }
+            else
+            {
+                <span class="hp-muted" data-testid="reviewer-current">
+                    reviewed by <strong>@ModelName(Reviews.Reviewer.Model)</strong>
+                    &middot; second opinion: <strong>@(Reviews.Reviewer.SecondModel is { } sm ? ModelName(sm) : "none")</strong>
+                </span>
+            }
+            @if (_reviewerSaid is { } rs)
+            {
+                <span class="@(rs.Ok ? "hp-yes" : "hp-error")" data-testid="reviewer-said">@rs.Text</span>
+            }
+            else if (Reviews.Reviewer.ChangedBy is { } by && Reviews.Reviewer.ChangedAt is { } changedAt)
+            {
+                <span class="hp-faint">set by @by, <When At="changedAt" Now="_now" /></span>
+            }
+        </div>
+        @if (Offered.Any(m => m.OnRunner && (m.Id == Reviews.Reviewer.Model || m.Id == Reviews.Reviewer.SecondModel)))
+        {
+            <p class="hp-faint" data-testid="reviewer-runner-note">
+                An OpenAI model reviews on the developer machine, through the Codex CLI signed in there, when the runner takes it within
+                @GitHubOptions.CurrentValue.PullRequestReview.RunnerPickUpWithin.TotalMinutes.ToString("0") minutes. Otherwise the reviewer's review
+                is Claude's, in a Job, and a second opinion is left out for that head. Both reviews are posted on GitHub; a second opinion
+                as a comment that does not block.
+            </p>
+        }
+        @if (Compared(snap) is { Heads: > 0 } cmp)
+        {
+            <p class="hp-muted" data-testid="reviewer-comparison">
+                compared on @cmp.Heads @(cmp.Heads == 1 ? "head" : "heads") both reviewed: same verdict on @cmp.Same
+                @foreach (var (pair, n) in cmp.Pairs)
+                {
+                    <span class="hp-faint"> &middot; @pair: @n</span>
+                }
+            </p>
+        }
+
         @foreach (var p in snap.Problems)
         {
             <p class="hp-error" data-testid="pullrequests-problem"><span class="glyph">!!</span> @p</p>
@@ -214,11 +276,23 @@
                                 {
                                     @if (Display.HttpUrl(last.Url) is { } review)
                                     {
-                                        <a href="@review" target="_blank" rel="noopener noreferrer">last review: @Display.VerdictWord(last.Verdict)</a>
+                                        <a href="@review" target="_blank" rel="noopener noreferrer" data-testid="work-last-review">last review: @Display.VerdictWord(last.Verdict) by @MarkerName(last.Model)</a>
                                     }
                                     else
                                     {
-                                        <span>last review: @Display.VerdictWord(last.Verdict)</span>
+                                        <span data-testid="work-last-review">last review: @Display.VerdictWord(last.Verdict) by @MarkerName(last.Model)</span>
+                                    }
+                                }
+                                @if (r.Second is { } second)
+                                {
+                                    var stale = r.Last is { } l2 && l2.Sha != second.Sha ? " (an earlier head)" : null;
+                                    @if (Display.HttpUrl(second.Url) is { } secondHref)
+                                    {
+                                        <a href="@secondHref" target="_blank" rel="noopener noreferrer" data-testid="work-second-review">second opinion: @Display.VerdictWord(second.Verdict) by @MarkerName(second.Model)@stale</a>
+                                    }
+                                    else
+                                    {
+                                        <span data-testid="work-second-review">second opinion: @Display.VerdictWord(second.Verdict) by @MarkerName(second.Model)@stale</span>
                                     }
                                 }
                             </span>
@@ -392,8 +466,66 @@
     private bool _busy;
     private (string Reference, bool Ok, string Text)? _said;
 
-    protected override async Task OnInitializedAsync() =>
+    // #343: the reviewer choice as the selects show it, until saved.
+    private string? _model;
+    private string? _second;
+    private (bool Ok, string Text)? _reviewerSaid;
+
+    private IReadOnlyList<Hephaisto.Agent.GitHub.ReviewerModelOption> Offered => GitHubOptions.CurrentValue.PullRequestReview.OfferedModels();
+
+    private bool ReviewerChanged => _model != Reviews.Reviewer.Model || _second != Reviews.Reviewer.SecondModel;
+
+    private string ModelName(string? id) => ReviewerModels.Resolve(id, GitHubOptions.CurrentValue.PullRequestReview).Name;
+
+    /// <summary>The model a review's marker names; a review from before #343 has none and was Claude's.</summary>
+    private string MarkerName(string? id) => id is null or "claude" ? "Claude" : ModelName(id);
+
+    /// <summary>
+    /// The heads with both a reviewer's review and a second opinion: how often the two gave the
+    /// same verdict, and the pairs of verdicts by model, as "Opus 5.5 approved / GPT-6.2 Astra changes requested".
+    /// </summary>
+    private (int Heads, int Same, IReadOnlyList<(string Pair, int Count)> Pairs) Compared(PullRequestReviewSnapshot snap)
+    {
+        var both = snap.Rows.Where(r => r.Last is { } l && r.Second is { } s && l.Sha == s.Sha).Select(r => (First: r.Last!, Second: r.Second!)).ToList();
+        var pairs = both
+            .GroupBy(b => $"{MarkerName(b.First.Model)} {Display.VerdictWord(b.First.Verdict)} / {MarkerName(b.Second.Model)} {Display.VerdictWord(b.Second.Verdict)}")
+            .OrderByDescending(g => g.Count())
+            .Select(g => (g.Key, g.Count()))
+            .ToList();
+
+        return (both.Count, both.Count(b => b.First.Verdict == b.Second.Verdict), pairs);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
         _viewer = await ConsoleViewer.ResolveAsync(AuthProvider, Authorization);
+        _model = Reviews.Reviewer.Model;
+        _second = Reviews.Reviewer.SecondModel;
+    }
+
+    private async Task SaveReviewerAsync()
+    {
+        if (_busy || !_viewer.MayDecide)
+        {
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var (changed, message) = await Reviews.SetReviewerAsync(_model, _second, _viewer.SignedInAs ?? "an approver", CancellationToken.None);
+            _reviewerSaid = (changed, message);
+        }
+        catch (Exception ex)
+        {
+            _reviewerSaid = (false, $"not saved: {ex.Message}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task AskAsync(PullRequestReviewRow r, bool again)
     {
