@@ -40,6 +40,25 @@ test.describe('the navigation', () => {
     }
   });
 
+  test('a tab clicked on a live page shows its view, also between today and planning', async ({ page }) => {
+    // /, /today and /planner are one component (#344): without a full load between them, Blazor
+    // kept the instance and did not render it again - the address changed, the page did not.
+    await open(page, '/');
+    await expect(page.locator('h1')).toContainText('today');
+
+    await settle(async () => {
+      await page.getByTestId('nav-planner').click();
+      await expect(page).toHaveURL(/\/planner$/, { timeout: 2_000 });
+      await expect(page.locator('h1')).toContainText('planning', { timeout: 2_000 });
+    });
+    await expect(page.getByTestId('nav-planner')).toHaveClass(/\bactive\b/);
+
+    await page.getByTestId('nav-today').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('h1')).toContainText('today');
+    await expect(page.getByTestId('today-bar')).toBeVisible();
+  });
+
   test('old addresses lead to where their content is now', async ({ page }) => {
     // The work items and the code-fix list: today.
     for (const old of ['/workitems', '/codefixes']) {
