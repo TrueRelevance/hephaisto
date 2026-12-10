@@ -211,6 +211,22 @@ public class PullRequestReviewRunnerTests
         await runner.PassAsync(Ct);
 
         gh.Posted.Single().Event.Should().Be(GitHubReviewEvent.Comment);
+        gh.ReviewersRequested.Should().BeEmpty("GitHub refuses the author as a reviewer");
+    }
+
+    [Fact]
+    public async Task Each_round_requests_the_bot_as_a_reviewer_once_when_it_starts()
+    {
+        var (runner, gh, _) = Build();
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        gh.ReviewersRequested.Should().Equal($"12:{Bot}");
+
+        // Posting answers the request; a pass on the reviewed head asks for nothing more.
+        await runner.PassAsync(Ct);
+        await runner.PassAsync(Ct, listNow: true);
+        gh.ReviewersRequested.Should().ContainSingle();
     }
 
     [Fact]
@@ -1022,6 +1038,15 @@ public class PullRequestReviewRunnerTests
 
             list.Add(review);
             return Ok(review);
+        }
+
+        /// <summary>Every reviewer request, as "number:login".</summary>
+        public List<string> ReviewersRequested { get; } = [];
+
+        public Task<GitHubResult<bool>> RequestReviewersAsync(string repository, int number, IReadOnlyList<string> reviewers, CancellationToken ct)
+        {
+            ReviewersRequested.AddRange(reviewers.Select(r => $"{number}:{r}"));
+            return Ok(true);
         }
 
         public Task<GitHubResult<GitHubAccount>> GetAuthenticatedUserAsync(CancellationToken ct) => Ok(new GitHubAccount(Bot, 9));

@@ -654,6 +654,11 @@ public sealed class PullRequestReviewRunner(
                 var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
                 var note = reviewed ? null : await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
 
+                if (!reviewed && running.TryGetValue(key, out var started) && started.HeadSha == pr.HeadSha && started.Round == round)
+                {
+                    await RequestOwnReviewAsync(client, repository, pr, bot, o, ct).ConfigureAwait(false);
+                }
+
                 if (!secondDone)
                 {
                     var secondNote = await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: true, diff, ct).ConfigureAwait(false);
@@ -680,6 +685,26 @@ public sealed class PullRequestReviewRunner(
         return known.Last is { } l && l.Sha == pr.HeadSha
             ? Row(PullRequestReviewState.Reviewed, null)
             : Row(PullRequestReviewState.HandedOver, $"{known.Rounds} reviews: a person takes over");
+    }
+
+    /// <summary>
+    /// The agent's account as a pending reviewer of a round that started: the pull request shows who
+    /// is reviewing it, and the request is answered by the review that is posted. Best effort - a
+    /// refused request costs the round nothing.
+    /// </summary>
+    private async Task RequestOwnReviewAsync(IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, GitHubPullRequestReviewOptions o, CancellationToken ct)
+    {
+        if (!o.RequestReview || string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var requested = await client.RequestReviewersAsync(repository, pr.Number, [bot], ct).ConfigureAwait(false);
+
+        if (!requested.Ok)
+        {
+            logger.LogWarning("Could not request {Bot} as a reviewer of {Repository}#{Number}: {Detail}", bot, repository, pr.Number, requested.Describe());
+        }
     }
 
     /// <summary>The rounds a pull request had: a second opinion shares its round with the reviewer's.</summary>

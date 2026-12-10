@@ -1698,6 +1698,10 @@
               "type": "boolean",
               "description": "Post a verdict of approve as an approval. Off: as a comment, so the agent never counts toward required approvals."
             },
+            "requestReview": {
+              "type": "boolean",
+              "description": "Request the agent's account as a reviewer when a round starts, so the pull request lists it as pending until the review is posted."
+            },
             "cloneBaseUrl": {
               "type": "string",
               "pattern": "^https?://"

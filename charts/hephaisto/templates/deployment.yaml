@@ -957,6 +957,8 @@ spec:
             {{- end }}
             - name: GitHub__PullRequestReview__Approve
               value: {{ .approve | default false | quote }}
+            - name: GitHub__PullRequestReview__RequestReview
+              value: {{ hasKey . "requestReview" | ternary .requestReview true | quote }}
             - name: GitHub__PullRequestReview__CloneBaseUrl
               value: {{ .cloneBaseUrl | default "https://github.com" | quote }}
             {{- end }}

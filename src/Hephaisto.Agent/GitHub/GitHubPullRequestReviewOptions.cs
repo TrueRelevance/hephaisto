@@ -80,6 +80,13 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// </summary>
     public bool Approve { get; set; }
 
+    /// <summary>
+    /// Whether the agent's account is requested as a reviewer of a pull request when a round of its
+    /// review starts, so the pull request lists it as a pending reviewer until the review is posted.
+    /// Never on a pull request the account opened itself: GitHub refuses that request.
+    /// </summary>
+    public bool RequestReview { get; set; } = true;
+
     /// <summary>Where a repository is cloned from: <c>&lt;CloneBaseUrl&gt;/&lt;owner&gt;/&lt;repo&gt;</c>. GitHub Enterprise Server's host, or a stand-in.</summary>
     public string CloneBaseUrl { get; set; } = "https://github.com";
 

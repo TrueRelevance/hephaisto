@@ -329,6 +329,13 @@ public interface IGitHubClient
         IReadOnlyList<GitHubReviewComment> comments,
         CancellationToken ct) =>
         Task.FromResult(new GitHubResult<GitHubPullRequestReview>(GitHubOutcome.Rejected, null, "this client does not review"));
+
+    /// <summary>
+    /// Asks <paramref name="reviewers"/> for a review of the pull request: they show under its
+    /// reviewers as pending until each posts one. GitHub refuses (422) the pull request's author.
+    /// </summary>
+    Task<GitHubResult<bool>> RequestReviewersAsync(string repository, int number, IReadOnlyList<string> reviewers, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<bool>(GitHubOutcome.Rejected, false, "this client does not request reviews"));
 }
 
 /// <summary>

@@ -284,6 +284,15 @@ public sealed partial class GitHubClient
             (json, _) => Review(json),
             ct);
 
+    public Task<GitHubResult<bool>> RequestReviewersAsync(string repository, int number, IReadOnlyList<string> reviewers, CancellationToken ct) =>
+        SendAsync(
+            HttpMethod.Post,
+            $"repos/{repository}/pulls/{Number(number)}/requested_reviewers",
+            new { reviewers = reviewers.ToArray() },
+            null,
+            (_, _) => true,
+            ct);
+
     private static GitHubOpenPullRequest OpenPullRequest(JsonElement json)
     {
         var head = json.GetProperty("head");

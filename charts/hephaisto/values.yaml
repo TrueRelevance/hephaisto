@@ -1022,6 +1022,9 @@ github:
     # Off: a verdict of approve is posted as a comment, so the agent's account never counts
     # toward a branch protection's required approvals.
     approve: false
+    # The agent's account is requested as a reviewer when a round starts, so the pull request
+    # lists it as pending until the review is posted. Never on its own pull requests.
+    requestReview: true
     cloneBaseUrl: https://github.com
 
   # Coding agents on a developer machine (v0.16.0). A runner there (runner/ in this repository)
