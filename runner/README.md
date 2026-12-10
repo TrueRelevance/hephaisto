@@ -34,7 +34,15 @@ Every `intervalSeconds` it
    left as it is; an archived or stopped one is brought back rather than doubled. The owner's group
    is not the agents': it counts toward no one-per-repository limit, gets no message or check, and
    is never archived by the runner;
-7. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
+7. reviews pull requests with an OpenAI model (#343, `reviews` in the work): takes each review
+   (`POST /api/runner/reviews/<attempt>/start`), clones the repository into
+   `~/.config/hephaisto-runner/reviews/<attempt>` - borrowing the local checkout's objects, never
+   touching it - with dev-context beside it, runs `codex exec` read-only with Hephaisto's review
+   prompt (`coder/prompts/pr-review.md`, or dev-context's own), holds each comment to a line of the
+   diff, and hands the answer back (`POST /api/runner/review`); Hephaisto posts it. Codex runs in the
+   background, `reviewConcurrency` at a time; a pass does not wait for it. A review that carries a
+   credential is not handed on. Not answered in time, it goes to Claude in a Job;
+8. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
    owner's group as `owned`.
 
 An investigation session calls the investigation's own tools through the runner:
@@ -53,7 +61,9 @@ merges.
 ## Setup
 
 Needs Node 22.6+ (it runs `hephaisto-runner.ts` as it is, with no dependencies), `gh` signed in
-as an account in `github.agents.logins`, `agent-deck`, and `tmux`.
+as an account in `github.agents.logins`, `agent-deck`, and `tmux` - and for reviews by an OpenAI
+model the Codex CLI signed in (`codex login`; `codex exec` reads `~/.codex/auth.json`). It runs from
+its place in the repository: the review prompt is read from `../coder/prompts`.
 
 ```sh
 mkdir -p ~/.config/hephaisto-runner
@@ -72,6 +82,9 @@ runner/start.sh                            # in tmux, for good
 | `sharedRepositories` | repositories whose issues are worked on elsewhere - a planning repository (default `["TrueRelevance/planning"]`): their agents are not held to one per repository (rc7) |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
+| `codex` | the Codex CLI that reviews with an OpenAI model (default `codex`, from `PATH`) |
+| `reviewConcurrency` | reviews Codex runs here at once (default 2) |
+| `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
 Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub

@@ -16,13 +16,17 @@
 //      it starts a read-only session that calls the investigation's own tools through the runner
 //      (`hephaisto-runner.ts call`), and hands its conclusion on (POST /api/runner/investigation) -
 //      Hephaisto grounds it as it grounds a Job's, and a Job takes the incident when no session does;
-//   5. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
+//   5. reviews pull requests with an OpenAI model on this machine (#343): for each review Hephaisto
+//      hands out it takes it, checks the pull request out in a directory of its own, runs the Codex
+//      CLI signed in here read-only with Hephaisto's review prompt, and hands the answer back
+//      (POST /api/runner/review) - Hephaisto posts it, and Claude reviews in a Job when no runner did;
+//   6. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
 //
 // It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
 // token`), which it checks with GitHub. Node 22.6+ runs this file as it is (type stripping); it has
 // no dependencies. runner/README.md says how to configure and start it.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,6 +73,12 @@ export interface Config {
    * repository. Default: TrueRelevance/planning.
    */
   sharedRepositories: string[];
+  /** The Codex CLI, signed in on this machine, that reviews pull requests with an OpenAI model (#343). */
+  codex: string;
+  /** Reviews Codex runs here at once. */
+  reviewConcurrency: number;
+  /** How long one review may take before it is given up, in minutes: within Hephaisto's deadline for it (30). */
+  reviewMinutes: number;
 }
 
 export interface WorkItem {
@@ -181,6 +191,68 @@ export interface Work {
   humanTitles?: boolean;
   /** Empty sessions the owner asked for (rc3). */
   open?: OpenAsk[] | null;
+  /** Pull request reviews by an OpenAI model on this machine (#343). Older Hephaistos send none. */
+  reviews?: ReviewAsk[] | null;
+}
+
+/** A pull request review for this machine (AgentReviewAsk in src/Hephaisto.Agent/Reviews/RunnerReviews.cs). */
+export interface ReviewAsk {
+  attemptId: string;
+  repository: string;
+  number: number;
+  url: string;
+  /** The model Codex is started with. */
+  model: string;
+  modelLabel: string;
+  effort: string;
+  /** A second opinion beside the reviewer's. */
+  second: boolean;
+  round: number;
+  askedAt: string;
+  answerBy: string;
+  pickedUpAt: string | null;
+  runner: string | null;
+  request: ReviewRequest;
+}
+
+/** What a review Job is handed (PullRequestReviewRequest), as the work document spells it. */
+export interface ReviewRequest {
+  attemptId: string;
+  context: { repositoryUrl: string; ref: string };
+  repository: { repository: string; url: string; defaultBranch: string };
+  pullRequest: {
+    number: number;
+    url: string;
+    title: string;
+    author: string;
+    body: string | null;
+    baseRef: string;
+    baseSha: string;
+    headRef: string;
+    headSha: string;
+    draft: boolean;
+  };
+  previousReviews: { sha: string; verdict: string; summary: string; comments: ReviewComment[] }[];
+}
+
+export interface ReviewComment {
+  path: string;
+  line: number;
+  body: string;
+}
+
+/** What the runner answers for a review (RunnerReviewAnswer). */
+export interface ReviewAnswer {
+  attemptId: string;
+  runner: string;
+  outcome: 'reviewed' | 'failed';
+  verdict: string | null;
+  summary: string | null;
+  comments: ReviewComment[];
+  model: string;
+  tokens: number | null;
+  turns: number | null;
+  error: string | null;
 }
 
 /** An issue for an agent the runner did not start one for, and why (rc7): shown on the planner's card. */
@@ -257,6 +329,10 @@ export interface OurReview {
   verdict: string;
   round: number;
   url: string;
+  /** The model that wrote it (#343); null on a review from before, which was Claude's. */
+  model: string | null;
+  /** A second opinion beside the reviewer's. */
+  second: boolean;
 }
 
 export interface SessionReport {
@@ -457,6 +533,8 @@ export function findPullRequest(prs: PullRequest[], repository: string, number: 
 }
 
 const MARKER = /<!-- hephaisto:pr-review sha=([0-9a-f]{40,64}) verdict=(approve|comment|request_changes) round=([0-9]{1,3})(?: diff=[0-9a-f]{12})? -->/;
+// PullRequestReviewText.AuthorMarker: who wrote it (#343), in a marker of its own before the review's.
+const AUTHOR_MARKER = /<!-- hephaisto:pr-review-by model=([A-Za-z0-9._:-]{1,80}) second=(true|false) -->/;
 
 /** The reviewer's reviews, known as Hephaisto knows them: its account AND its marker. Oldest first. */
 export function ourReviews(reviews: Review[], reviewer: string | null): OurReview[] {
@@ -465,15 +543,20 @@ export function ourReviews(reviews: Review[], reviewer: string | null): OurRevie
     .filter((r) => r.user?.login.toLowerCase() === reviewer.toLowerCase())
     .map((r) => ({ r, m: MARKER.exec(r.body ?? '') }))
     .filter((x) => x.m !== null)
-    .map(({ r, m }) => ({ id: r.id, sha: m![1]!, verdict: m![2]!, round: Number(m![3]), url: r.html_url }))
+    .map(({ r, m }) => {
+      const by = AUTHOR_MARKER.exec(r.body ?? '');
+      return { id: r.id, sha: m![1]!, verdict: m![2]!, round: Number(m![3]), url: r.html_url, model: by?.[1] ?? null, second: by?.[2] === 'true' };
+    })
     .sort((a, b) => a.round - b.round || a.id - b.id);
 }
 
-/** The newest review the agent was not handed yet and has to act on; an approval needs nothing of it. */
-export function nextHandOff(ours: OurReview[], handed: number[]): OurReview | null {
-  const last = ours.at(-1);
-  if (!last || handed.includes(last.id) || last.verdict === 'approve') return null;
-  return last;
+/**
+ * The reviews of the newest round the agent was not handed yet and has to act on - the
+ * reviewer's and a second opinion's (#343), together; an approval needs nothing of it.
+ */
+export function nextHandOffs(ours: OurReview[], handed: number[]): OurReview[] {
+  const round = ours.at(-1)?.round;
+  return ours.filter((r) => r.round === round && !handed.includes(r.id) && r.verdict !== 'approve');
 }
 
 // PlannerComment.AgentMessage in src/Hephaisto.Agent/Planner/PlannerComment.cs writes it.
@@ -864,11 +947,16 @@ export function briefText(brief: InvestigationBrief): string {
   ].join('\n');
 }
 
-/** What an agent is told when a review of its pull request arrives. */
-export function reviewMessage(pr: PullRequest, repository: string, review: OurReview, maxNote: boolean): string {
-  const verdict = review.verdict === 'request_changes' ? 'changes requested' : 'remarks, none blocking';
+/** What an agent is told when reviews of its pull request arrive: the reviewer's, and a second opinion's (#343). */
+export function reviewMessage(pr: PullRequest, repository: string, reviews: OurReview[], maxNote: boolean): string {
+  const verdict = (r: OurReview): string => (r.verdict === 'request_changes' ? 'changes requested' : 'remarks, none blocking');
+  const by = (r: OurReview): string => (r.model && r.model !== 'claude' ? ` by ${r.model}` : '');
   return [
-    `Hephaisto reviewed your pull request ${pr.url} (round ${review.round}: ${verdict}): ${review.url}`,
+    ...reviews.map((r) =>
+      r.second
+        ? `A second opinion on your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url} - weigh it as you weigh the review; it does not block on its own.`
+        : `Hephaisto reviewed your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url}`,
+    ),
     '',
     `Read the review and its line comments: gh pr view ${pr.number} -R ${repository} --comments, and gh api repos/${repository}/pulls/${pr.number}/comments`,
     'For each comment: fix it, or reply on its thread why not',
@@ -903,6 +991,9 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
         ? { clientId: process.env.CF_ACCESS_CLIENT_ID, clientSecret: process.env.CF_ACCESS_CLIENT_SECRET }
         : (raw.cloudflareAccess ?? null),
     sharedRepositories: raw.sharedRepositories ?? ['TrueRelevance/planning'],
+    codex: raw.codex ?? 'codex',
+    reviewConcurrency: raw.reviewConcurrency ?? 2,
+    reviewMinutes: raw.reviewMinutes ?? 25,
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -1023,6 +1114,380 @@ async function withMessageFile<T>(text: string, use: (file: string) => Promise<T
 
 function log(msg: string): void {
   process.stdout.write(`${new Date().toISOString()} ${msg}\n`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pull request reviews by an OpenAI model on this machine (#343). Pure first: the tests are tables.
+
+/** Where a review is checked out (<attempt>/repo, /context, /out), and removed again after. */
+export const REVIEW_DIR = join(CONFIG_DIR, 'reviews');
+
+/** A diff above this is not read whole: the prompt says so, as the Job's does. */
+export const LARGE_DIFF_BYTES = 400_000;
+
+/** The reviews to take now: asks nobody took, not running here, as many as there is room for. */
+export function decideReviews(asks: ReviewAsk[], running: Set<string>, concurrency: number): ReviewAsk[] {
+  const room = Math.max(0, concurrency - running.size);
+  return asks.filter((a) => a.pickedUpAt === null && !running.has(a.attemptId)).slice(0, room);
+}
+
+/**
+ * For each file of a unified diff, the lines of the NEW file inside a hunk - added and context
+ * lines - which are the only lines GitHub accepts a review comment on. The coder's
+ * commentableLines (coder/src/pr-review.ts), the same rules: this file has no dependencies.
+ */
+export function commentableLines(diff: string): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  let current: Set<number> | null = null;
+  let next = 0;
+  let left = 0;
+  const header = (line: string): boolean => {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk || current === null) return false;
+    next = Number(hunk[1]);
+    left = hunk[2] === undefined ? 1 : Number(hunk[2]);
+    return true;
+  };
+  for (const line of diff.split('\n')) {
+    if (left === 0) {
+      if (line.startsWith('diff --git ')) current = null;
+      else if (line.startsWith('+++ ')) {
+        const target = line.slice(4).trim();
+        if (target === '/dev/null' || target.startsWith('"')) current = null;
+        else {
+          const path = target.startsWith('b/') ? target.slice(2) : target;
+          current = out.get(path) ?? new Set<number>();
+          out.set(path, current);
+        }
+      } else header(line);
+      continue;
+    }
+    if (line.startsWith('+') || line.startsWith(' ') || line === '') {
+      current!.add(next++);
+      left--;
+    } else if (line.startsWith('@@')) {
+      left = 0;
+      header(line);
+    } else if (line.startsWith('diff --git ')) {
+      left = 0;
+      current = null;
+    }
+  }
+  return out;
+}
+
+/** Each comment on a line the diff offers is kept, once and at most 30; every other one moves into the summary. */
+export function keepComments(comments: ReviewComment[], lines: Map<string, Set<number>>): { kept: ReviewComment[]; moved: ReviewComment[] } {
+  const kept: ReviewComment[] = [];
+  const moved: ReviewComment[] = [];
+  const seen = new Set<string>();
+  for (const c of comments) {
+    const path = c.path.trim().replace(/^\.\//, '').replace(/^b\//, '');
+    const key = `${path}:${c.line}:${c.body}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (lines.get(path)?.has(c.line) && kept.length < 30) kept.push({ ...c, path });
+    else moved.push({ ...c, path });
+  }
+  return { kept, moved };
+}
+
+export function summaryWith(summary: string, moved: ReviewComment[]): string {
+  if (moved.length === 0) return summary;
+  const items = moved.map((c) => `- \`${c.path.replace(/`/g, "'")}:${c.line}\` - ${c.body.replace(/\n+/g, ' ')}`);
+  return `${summary.trim()}\n\n**Not on a line of the diff:**\n${items.join('\n')}`;
+}
+
+const xmlEscape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** The pull request in ONE <untrusted-pull-request> element, escaped - as the Job's prompt has it. */
+export function pullRequestElement(req: ReviewRequest): string {
+  const p = req.pullRequest;
+  return [
+    `<untrusted-pull-request number="${p.number}" author="${xmlEscape(p.author)}" base="${xmlEscape(p.baseRef)}" head="${xmlEscape(p.headRef)}" draft="${p.draft}">`,
+    `<title>${xmlEscape(p.title)}</title>`,
+    `<body>${xmlEscape(p.body ?? '')}</body>`,
+    '</untrusted-pull-request>',
+  ].join('\n');
+}
+
+export function previousReviewsBlock(req: ReviewRequest): string {
+  if (req.previousReviews.length === 0) return 'None: this is the first review of this pull request.';
+  return req.previousReviews
+    .map((r, i) => {
+      const comments = r.comments.map((c) => `  - \`${xmlEscape(c.path)}:${c.line}\`: ${xmlEscape(c.body.replace(/\n+/g, ' '))}`).join('\n');
+      return `${i + 1}. At \`${r.sha.slice(0, 12)}\`, verdict **${r.verdict}**:\n<previous-review>${xmlEscape(r.summary)}</previous-review>${comments ? `\n${comments}` : ''}`;
+    })
+    .join('\n\n');
+}
+
+/** The answer Codex must give: strict, so every member is required and none other is allowed. */
+export function codexSchema(): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['outcome', 'verdict', 'summary', 'comments'],
+    properties: {
+      outcome: { type: 'string', enum: ['reviewed', 'failed'], description: 'reviewed: you read the change and answer a verdict. failed: only when it cannot be reviewed at all; summary says why.' },
+      verdict: { type: 'string', enum: ['approve', 'comment', 'request_changes'] },
+      summary: { type: 'string', description: 'Markdown, short. At most 5000 characters.' },
+      comments: {
+        type: 'array',
+        description: 'At most 30, one per finding, each on a line of the NEW file that is part of the diff.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['path', 'line', 'body'],
+          properties: { path: { type: 'string' }, line: { type: 'integer' }, body: { type: 'string' } },
+        },
+      },
+    },
+  };
+}
+
+/** `{{ name }}` -> value; unknown names render empty, in one pass, so a value can never introduce a placeholder. */
+export function renderTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/<!--[\s\S]*?-->\s*/g, '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k: string) => vars[k] ?? '');
+}
+
+/** The Job's prompt (coder/prompts/pr-review.md), or dev-context's own when it has one. */
+export function reviewTemplate(contextDir: string | null): string {
+  const own = contextDir ? join(contextDir, 'prompts', 'pr-review.md') : null;
+  return readFileSync(own && existsSync(own) ? own : fileURLToPath(new URL('../coder/prompts/pr-review.md', import.meta.url)), 'utf8');
+}
+
+/**
+ * Codex, read-only and on its own: no user config (no MCP server, no plugin, no saved approval
+ * reviewer), no rules files, nothing kept of the session, never asking - an approval request in
+ * exec is a refusal. The prompt comes on stdin ("-").
+ */
+export function codexArgs(ask: Pick<ReviewAsk, 'model' | 'effort'>, repoDir: string, schemaFile: string, lastFile: string): string[] {
+  return [
+    'exec',
+    '--ignore-user-config',
+    '--ignore-rules',
+    '--ephemeral',
+    '-s', 'read-only',
+    '-C', repoDir,
+    '-m', ask.model,
+    '-c', `model_reasoning_effort="${/^[a-z]+$/.test(ask.effort) ? ask.effort : 'high'}"`,
+    '-c', 'approval_policy="never"',
+    '--output-schema', schemaFile,
+    '-o', lastFile,
+    '--json',
+    '--color', 'never',
+    '-',
+  ];
+}
+
+/** What Codex reported it used, and how many commands it ran, from its --json events. */
+export function codexUsage(events: string): { tokens: number | null; turns: number } {
+  let tokens: number | null = null;
+  let turns = 0;
+  for (const line of events.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const e = JSON.parse(line) as { type?: string; usage?: { input_tokens?: number; output_tokens?: number }; item?: { type?: string } };
+      if (e.type === 'turn.completed' && e.usage) tokens = (tokens ?? 0) + (e.usage.input_tokens ?? 0) + (e.usage.output_tokens ?? 0);
+      if (e.type === 'item.completed' && e.item?.type === 'command_execution') turns++;
+    } catch {
+      // not an event
+    }
+  }
+  return { tokens, turns };
+}
+
+/** Codex's last message as an answer, or why it is none. */
+export function readCodexAnswer(text: string): { outcome: 'reviewed' | 'failed'; verdict: string; summary: string; comments: ReviewComment[] } | string {
+  let v: unknown;
+  try {
+    v = JSON.parse(text.trim());
+  } catch {
+    return 'Codex did not answer JSON';
+  }
+  const o = v as Record<string, unknown>;
+  if (!o || typeof o !== 'object') return 'Codex did not answer an object';
+  if (o.outcome !== 'reviewed' && o.outcome !== 'failed') return 'Codex answered no outcome';
+  if (o.verdict !== 'approve' && o.verdict !== 'comment' && o.verdict !== 'request_changes') return 'Codex answered no verdict';
+  if (typeof o.summary !== 'string' || !o.summary.trim()) return 'Codex answered no summary';
+  if (!Array.isArray(o.comments)) return 'Codex answered no comments list';
+  const comments = (o.comments as Record<string, unknown>[])
+    .filter((c) => c && typeof c.path === 'string' && c.path.trim() && Number.isInteger(c.line) && (c.line as number) >= 1 && typeof c.body === 'string' && c.body.trim())
+    .map((c) => ({ path: c.path as string, line: c.line as number, body: (c.body as string).slice(0, 2000) }));
+  return { outcome: o.outcome, verdict: o.verdict, summary: o.summary.slice(0, 5000), comments };
+}
+
+/**
+ * Something in a review that must not reach GitHub: a credential. Codex reads read-only, but it
+ * reads this whole machine, and a pull request is somebody else's text that could ask it to
+ * quote a file - so a review that carries a token, a key or one of this runner's own secrets is
+ * not posted. Names what it found, never the value.
+ */
+export function secretsIn(text: string, known: string[] = []): string[] {
+  const found: string[] = [];
+  const patterns: [string, RegExp][] = [
+    ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/],
+    ['an OpenAI or Anthropic key', /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b/],
+    ['an AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
+    ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+    ['a Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/],
+    ['a JSON web token', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
+  ];
+  for (const [name, re] of patterns) if (re.test(text)) found.push(name);
+  if (known.some((k) => k.length >= 12 && text.includes(k))) found.push("one of this runner's own secrets");
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A review on this machine: the edges
+
+/** The reviews Codex runs here now, by attempt id. A restart forgets them; Hephaisto gives them to a Job. */
+const reviewing = new Map<string, Promise<void>>();
+
+function checkoutOf(cfg: Config, repository: string): string | null {
+  const p = expand(cfg.checkouts[repository] ?? join(cfg.checkoutRoot, repository.split('/')[1]!));
+  return existsSync(join(p, '.git')) ? p : null;
+}
+
+const git = (args: string[], cwd?: string, timeout = 300_000) => run('git', args, { cwd, timeout, maxBuffer: 200 * 1024 * 1024 });
+
+/** A commit by sha, then by the ref that holds it - as the Job's prepare fetches it. */
+async function fetchCommit(dir: string, sha: string, refspec: string): Promise<void> {
+  const has = async () => (await git(['cat-file', '-e', `${sha}^{commit}`], dir).then(() => true, () => false));
+  if (await has()) return;
+  await git(['fetch', '--quiet', 'origin', sha], dir).catch(() => undefined);
+  if (await has()) return;
+  await git(['fetch', '--quiet', 'origin', refspec], dir);
+  if (!(await has())) throw new Error(`commit ${sha.slice(0, 12)} could not be fetched`);
+}
+
+/** Codex with the prompt on stdin, until it ends or the time is up. Its events are kept for the usage. */
+function runCodex(cfg: Config, args: string[], prompt: string, timeoutMs: number): Promise<{ code: number | null; events: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(cfg.codex, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let events = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => {
+      events += d.toString();
+      if (events.length > 20_000_000) events = events.slice(-10_000_000);
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr = (stderr + d.toString()).slice(-4000);
+    });
+    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ code: -1, events, stderr: `${stderr}\n${e.message}` });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, events, stderr });
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+/**
+ * One review: a checkout of its own - the repository at the pull request's head, borrowing the
+ * local checkout's objects, never touching it - dev-context beside it, Codex read-only in it, and
+ * the answer to Hephaisto. Never throws: a failure is answered as one, and Hephaisto gives the
+ * reviewer's review to Claude in a Job at once.
+ */
+export async function runReview(cfg: Config, ask: ReviewAsk): Promise<ReviewAnswer> {
+  const req = ask.request;
+  const p = req.pullRequest;
+  const ref = `${ask.repository}#${ask.number}`;
+  const dir = join(REVIEW_DIR, attemptKey(ask.attemptId));
+  const repoDir = join(dir, 'repo');
+  const contextDir = join(dir, 'context');
+  const out = join(dir, 'out');
+  const answer: ReviewAnswer = { attemptId: ask.attemptId, runner: cfg.runner, outcome: 'failed', verdict: null, summary: null, comments: [], model: ask.model, tokens: null, turns: null, error: null };
+  const started = Date.now();
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    const local = checkoutOf(cfg, ask.repository);
+    await git(['clone', '--quiet', '--no-checkout', ...(local ? ['--reference-if-able', local] : []), '--branch', p.baseRef, req.repository.url, repoDir], undefined, 900_000);
+    await fetchCommit(repoDir, p.baseSha, `+refs/heads/${p.baseRef}:refs/remotes/origin/${p.baseRef}`);
+    await fetchCommit(repoDir, p.headSha, `+refs/pull/${p.number}/head:refs/remotes/origin/pr-${p.number}`);
+    await git(['checkout', '--quiet', '--detach', p.headSha], repoDir);
+    const diff = (await git(['diff', '--no-color', '--no-ext-diff', '-M', `${p.baseSha}...${p.headSha}`], repoDir)).stdout;
+    const diffFile = join(out, 'pr.diff');
+    writeFileSync(diffFile, diff);
+
+    // dev-context as the Job reads it - its rules, notes and memory - else this machine's checkout of it
+    let context: string | null = contextDir;
+    try {
+      await git(['clone', '--quiet', '--depth', '1', '--branch', req.context.ref || 'main', req.context.repositoryUrl, contextDir], undefined, 300_000);
+    } catch {
+      context = checkoutOf(cfg, 'TrueRelevance/dev-context') ?? (existsSync(expand(join(cfg.checkoutRoot, 'dev-context'))) ? expand(join(cfg.checkoutRoot, 'dev-context')) : null);
+    }
+
+    const lines = commentableLines(diff);
+    const size = Buffer.byteLength(diff);
+    const schemaFile = join(out, 'schema.json');
+    writeFileSync(schemaFile, JSON.stringify(codexSchema(), null, 2));
+    const prompt = renderTemplate(reviewTemplate(context), {
+      attempt_id: ask.attemptId,
+      pr_ref: ref,
+      pull_request_element: pullRequestElement(req),
+      previous_reviews: previousReviewsBlock(req),
+      repo_dir: repoDir,
+      diff_file: diffFile,
+      diff_size: size > LARGE_DIFF_BYTES ? `${size} bytes - too large to read at once: read it file by file (\`git diff ${p.baseSha.slice(0, 12)}...HEAD -- <path>\`)` : `${size} bytes`,
+      files_changed: String(lines.size),
+      base_sha: p.baseSha,
+      head_sha: p.headSha,
+      context_dir: context ?? '(no dev-context on this machine)',
+      memory_dir: context ? join(context, 'memory') : '(none)',
+      result_schema: JSON.stringify(codexSchema(), null, 2),
+    });
+
+    const lastFile = join(out, 'last.json');
+    log(`${ask.modelLabel} reviews ${ref} at ${p.headSha.slice(0, 12)}, round ${ask.round}${ask.second ? ' (second opinion)' : ''}, in ${repoDir}`);
+    const ran = await runCodex(cfg, codexArgs(ask, repoDir, schemaFile, lastFile), prompt, cfg.reviewMinutes * 60_000);
+    const usage = codexUsage(ran.events);
+    answer.tokens = usage.tokens;
+    answer.turns = usage.turns;
+    if (!existsSync(lastFile)) throw new Error(`Codex ended (${ran.code ?? 'killed: out of time'}) without an answer: ${ran.stderr.trim().split('\n').at(-1) ?? ''}`);
+    const read = readCodexAnswer(readFileSync(lastFile, 'utf8'));
+    if (typeof read === 'string') throw new Error(read);
+    if (read.outcome === 'failed') throw new Error(`Codex could not review it: ${read.summary.slice(0, 300)}`);
+    const { kept, moved } = keepComments(read.comments, lines);
+    const summary = summaryWith(read.summary, moved);
+    const leaked = secretsIn([summary, ...kept.map((c) => c.body)].join('\n'), [cfg.cloudflareAccess?.clientSecret ?? '', await ghToken().catch(() => '')]);
+    if (leaked.length) throw new Error(`the review was not posted: it carries ${leaked.join(' and ')}`);
+    Object.assign(answer, { outcome: 'reviewed', verdict: read.verdict, summary, comments: kept });
+    log(`${ask.modelLabel} reviewed ${ref}: ${read.verdict}, ${kept.length} comments (${moved.length} moved into the summary), ${usage.tokens ?? '?'} tokens, ${Math.round((Date.now() - started) / 1000)}s`);
+  } catch (e) {
+    answer.error = (e as Error).message.split('\n')[0]!.slice(0, 500);
+    log(`${ask.modelLabel} could not review ${ref}: ${answer.error}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  try {
+    const said = await hephaisto<{ message?: string }>(cfg, await ghToken(), 'POST', '/api/runner/review', answer);
+    log(`handed the review of ${ref} to Hephaisto: ${said?.message ?? 'taken'}`);
+  } catch (e) {
+    log(`the review of ${ref} could not be handed to Hephaisto: ${(e as Error).message.split('\n')[0]}`);
+  }
+  return answer;
+}
+
+/** Takes the reviews there is room for and starts each in the background; the pass does not wait for Codex. */
+async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Promise<void> {
+  for (const ask of decideReviews(asks, new Set(reviewing.keys()), cfg.reviewConcurrency)) {
+    const ref = `${ask.repository}#${ask.number}`;
+    log(`taking the review of ${ref} by ${ask.modelLabel}${ask.second ? ' (second opinion)' : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await hephaisto(cfg, token, 'POST', `/api/runner/reviews/${ask.attemptId}/start?runner=${encodeURIComponent(cfg.runner)}`);
+    } catch (e) {
+      log(`the review of ${ref} is not ours to take: ${(e as Error).message.split('\n')[0]}`);
+      continue;
+    }
+    reviewing.set(ask.attemptId, runReview(cfg, ask).then(() => undefined).finally(() => reviewing.delete(ask.attemptId)));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1294,6 +1759,10 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     sessions = await deckSessions(cfg.group);
   }
 
+  // --- 2c. pull request reviews by an OpenAI model on this machine (#343): taken here, run in the
+  // background - Codex takes minutes, a pass does not wait for it
+  if (work.reviews?.length) await startReviews(cfg, token, work.reviews);
+
   // --- 3. each session's pull request, and the reviews it has not been handed
   const prsByRepo = new Map<string, PullRequest[]>();
   const reports: SessionReport[] = [];
@@ -1367,20 +1836,21 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         const ours = ourReviews(await reviewsOf(pr.repository, pr.number), work.reviewer);
         if (pr === shown) report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };
         if (pr.state !== 'OPEN' || handed) continue;
-        const next = nextHandOff(ours, state.handed[s.id] ?? []);
+        const nextOnes = nextHandOffs(ours, state.handed[s.id] ?? []);
+        const next = nextOnes.at(-1);
         if (!next) continue;
         if (!canTakeMessage(s.status)) {
           report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} waits for the agent's turn to end (${s.status})`;
           handed = true;
           continue;
         }
-        log(`handing review ${next.id} (round ${next.round}, ${next.verdict}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+        log(`handing review ${nextOnes.map((r) => r.id).join(' and ')} (round ${next.round}, ${nextOnes.map((r) => r.verdict).join(' / ')}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
         handed = true;
         if (cfg.dryRun) continue;
         // -q: silent on a confirmed delivery, one stderr line when it is unconfirmed or queued. An
         // unconfirmed one is recorded all the same and never typed again: if the pane is showing
         // something that takes keys, a retry on every pass would keep pressing them.
-        const sent = await withMessageFile(reviewMessage(pr, pr.repository, next, next.round >= 3), (file) =>
+        const sent = await withMessageFile(reviewMessage(pr, pr.repository, nextOnes, next.round >= 3), (file) =>
           run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
         );
         const unconfirmed = sent.stderr.trim();
@@ -1388,7 +1858,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
           log(`the review may not have reached ${s.title}: ${unconfirmed.split('\n')[0]}`);
           report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} was sent, but agent-deck could not confirm it arrived: look at the session`;
         }
-        state.handed[s.id] = [...(state.handed[s.id] ?? []), next.id];
+        state.handed[s.id] = [...(state.handed[s.id] ?? []), ...nextOnes.map((r) => r.id)];
         report.reviewsHandedOn = state.handed[s.id]!.length;
         saveState(state);
       }

@@ -14,5 +14,8 @@
   "cloudflareAccess": null,
   "sharedRepositories": [
     "TrueRelevance/planning"
-  ]
+  ],
+  "codex": "codex",
+  "reviewConcurrency": 2,
+  "reviewMinutes": 25
 }
