@@ -1208,11 +1208,29 @@ else
         Reviews.Changed += OnStagesChanged;
         DeploymentTracker.Changed += OnStagesChanged;
         Triage.Ended += OnTriageEnded;
+        Nav.LocationChanged += OnLocationChanged;
         _tick = new Timer(_ => _ = InvokeAsync(TickAsync), null, StageTick, StageTick);
         _ = ReadNotesAsync();
     }
 
     private static readonly TimeSpan StageTick = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// <c>/</c>, <c>/today</c> and <c>/planner</c> are this one component, and none of them has a
+    /// route parameter. Blazor keeps the instance on a move between them and, its parameters being
+    /// equal, does not render it again: the address changed and the page stayed. The view is read
+    /// from the address, so a move renders it - and the today view reads its incidents, which it
+    /// skips while planning is shown.
+    /// </summary>
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
+    {
+        if (IsToday)
+        {
+            await ReadIncidentsAsync();
+        }
+
+        StateHasChanged();
+    });
 
     private Timer? _tick;
     private bool _readingNotes;
@@ -2574,6 +2592,7 @@ else
         Reviews.Changed -= OnStagesChanged;
         DeploymentTracker.Changed -= OnStagesChanged;
         Triage.Ended -= OnTriageEnded;
+        Nav.LocationChanged -= OnLocationChanged;
         _tick?.Dispose();
         _cts?.Cancel();
         _cts?.Dispose();
