@@ -638,7 +638,7 @@ public class PullRequestReviewRunnerTests
         var parsed = PullRequestReviewText.Parse(new GitHubPullRequestReview(7, new GitHubAccount(Bot, 9), "COMMENTED", body, Head1, null, "u"), Bot)!;
 
         body.Should().StartWith("**Hephaisto review, second opinion by GPT-6.2 Astra** of");
-        body.Should().Contain("Reviewed by GPT-6.2 Astra through Codex, read-only, on the developer machine");
+        body.Should().Contain("Reviewed by GPT-6.2 Astra through Codex, in a session on the developer machine");
         body.Should().EndWith(PullRequestReviewText.Marker(Head1, "comment", 1), "a runner or a Hephaisto from before reads the review's marker as it always did");
         parsed.Model.Should().Be("gpt-6.2-astra");
         parsed.Second.Should().BeTrue();
@@ -658,8 +658,9 @@ public class PullRequestReviewRunnerTests
         ReviewerModels.Problem(null, null, o).Should().BeNull();
         ReviewerModels.Problem("gpt-9", null, o).Should().Contain("not among the offered models");
         ReviewerModels.Problem("gpt-6.2-sol", "GPT-6.2-SOL", o).Should().Contain("different model");
-        ReviewerModels.Resolve("gpt-6.2-astra", o).OnRunner.Should().BeTrue();
-        ReviewerModels.Resolve("claude-opus-5-5", o).OnRunner.Should().BeFalse();
+        ReviewerModels.Resolve("gpt-6.2-astra", o).Tool.Should().Be("Codex");
+        ReviewerModels.Resolve("claude-opus-5-5", o).Tool.Should().Be("Claude Code");
+        ReviewerModels.CoderDefault.Tool.Should().Be("Claude Code", "the coder's own model has no id: the runner ran Codex with none until #346");
         ReviewerModels.Resolve(null, o).Should().BeSameAs(ReviewerModels.CoderDefault);
     }
 
@@ -695,6 +696,26 @@ public class PullRequestReviewRunnerTests
         await runner.PassAsync(Ct, listNow: true);
         runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Reviewed);
         runner.Snapshot.Rows.Single().Last!.Model.Should().Be("gpt-6.2-astra");
+    }
+
+    [Fact]
+    public async Task A_claude_reviewer_reviews_on_the_runner_too_and_is_posted_as_claude_code_s()
+    {
+        var onRunner = new RunnerReviews(new TestClock());
+        var (runner, gh, launcher) = Build(settings: new FixedReviewer("claude-fable-5-2", null), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty("a Job's Claude Code may be too old for the model (#346)");
+        var ask = onRunner.ForRunner.Should().ContainSingle().Subject;
+        ask.Model.Should().Be("claude-fable-5-2");
+        onRunner.Take(ask.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        onRunner.Answer(new RunnerReviewAnswer(ask.AttemptId, "macstudio", "reviewed", "comment", "Fine.", []));
+
+        await runner.PassAsync(Ct);
+
+        gh.Posted.Should().ContainSingle().Which.Body.Should().Contain("Reviewed by Fable 5.2 through Claude Code, in a session on the developer machine");
     }
 
     [Fact]

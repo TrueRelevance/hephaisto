@@ -181,7 +181,7 @@ public static partial class PullRequestReviewText
     private static string Who(ReviewAuthor? by) => by switch
     {
         null => "Claude in a read-only Job",
-        { OnRunner: true } => $"{by.Name} through Codex, read-only, on the developer machine",
+        { OnRunner: true } => $"{by.Name} through {ReviewerModelOption.ToolFor(by.Model)}, in a session on the developer machine",
         { InsteadOf: { } why } => $"{by.Name} in a read-only Job, instead of {Inert(why)}",
         _ => $"{by.Name} in a read-only Job",
     };

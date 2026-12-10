@@ -91,10 +91,10 @@ public sealed partial class GitHubPullRequestReviewOptions
     public string CloneBaseUrl { get; set; } = "https://github.com";
 
     /// <summary>
-    /// The models the console offers as the reviewer and as the second opinion (#343). A model
-    /// whose id starts with <c>claude</c> reviews in the coder Job; any other is OpenAI's and
-    /// reviews on the developer machine, through the Codex CLI signed in there. Empty:
-    /// <see cref="DefaultModels"/>. Which of them reviews is chosen in the console.
+    /// The models the console offers as the reviewer and as the second opinion (#343). Each reviews
+    /// on the developer machine, in an agent-deck session the runner starts (#346): a model whose id
+    /// starts with <c>claude</c> through Claude Code, any other - OpenAI's - through the Codex CLI
+    /// signed in there. Empty: <see cref="DefaultModels"/>. Which of them reviews is chosen in the console.
     /// </summary>
     public List<ReviewerModelOption> Models { get; set; } = [];
 
@@ -244,8 +244,17 @@ public sealed class ReviewerModelOption
     /// <summary>What the console and the review say. Empty: the id.</summary>
     public string Label { get; set; } = string.Empty;
 
-    /// <summary>Claude's models review in the coder Job; every other one on the developer machine, through Codex.</summary>
-    public bool OnRunner => !Id.StartsWith("claude", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Claude's models - and the coder's own, which has no id. Every model reviews on the developer
+    /// machine, in an agent-deck session (#346); with no runner there, Claude's review in a Job.
+    /// </summary>
+    public bool Claude => Id.Length == 0 || Id.StartsWith("claude", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What reviews with it on the developer machine.</summary>
+    public string Tool => ToolFor(Id);
+
+    public static string ToolFor(string? id) =>
+        string.IsNullOrWhiteSpace(id) || id.StartsWith("claude", StringComparison.OrdinalIgnoreCase) ? "Claude Code" : "Codex";
 
     public string Name => string.IsNullOrWhiteSpace(Label) ? Id : Label;
 }

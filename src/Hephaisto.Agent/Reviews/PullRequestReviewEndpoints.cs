@@ -36,7 +36,7 @@ public static class PullRequestReviewEndpoints
                     secondModel = runner.Reviewer.SecondModel,
                     changedBy = runner.Reviewer.ChangedBy,
                     changedAt = runner.Reviewer.ChangedAt,
-                    offered = github.CurrentValue.PullRequestReview.OfferedModels().Select(m => new { id = m.Id, label = m.Name, onRunner = m.OnRunner }),
+                    offered = github.CurrentValue.PullRequestReview.OfferedModels().Select(m => new { id = m.Id, label = m.Name, tool = m.Tool }),
                 }))
             .WithName("ReadPullRequestReviewer");
 

@@ -39,15 +39,21 @@ import {
   nextMessages,
   pendingMessages,
   nextHandOffs,
-  codexArgs,
-  codexSchema,
-  codexUsage,
+  answerSchema,
   commentableLines,
   decideReviews,
+  freeSlot,
+  orphanReviews,
+  parseReviewTitle,
+  reviewAnswerNote,
+  reviewLaunchArgs,
+  reviewStartMessage,
+  reviewTitle,
+  reviewTool,
   keepComments,
   previousReviewsBlock,
   pullRequestElement,
-  readCodexAnswer,
+  readReviewAnswer,
   renderTemplate,
   secretsIn,
   summaryWith,
@@ -557,31 +563,77 @@ test('the pull request is data in the prompt: escaped, so it cannot close its el
   assert.equal(renderTemplate('<!-- note -->\n# {{pr_ref}} {{missing}}{{x}}', { pr_ref: 'acme/api#9', x: '{{pr_ref}}' }), '# acme/api#9 {{pr_ref}}', 'one pass: a value introduces no placeholder');
 });
 
-test('Codex runs read-only, on its own, never asking, with the answer held to the schema', () => {
-  const args = codexArgs({ model: 'gpt-6.2-astra', effort: 'high' }, '/r', '/s.json', '/l.json');
-  for (const flag of ['--ignore-user-config', '--ignore-rules', '--ephemeral', '--json']) assert.ok(args.includes(flag), flag);
-  assert.deepEqual(args.slice(args.indexOf('-s'), args.indexOf('-s') + 2), ['-s', 'read-only']);
-  assert.ok(args.includes('approval_policy="never"'));
-  assert.equal(args.at(-1), '-', 'the prompt on stdin');
-  assert.ok(codexArgs({ model: 'm', effort: 'high"; rm -rf' }, '/r', '/s', '/l').includes('model_reasoning_effort="high"'), 'an odd effort is not passed on');
-  const schema = codexSchema() as { required: string[]; additionalProperties: boolean };
+test('Claude Code reviews with Claude\'s models and the coder\'s default; Codex with OpenAI\'s (#346)', () => {
+  assert.equal(reviewTool('claude-fable-5-2'), 'claude');
+  assert.equal(reviewTool(''), 'claude', "the coder's default has no model id: it ran Codex with none until #346");
+  assert.equal(reviewTool('gpt-6.2-astra'), 'codex');
+});
+
+const CFG = { reviewGroup: 'hephaisto-agents/reviews', autoMode: true, codex: 'codex' };
+
+test('a review is a session in the reviews group, in its slot\'s checkout, answering into the out directory (#346)', () => {
+  const claude = reviewLaunchArgs(CFG, { model: 'claude-fable-5-2', effort: 'high' }, 'T', '/s/repo', '/s/out', '/m.txt');
+  assert.deepEqual(claude.slice(0, 5), ['launch', '-t', 'T', '-g', 'hephaisto-agents/reviews']);
+  for (const flag of ['-no-parent', '-trust-folder', '-auto-mode', '-no-assert-done']) assert.ok(claude.includes(flag), flag);
+  assert.deepEqual(claude.slice(claude.indexOf('-c'), claude.indexOf('-c') + 4), ['-c', 'claude', '-model', 'claude-fable-5-2']);
+  assert.ok(!claude.includes('-additional-path'), 'it would make a multi-repository session of it');
+  assert.deepEqual(claude.slice(-4), ['-message-file', '/m.txt', '-q', '/s/repo']);
+  assert.ok(!reviewLaunchArgs(CFG, { model: '', effort: 'high' }, 'T', '/r', '/o', '/m').includes('-model'), "the coder's default: this machine's model");
+
+  const codex = reviewLaunchArgs(CFG, { model: 'gpt-6.2-astra', effort: 'high"; rm -rf' }, 'T', '/s/repo', '/s/out', '/m.txt');
+  const cmd = codex[codex.indexOf('-c') + 1]!;
+  assert.equal(cmd, 'codex -s workspace-write -a never --add-dir /s/out -m gpt-6.2-astra -c model_reasoning_effort=high', 'sandboxed, never asking; an odd effort is not passed on');
+  assert.ok(!codex.includes('-auto-mode'));
+  assert.throws(() => reviewLaunchArgs(CFG, { model: 'gpt; rm -rf ~', effort: 'high' }, 'T', '/r', '/o', '/m'), /is not one/);
+});
+
+test('a review session\'s title names the pull request and the attempt, and is never an issue\'s (#346)', () => {
+  const ask = { attemptId: '01a26043-61c9-7d86-9f55-737afa130a65', repository: 'TrueRelevance/CaitMatchingService', number: 95, round: 2, second: false };
+  const t = reviewTitle(ask);
+  assert.equal(t, 'review TrueRelevance/CaitMatchingService#95 round 2 01a2604361c97d869f55737afa130a65');
+  assert.equal(reviewTitle({ ...ask, second: true }).startsWith('second opinion TrueRelevance/'), true);
+  assert.deepEqual(parseReviewTitle(t), { attempt: '01a2604361c97d869f55737afa130a65' });
+  assert.equal(parseTitle(t), null, 'no rule for an issue\'s session finds it');
+  assert.equal(parseReviewTitle('TrueRelevance/CaitMatchingService#95'), null);
+});
+
+test('a restart leaves review sessions behind: those in the reviews group no review runs in are archived (#346)', () => {
+  const k = (c: string) => c.repeat(32);
+  const s = (title: string, group = 'hephaisto-agents/reviews', archived = false): DeckSession => ({ id: title, title, path: '/x', group, status: 'idle', archived });
+  const sessions = [s(`review a/b#1 round 1 ${k('a')}`), s(`review a/b#1 round 1 ${k('b')}`), s(`review a/b#1 round 1 ${k('c')}`, 'hephaisto-agents/reviews', true), s(`review a/b#1 round 1 ${k('d')}`, 'my-sessions'), s('a/b#1')];
+  assert.deepEqual(orphanReviews(sessions, 'hephaisto-agents/reviews', new Set([k('b')])).map((x) => x.title), [`review a/b#1 round 1 ${k('a')}`]);
+});
+
+test('a review takes the lowest free slot, so the checkouts keep their paths', () => {
+  assert.equal(freeSlot([]), 0);
+  assert.equal(freeSlot([0, 2]), 1);
+  assert.equal(freeSlot([1, 0]), 2);
+});
+
+test('the session starts with one line naming its prompt file: the prompt is too long for a command line', () => {
+  assert.equal(reviewStartMessage('/s/out/prompt.md').includes('\n'), false);
+  assert.match(reviewStartMessage('/s/out/prompt.md'), /\/s\/out\/prompt\.md: read the whole file first/);
+});
+
+test('the session is told where its answer goes, and to do nothing else', () => {
+  const note = reviewAnswerNote('/s/out/answer.json');
+  assert.match(note, /`\/s\/out\/answer\.json`/);
+  assert.match(note, /`\/s\/out\/answer\.json\.tmp` first, then `mv`/);
+  assert.match(note, /do not comment on GitHub, commit, push/);
+  const schema = answerSchema() as { required: string[]; additionalProperties: boolean };
   assert.deepEqual(schema.required, ['outcome', 'verdict', 'summary', 'comments']);
   assert.equal(schema.additionalProperties, false);
 });
 
-test('Codex\'s answer is read, or said why it is none', () => {
-  assert.deepEqual(readCodexAnswer('{"outcome":"reviewed","verdict":"comment","summary":"ok","comments":[{"path":"a","line":2,"body":"b"},{"path":"a","line":0,"body":"bad"}]}'), {
+test('a review session\'s answer is read, or said why it is none', () => {
+  assert.deepEqual(readReviewAnswer('{"outcome":"reviewed","verdict":"comment","summary":"ok","comments":[{"path":"a","line":2,"body":"b"},{"path":"a","line":0,"body":"bad"}]}'), {
     outcome: 'reviewed',
     verdict: 'comment',
     summary: 'ok',
     comments: [{ path: 'a', line: 2, body: 'b' }],
   });
-  assert.equal(readCodexAnswer('not json'), 'Codex did not answer JSON');
-  assert.equal(readCodexAnswer('{"outcome":"reviewed","verdict":"lgtm","summary":"x","comments":[]}'), 'Codex answered no verdict');
-  assert.deepEqual(
-    codexUsage(['{"type":"item.completed","item":{"type":"command_execution"}}', 'noise', '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":12}}'].join('\n')),
-    { tokens: 42, turns: 1 },
-  );
+  assert.equal(readReviewAnswer('not json'), 'the session did not answer JSON');
+  assert.equal(readReviewAnswer('{"outcome":"reviewed","verdict":"lgtm","summary":"x","comments":[]}'), 'the session answered no verdict');
 });
 
 test('a review that carries a credential is not posted, and the finding names no value', () => {

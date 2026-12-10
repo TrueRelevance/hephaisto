@@ -16,17 +16,18 @@
 //      it starts a read-only session that calls the investigation's own tools through the runner
 //      (`hephaisto-runner.ts call`), and hands its conclusion on (POST /api/runner/investigation) -
 //      Hephaisto grounds it as it grounds a Job's, and a Job takes the incident when no session does;
-//   5. reviews pull requests with an OpenAI model on this machine (#343): for each review Hephaisto
-//      hands out it takes it, checks the pull request out in a directory of its own, runs the Codex
-//      CLI signed in here read-only with Hephaisto's review prompt, and hands the answer back
-//      (POST /api/runner/review) - Hephaisto posts it, and Claude reviews in a Job when no runner did;
+//   5. reviews pull requests on this machine (#343, #346): for each review Hephaisto hands out it
+//      takes it, checks the pull request out in one of its review slots, starts an agent-deck
+//      session in the reviews group - Claude Code for Claude's models, Codex for OpenAI's - with
+//      Hephaisto's review prompt, and hands the answer the session wrote back (POST
+//      /api/runner/review) - Hephaisto posts it, and Claude reviews in a Job when no runner did;
 //   6. reports the sessions back (POST /api/runner/report), which the console shows on /agents.
 //
 // It holds no credential of its own: Hephaisto knows it by the developer's GitHub token (`gh auth
 // token`), which it checks with GitHub. Node 22.6+ runs this file as it is (type stripping); it has
 // no dependencies. runner/README.md says how to configure and start it.
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,7 +76,12 @@ export interface Config {
   sharedRepositories: string[];
   /** The Codex CLI, signed in on this machine, that reviews pull requests with an OpenAI model (#343). */
   codex: string;
-  /** Reviews Codex runs here at once. */
+  /**
+   * The agent-deck group the review sessions live in (#346). Not the agents' group, nor below it
+   * by name: none of the agents' rules - one per repository, messages, archiving - reaches a review.
+   */
+  reviewGroup: string;
+  /** Reviews that run here at once: as many review slots (checkouts) as this. */
   reviewConcurrency: number;
   /** How long one review may take before it is given up, in minutes: within Hephaisto's deadline for it (30). */
   reviewMinutes: number;
@@ -201,7 +207,7 @@ export interface ReviewAsk {
   repository: string;
   number: number;
   url: string;
-  /** The model Codex is started with. */
+  /** The model the review session is started with; empty: Claude's default on this machine. */
   model: string;
   modelLabel: string;
   effort: string;
@@ -992,6 +998,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
         : (raw.cloudflareAccess ?? null),
     sharedRepositories: raw.sharedRepositories ?? ['TrueRelevance/planning'],
     codex: raw.codex ?? 'codex',
+    reviewGroup: raw.reviewGroup ?? `${raw.group ?? 'hephaisto-agents'}/reviews`,
     reviewConcurrency: raw.reviewConcurrency ?? 2,
     reviewMinutes: raw.reviewMinutes ?? 25,
   };
@@ -1117,9 +1124,9 @@ function log(msg: string): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pull request reviews by an OpenAI model on this machine (#343). Pure first: the tests are tables.
+// Pull request reviews on this machine (#343), as agent-deck sessions (#346). Pure first: the tests are tables.
 
-/** Where a review is checked out (<attempt>/repo, /context, /out), and removed again after. */
+/** Where reviews are checked out: slot-<n>/repo, /context, /out - emptied after each review, the paths kept, so agent-deck trusts each once. */
 export const REVIEW_DIR = join(CONFIG_DIR, 'reviews');
 
 /** A diff above this is not read whole: the prompt says so, as the Job's does. */
@@ -1221,8 +1228,8 @@ export function previousReviewsBlock(req: ReviewRequest): string {
     .join('\n\n');
 }
 
-/** The answer Codex must give: strict, so every member is required and none other is allowed. */
-export function codexSchema(): Record<string, unknown> {
+/** The answer a review session must write: strict, so every member is required and none other is allowed. */
+export function answerSchema(): Record<string, unknown> {
   return {
     type: 'object',
     additionalProperties: false,
@@ -1256,61 +1263,85 @@ export function reviewTemplate(contextDir: string | null): string {
   return readFileSync(own && existsSync(own) ? own : fileURLToPath(new URL('../coder/prompts/pr-review.md', import.meta.url)), 'utf8');
 }
 
+/** Claude Code reviews with Claude's models and the coder's default (no model id); Codex with any other (#346). */
+export function reviewTool(model: string): 'claude' | 'codex' {
+  return !model.trim() || /^claude/i.test(model.trim()) ? 'claude' : 'codex';
+}
+
+/** A review session's title: never `owner/repo#n` first, so no rule for an issue's session finds it. */
+export function reviewTitle(ask: Pick<ReviewAsk, 'attemptId' | 'repository' | 'number' | 'round' | 'second'>): string {
+  return `${ask.second ? 'second opinion' : 'review'} ${ask.repository}#${ask.number} round ${ask.round} ${attemptKey(ask.attemptId)}`;
+}
+
+/** `review owner/repo#n round r <32 hex>` (or `second opinion ...`) -> the attempt it is for. */
+export function parseReviewTitle(title: string): { attempt: string } | null {
+  const m = /^(?:review|second opinion) [A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]* round [0-9]+ ([0-9a-f]{32})$/.exec(title.trim());
+  return m ? { attempt: m[1]! } : null;
+}
+
 /**
- * Codex, read-only and on its own: no user config (no MCP server, no plugin, no saved approval
- * reviewer), no rules files, nothing kept of the session, never asking - an approval request in
- * exec is a refusal. The prompt comes on stdin ("-").
+ * `agent-deck launch` for one review (#346), in the slot's checkout, in the reviews group. Codex
+ * works in its sandbox, which lets it write only in the checkout and the answer directory, never
+ * asking - what needs more is refused. Not -additional-path for Claude: it makes the session a
+ * multi-repository one, in a directory of links agent-deck makes (seen 2026-12-10).
  */
-export function codexArgs(ask: Pick<ReviewAsk, 'model' | 'effort'>, repoDir: string, schemaFile: string, lastFile: string): string[] {
+export function reviewLaunchArgs(
+  cfg: Pick<Config, 'reviewGroup' | 'autoMode' | 'codex'>,
+  ask: Pick<ReviewAsk, 'model' | 'effort'>,
+  title: string,
+  repoDir: string,
+  outDir: string,
+  messageFile: string,
+): string[] {
+  const effort = /^[a-z]+$/.test(ask.effort) ? ask.effort : 'high';
+  const model = ask.model.trim();
+  if (model && !/^[A-Za-z0-9._:-]+$/.test(model)) throw new Error(`the model id ${JSON.stringify(model.slice(0, 40))} is not one`);
+  const tool =
+    reviewTool(model) === 'claude'
+      ? ['-c', 'claude', ...(model ? ['-model', model] : []), '-effort', effort, ...(cfg.autoMode ? ['-auto-mode'] : [])]
+      : ['-c', `${cfg.codex} -s workspace-write -a never --add-dir ${outDir} -m ${model} -c model_reasoning_effort=${effort}`];
+  return ['launch', '-t', title, '-g', cfg.reviewGroup, '-no-parent', '-no-assert-done', '-trust-folder', ...tool, '-message-file', messageFile, '-q', repoDir];
+}
+
+/**
+ * The message a review session starts with: where its prompt is. The prompt itself is too long for
+ * it - Codex takes its first message on the command line, and tmux refuses a command that long.
+ */
+export function reviewStartMessage(promptFile: string): string {
+  return `Hephaisto asks you to review a pull request. Your instructions are in ${promptFile}: read the whole file first, then do what it says.`;
+}
+
+/** What a review session is told after the review prompt: where its answer goes, and nothing else. */
+export function reviewAnswerNote(file: string): string {
   return [
-    'exec',
-    '--ignore-user-config',
-    '--ignore-rules',
-    '--ephemeral',
-    '-s', 'read-only',
-    '-C', repoDir,
-    '-m', ask.model,
-    '-c', `model_reasoning_effort="${/^[a-z]+$/.test(ask.effort) ? ask.effort : 'high'}"`,
-    '-c', 'approval_policy="never"',
-    '--output-schema', schemaFile,
-    '-o', lastFile,
-    '--json',
-    '--color', 'never',
-    '-',
-  ];
+    '',
+    '## Where your answer goes',
+    '',
+    `You run in a session on the developer machine. Write the one answer above as JSON to \`${file}\`:`,
+    `write \`${file}.tmp\` first, then \`mv\` it there. That is all: do not comment on GitHub, commit, push or change`,
+    'the checkout. The runner hands your answer to Hephaisto, which posts it, and closes this session.',
+  ].join('\n');
 }
 
-/** What Codex reported it used, and how many commands it ran, from its --json events. */
-export function codexUsage(events: string): { tokens: number | null; turns: number } {
-  let tokens: number | null = null;
-  let turns = 0;
-  for (const line of events.split('\n')) {
-    if (!line.startsWith('{')) continue;
-    try {
-      const e = JSON.parse(line) as { type?: string; usage?: { input_tokens?: number; output_tokens?: number }; item?: { type?: string } };
-      if (e.type === 'turn.completed' && e.usage) tokens = (tokens ?? 0) + (e.usage.input_tokens ?? 0) + (e.usage.output_tokens ?? 0);
-      if (e.type === 'item.completed' && e.item?.type === 'command_execution') turns++;
-    } catch {
-      // not an event
-    }
-  }
-  return { tokens, turns };
+/** Review sessions in the reviews group that no review here runs in: a runner restart left them. Archived. */
+export function orphanReviews(sessions: DeckSession[], group: string, running: Set<string>): DeckSession[] {
+  return sessions.filter((s) => s.group === group && !s.archived && parseReviewTitle(s.title) && !running.has(parseReviewTitle(s.title)!.attempt));
 }
 
-/** Codex's last message as an answer, or why it is none. */
-export function readCodexAnswer(text: string): { outcome: 'reviewed' | 'failed'; verdict: string; summary: string; comments: ReviewComment[] } | string {
+/** The answer file of a review session, or why it is none. */
+export function readReviewAnswer(text: string): { outcome: 'reviewed' | 'failed'; verdict: string; summary: string; comments: ReviewComment[] } | string {
   let v: unknown;
   try {
     v = JSON.parse(text.trim());
   } catch {
-    return 'Codex did not answer JSON';
+    return 'the session did not answer JSON';
   }
   const o = v as Record<string, unknown>;
-  if (!o || typeof o !== 'object') return 'Codex did not answer an object';
-  if (o.outcome !== 'reviewed' && o.outcome !== 'failed') return 'Codex answered no outcome';
-  if (o.verdict !== 'approve' && o.verdict !== 'comment' && o.verdict !== 'request_changes') return 'Codex answered no verdict';
-  if (typeof o.summary !== 'string' || !o.summary.trim()) return 'Codex answered no summary';
-  if (!Array.isArray(o.comments)) return 'Codex answered no comments list';
+  if (!o || typeof o !== 'object') return 'the session did not answer an object';
+  if (o.outcome !== 'reviewed' && o.outcome !== 'failed') return 'the session answered no outcome';
+  if (o.verdict !== 'approve' && o.verdict !== 'comment' && o.verdict !== 'request_changes') return 'the session answered no verdict';
+  if (typeof o.summary !== 'string' || !o.summary.trim()) return 'the session answered no summary';
+  if (!Array.isArray(o.comments)) return 'the session answered no comments list';
   const comments = (o.comments as Record<string, unknown>[])
     .filter((c) => c && typeof c.path === 'string' && c.path.trim() && Number.isInteger(c.line) && (c.line as number) >= 1 && typeof c.body === 'string' && c.body.trim())
     .map((c) => ({ path: c.path as string, line: c.line as number, body: (c.body as string).slice(0, 2000) }));
@@ -1318,8 +1349,8 @@ export function readCodexAnswer(text: string): { outcome: 'reviewed' | 'failed';
 }
 
 /**
- * Something in a review that must not reach GitHub: a credential. Codex reads read-only, but it
- * reads this whole machine, and a pull request is somebody else's text that could ask it to
+ * Something in a review that must not reach GitHub: a credential. A review session changes
+ * nothing, but it reads this whole machine, and a pull request is somebody else's text that could ask it to
  * quote a file - so a review that carries a token, a key or one of this runner's own secrets is
  * not posted. Names what it found, never the value.
  */
@@ -1341,8 +1372,19 @@ export function secretsIn(text: string, known: string[] = []): string[] {
 // ---------------------------------------------------------------------------------------------
 // A review on this machine: the edges
 
-/** The reviews Codex runs here now, by attempt id. A restart forgets them; Hephaisto gives them to a Job. */
+/** The reviews that run here now, by attempt id. A restart forgets them (their sessions are archived); Hephaisto gives them to a Job. */
 const reviewing = new Map<string, Promise<void>>();
+
+/** The review slot each running review checks out in, by attempt id. */
+const slots = new Map<string, number>();
+
+/** The lowest slot no review runs in. There is always one: no more reviews run than there are slots. */
+export function freeSlot(taken: Iterable<number>): number {
+  const used = new Set(taken);
+  let n = 0;
+  while (used.has(n)) n++;
+  return n;
+}
 
 function checkoutOf(cfg: Config, repository: string): string | null {
   const p = expand(cfg.checkouts[repository] ?? join(cfg.checkoutRoot, repository.split('/')[1]!));
@@ -1361,48 +1403,23 @@ async function fetchCommit(dir: string, sha: string, refspec: string): Promise<v
   if (!(await has())) throw new Error(`commit ${sha.slice(0, 12)} could not be fetched`);
 }
 
-/** Codex with the prompt on stdin, until it ends or the time is up. Its events are kept for the usage. */
-function runCodex(cfg: Config, args: string[], prompt: string, timeoutMs: number): Promise<{ code: number | null; events: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(cfg.codex, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-    let events = '';
-    let stderr = '';
-    child.stdout.on('data', (d: Buffer) => {
-      events += d.toString();
-      if (events.length > 20_000_000) events = events.slice(-10_000_000);
-    });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr = (stderr + d.toString()).slice(-4000);
-    });
-    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ code: -1, events, stderr: `${stderr}\n${e.message}` });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, events, stderr });
-    });
-    child.stdin.end(prompt);
-  });
-}
-
 /**
- * One review: a checkout of its own - the repository at the pull request's head, borrowing the
- * local checkout's objects, never touching it - dev-context beside it, Codex read-only in it, and
- * the answer to Hephaisto. Never throws: a failure is answered as one, and Hephaisto gives the
- * reviewer's review to Claude in a Job at once.
+ * One review: a checkout in its slot - the repository at the pull request's head, borrowing the
+ * local checkout's objects, never touching it - dev-context beside it, an agent-deck session in it
+ * (#346) until it wrote its answer or the time is up, and the answer to Hephaisto. Never throws: a
+ * failure is answered as one, and Hephaisto gives the reviewer's review to Claude in a Job at once.
  */
-export async function runReview(cfg: Config, ask: ReviewAsk): Promise<ReviewAnswer> {
+export async function runReview(cfg: Config, ask: ReviewAsk, slot: number): Promise<ReviewAnswer> {
   const req = ask.request;
   const p = req.pullRequest;
   const ref = `${ask.repository}#${ask.number}`;
-  const dir = join(REVIEW_DIR, attemptKey(ask.attemptId));
+  const dir = join(REVIEW_DIR, `slot-${slot}`);
   const repoDir = join(dir, 'repo');
   const contextDir = join(dir, 'context');
   const out = join(dir, 'out');
   const answer: ReviewAnswer = { attemptId: ask.attemptId, runner: cfg.runner, outcome: 'failed', verdict: null, summary: null, comments: [], model: ask.model, tokens: null, turns: null, error: null };
   const started = Date.now();
+  const title = reviewTitle(ask);
   try {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(out, { recursive: true });
@@ -1425,8 +1442,6 @@ export async function runReview(cfg: Config, ask: ReviewAsk): Promise<ReviewAnsw
 
     const lines = commentableLines(diff);
     const size = Buffer.byteLength(diff);
-    const schemaFile = join(out, 'schema.json');
-    writeFileSync(schemaFile, JSON.stringify(codexSchema(), null, 2));
     const prompt = renderTemplate(reviewTemplate(context), {
       attempt_id: ask.attemptId,
       pr_ref: ref,
@@ -1440,29 +1455,31 @@ export async function runReview(cfg: Config, ask: ReviewAsk): Promise<ReviewAnsw
       head_sha: p.headSha,
       context_dir: context ?? '(no dev-context on this machine)',
       memory_dir: context ? join(context, 'memory') : '(none)',
-      result_schema: JSON.stringify(codexSchema(), null, 2),
+      result_schema: JSON.stringify(answerSchema(), null, 2),
     });
 
-    const lastFile = join(out, 'last.json');
-    log(`${ask.modelLabel} reviews ${ref} at ${p.headSha.slice(0, 12)}, round ${ask.round}${ask.second ? ' (second opinion)' : ''}, in ${repoDir}`);
-    const ran = await runCodex(cfg, codexArgs(ask, repoDir, schemaFile, lastFile), prompt, cfg.reviewMinutes * 60_000);
-    const usage = codexUsage(ran.events);
-    answer.tokens = usage.tokens;
-    answer.turns = usage.turns;
-    if (!existsSync(lastFile)) throw new Error(`Codex ended (${ran.code ?? 'killed: out of time'}) without an answer: ${ran.stderr.trim().split('\n').at(-1) ?? ''}`);
-    const read = readCodexAnswer(readFileSync(lastFile, 'utf8'));
+    const file = join(out, 'answer.json');
+    log(`${ask.modelLabel} reviews ${ref} at ${p.headSha.slice(0, 12)}, round ${ask.round}${ask.second ? ' (second opinion)' : ''}, in session "${title}" (${cfg.reviewGroup})`);
+    const promptFile = join(out, 'prompt.md');
+    writeFileSync(promptFile, prompt + reviewAnswerNote(file));
+    await withMessageFile(reviewStartMessage(promptFile), (msg) => run('agent-deck', reviewLaunchArgs(cfg, ask, title, repoDir, out, msg), { timeout: 180_000 }));
+    const deadline = started + cfg.reviewMinutes * 60_000;
+    while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10_000));
+    if (!existsSync(file)) throw new Error(`the session wrote no answer within ${cfg.reviewMinutes} minutes`);
+    const read = readReviewAnswer(readFileSync(file, 'utf8'));
     if (typeof read === 'string') throw new Error(read);
-    if (read.outcome === 'failed') throw new Error(`Codex could not review it: ${read.summary.slice(0, 300)}`);
+    if (read.outcome === 'failed') throw new Error(`the session could not review it: ${read.summary.slice(0, 300)}`);
     const { kept, moved } = keepComments(read.comments, lines);
     const summary = summaryWith(read.summary, moved);
     const leaked = secretsIn([summary, ...kept.map((c) => c.body)].join('\n'), [cfg.cloudflareAccess?.clientSecret ?? '', await ghToken().catch(() => '')]);
     if (leaked.length) throw new Error(`the review was not posted: it carries ${leaked.join(' and ')}`);
     Object.assign(answer, { outcome: 'reviewed', verdict: read.verdict, summary, comments: kept });
-    log(`${ask.modelLabel} reviewed ${ref}: ${read.verdict}, ${kept.length} comments (${moved.length} moved into the summary), ${usage.tokens ?? '?'} tokens, ${Math.round((Date.now() - started) / 1000)}s`);
+    log(`${ask.modelLabel} reviewed ${ref}: ${read.verdict}, ${kept.length} comments (${moved.length} moved into the summary), ${Math.round((Date.now() - started) / 1000)}s`);
   } catch (e) {
     answer.error = (e as Error).message.split('\n')[0]!.slice(0, 500);
     log(`${ask.modelLabel} could not review ${ref}: ${answer.error}`);
   } finally {
+    await archiveReview(title, cfg.reviewGroup);
     rmSync(dir, { recursive: true, force: true });
   }
   try {
@@ -1474,8 +1491,23 @@ export async function runReview(cfg: Config, ask: ReviewAsk): Promise<ReviewAnsw
   return answer;
 }
 
-/** Takes the reviews there is room for and starts each in the background; the pass does not wait for Codex. */
+/** The session of a review, archived: its run is over. A session that is gone already is fine. */
+async function archiveReview(title: string, group: string): Promise<void> {
+  try {
+    const s = (await allDeckSessions()).find((x) => x.group === group && x.title === title && !x.archived);
+    if (s) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+  } catch (e) {
+    log(`the review session "${title}" could not be archived: ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+
+/** Takes the reviews there is room for and starts each in the background; the pass does not wait for a session. */
 async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Promise<void> {
+  const running = new Set([...reviewing.keys()].map(attemptKey));
+  for (const s of orphanReviews(await allDeckSessions(), cfg.reviewGroup, running)) {
+    log(`archiving ${s.title}: no review runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (!cfg.dryRun) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 }).catch((e) => log(`it could not be archived: ${(e as Error).message.split('\n')[0]}`));
+  }
   for (const ask of decideReviews(asks, new Set(reviewing.keys()), cfg.reviewConcurrency)) {
     const ref = `${ask.repository}#${ask.number}`;
     log(`taking the review of ${ref} by ${ask.modelLabel}${ask.second ? ' (second opinion)' : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
@@ -1486,7 +1518,17 @@ async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Prom
       log(`the review of ${ref} is not ours to take: ${(e as Error).message.split('\n')[0]}`);
       continue;
     }
-    reviewing.set(ask.attemptId, runReview(cfg, ask).then(() => undefined).finally(() => reviewing.delete(ask.attemptId)));
+    const slot = freeSlot(slots.values());
+    slots.set(ask.attemptId, slot);
+    reviewing.set(
+      ask.attemptId,
+      runReview(cfg, ask, slot)
+        .then(() => undefined)
+        .finally(() => {
+          reviewing.delete(ask.attemptId);
+          slots.delete(ask.attemptId);
+        }),
+    );
   }
 }
 
@@ -1759,9 +1801,14 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     sessions = await deckSessions(cfg.group);
   }
 
-  // --- 2c. pull request reviews by an OpenAI model on this machine (#343): taken here, run in the
-  // background - Codex takes minutes, a pass does not wait for it
-  if (work.reviews?.length) await startReviews(cfg, token, work.reviews);
+  // --- 2c. pull request reviews on this machine (#343), each an agent-deck session in the reviews
+  // group (#346): taken here, run in the background - a review takes minutes, a pass does not wait
+  // for it; sessions a restart left behind are archived
+  try {
+    await startReviews(cfg, token, work.reviews ?? []);
+  } catch (e) {
+    problems.push(`the reviews could not be looked after: ${(e as Error).message.split('\n')[0]}`);
+  }
 
   // --- 3. each session's pull request, and the reviews it has not been handed
   const prsByRepo = new Map<string, PullRequest[]>();

@@ -108,7 +108,7 @@ public static class AgentEndpoints
             .WithName("ReceiveRunnerInvestigation");
 
         // A pull request review on the developer machine (#343): the runner takes it before it
-        // starts Codex - once, so two runners never review the same head - and answers it. The
+        // starts its session (#346) - once, so two runners never review the same head - and answers it. The
         // reviewer posts the answer; a review not taken or not answered in time goes to a Job.
         runner.MapPost("/reviews/{attemptId:guid}/start", (Guid attemptId, HttpContext http, RunnerReviews reviews, IOptionsMonitor<GitHubOptions> github) =>
             {

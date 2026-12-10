@@ -57,6 +57,15 @@ everything happening now.
   *accept: works*. It writes `Settled check: works` (or `Startup check: works`) on the issue in
   the person's name, with the commit and what the check had said, and takes `not verified` off
   for the settled check - instead of writing that comment by hand.
+- **Every review runs on the developer machine, as an agent-deck session** ([#346](https://github.com/TrueRelevance/hephaisto/issues/346)):
+  Claude's models review there too now, not in a Job - the Job's Claude Code (2.1.283) cannot run
+  Fable 5.2, and both rounds of a pull request failed that way on 2026-12-10. The runner starts each
+  review as a session in `hephaisto-agents/reviews` (Claude Code for Claude's models and the coder's
+  default, Codex for OpenAI's), in one of `reviewConcurrency` fixed checkout slots; the session writes
+  its answer to a file, the runner checks it, hands it on and archives the session. Before this the
+  coder's default model (no id) went to the runner as well and ran Codex with no model, which always
+  failed. With no runner, a Claude model still reviews in a Job. Update the runner before Hephaisto:
+  an older runner hands a Claude review to Codex, which fails, and the review falls back to a Job.
 - **Who reviews pull requests, chosen on the page** ([#343](https://github.com/TrueRelevance/hephaisto/issues/343)):
   the agents & PRs page has a *reviewer* and a *second opinion*, set by an approver and kept in
   the database (`reviewer_setting`, a migration). A Claude model reviews in the Job as before; an

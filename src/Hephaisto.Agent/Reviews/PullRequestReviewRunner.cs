@@ -731,8 +731,8 @@ public sealed class PullRequestReviewRunner(
 
     /// <summary>
     /// Starts the review of one slot - the reviewer's, or the second opinion's - or says why not.
-    /// Claude's models review in a Job; any other on the developer machine, and the reviewer's
-    /// goes to Claude in a Job when no runner is there to take it.
+    /// Every model reviews on the developer machine (#346). With no runner there, Claude's review in
+    /// a Job as before; an OpenAI model's review goes to Claude in a Job, and its second opinion is left out.
     /// </summary>
     private async Task<string?> StartOrWaitAsync(
         string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now,
@@ -756,18 +756,18 @@ public sealed class PullRequestReviewRunner(
         var request = Request(attemptId, repository, pr, [.. ours.Where(r => r.Second == second)], o, codeFix.CurrentValue);
         var job = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, string.Empty, now, diff)
         {
-            By = new ReviewAuthor(model.Id, model.Name, model.OnRunner, second),
+            By = new ReviewAuthor(model.Id, model.Name, OnRunner: true, second),
             Request = request,
         };
-
-        if (!model.OnRunner)
-        {
-            return await LaunchAsync(slot, job, ct).ConfigureAwait(false);
-        }
 
         if (onRunner is null || RunnerAround() is not { } runner)
         {
             const string why = "no runner reported lately";
+
+            if (model.Claude)
+            {
+                return await LaunchAsync(slot, job with { By = job.By with { OnRunner = false } }, ct).ConfigureAwait(false);
+            }
 
             if (second)
             {

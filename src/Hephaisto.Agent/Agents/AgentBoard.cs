@@ -139,8 +139,8 @@ public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Requ
 /// </param>
 /// <param name="Open">Empty sessions the owner asked for (v0.17.0-rc3), in the owner's own group.</param>
 /// <param name="Reviews">
-/// Pull request reviews an OpenAI model does on the developer machine (#343), through the Codex
-/// CLI signed in there. A list of its own: a runner that does not know it leaves it, and Claude
+/// Pull request reviews on the developer machine (#343): since #346 every model's, each in an
+/// agent-deck session - Claude Code for Claude's models, Codex for OpenAI's. A list of its own: a runner that does not know it leaves it, and Claude
 /// reviews in a Job once nobody took it.
 /// </param>
 public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null,

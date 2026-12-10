@@ -185,7 +185,7 @@
                         <option value="">@ReviewerModels.CoderDefault.Name</option>
                         @foreach (var m in Offered)
                         {
-                            <option value="@m.Id">@m.Name@(m.OnRunner ? " (Codex, developer machine)" : null)</option>
+                            <option value="@m.Id">@m.Name (@m.Tool)</option>
                         }
                     </select>
                 </label>
@@ -195,7 +195,7 @@
                         <option value="">none</option>
                         @foreach (var m in Offered)
                         {
-                            <option value="@m.Id">@m.Name@(m.OnRunner ? " (Codex, developer machine)" : null)</option>
+                            <option value="@m.Id">@m.Name (@m.Tool)</option>
                         }
                     </select>
                 </label>
@@ -217,15 +217,13 @@
                 <span class="hp-faint">set by @by, <When At="changedAt" Now="_now" /></span>
             }
         </div>
-        @if (Offered.Any(m => m.OnRunner && (m.Id == Reviews.Reviewer.Model || m.Id == Reviews.Reviewer.SecondModel)))
-        {
-            <p class="hp-faint" data-testid="reviewer-runner-note">
-                An OpenAI model reviews on the developer machine, through the Codex CLI signed in there, when the runner takes it within
-                @GitHubOptions.CurrentValue.PullRequestReview.RunnerPickUpWithin.TotalMinutes.ToString("0") minutes. Otherwise the reviewer's review
-                is Claude's, in a Job, and a second opinion is left out for that head. Both reviews are posted on GitHub; a second opinion
-                as a comment that does not block.
-            </p>
-        }
+        <p class="hp-faint" data-testid="reviewer-runner-note">
+            Every review runs on the developer machine, as an agent-deck session in the runner's reviews group - Claude's models through
+            Claude Code, OpenAI's through the Codex CLI signed in there - when the runner takes it within
+            @GitHubOptions.CurrentValue.PullRequestReview.RunnerPickUpWithin.TotalMinutes.ToString("0") minutes. With no runner there, a Claude
+            model reviews in a Job; an OpenAI model's review is Claude's, in a Job, and its second opinion is left out for that head. Both
+            reviews are posted on GitHub; a second opinion as a comment that does not block.
+        </p>
         @if (Compared(snap) is { Heads: > 0 } cmp)
         {
             <p class="hp-muted" data-testid="reviewer-comparison">

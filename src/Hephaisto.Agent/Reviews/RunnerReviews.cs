@@ -6,12 +6,12 @@ namespace Hephaisto.Agent.Reviews;
 
 /// <summary>
 /// A pull request review for the developer machine (#343), as the runner gets it in
-/// <c>GET /api/runner/work</c>: an OpenAI model reviews there, through the Codex CLI signed in on
-/// that machine. <see cref="Request"/> is what a review Job is handed - the runner renders the
+/// <c>GET /api/runner/work</c>: every model reviews there (#346), in an agent-deck session - Claude
+/// Code for Claude's models, the Codex CLI signed in on that machine for OpenAI's. <see cref="Request"/> is what a review Job is handed - the runner renders the
 /// same prompt from it.
 /// </summary>
-/// <param name="Model">The model id Codex is started with.</param>
-/// <param name="Effort">Codex's reasoning effort.</param>
+/// <param name="Model">The model id the session is started with; empty: Claude's default on that machine.</param>
+/// <param name="Effort">The session's reasoning effort.</param>
 /// <param name="Second">A second opinion beside the reviewer's, not the review that counts.</param>
 /// <param name="AnswerBy">Until when a runner may take it, or - once taken - answer it.</param>
 public sealed record AgentReviewAsk(

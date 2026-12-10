@@ -34,14 +34,21 @@ Every `intervalSeconds` it
    left as it is; an archived or stopped one is brought back rather than doubled. The owner's group
    is not the agents': it counts toward no one-per-repository limit, gets no message or check, and
    is never archived by the runner;
-7. reviews pull requests with an OpenAI model (#343, `reviews` in the work): takes each review
-   (`POST /api/runner/reviews/<attempt>/start`), clones the repository into
-   `~/.config/hephaisto-runner/reviews/<attempt>` - borrowing the local checkout's objects, never
-   touching it - with dev-context beside it, runs `codex exec` read-only with Hephaisto's review
-   prompt (`coder/prompts/pr-review.md`, or dev-context's own), holds each comment to a line of the
-   diff, and hands the answer back (`POST /api/runner/review`); Hephaisto posts it. Codex runs in the
-   background, `reviewConcurrency` at a time; a pass does not wait for it. A review that carries a
-   credential is not handed on. Not answered in time, it goes to Claude in a Job;
+7. reviews pull requests (#343, `reviews` in the work), every model's since #346: takes each review
+   (`POST /api/runner/reviews/<attempt>/start`), clones the repository into a review slot,
+   `~/.config/hephaisto-runner/reviews/slot-<n>/repo` - borrowing the local checkout's objects,
+   never touching it - with dev-context beside it, and starts an agent-deck session there in group
+   `reviewGroup` (`hephaisto-agents/reviews`), titled `review owner/repo#n round r <attempt>` or
+   `second opinion ...`: Claude Code for Claude's models and the coder's default, Codex (sandboxed
+   to the checkout and the answer directory, never asking) for OpenAI's. The session reads
+   Hephaisto's review prompt (`coder/prompts/pr-review.md`, or dev-context's own) from
+   `slot-<n>/out/prompt.md` and writes its answer to `slot-<n>/out/answer.json`; the runner holds
+   each comment to a line of the diff and hands the answer back (`POST /api/runner/review`), then
+   archives the session and empties the slot. Hephaisto posts it. `reviewConcurrency` reviews run at
+   a time, a pass does not wait for them, and a restart archives the sessions it left. A review that
+   carries a credential is not handed on. Not answered in time, it goes to Claude in a Job.
+   A slot's path never changes, so each is trusted once: agent-deck does it for Claude; Codex asks
+   "Trust this folder?" the first time it reviews in a slot - answer it in the session once;
 8. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
    owner's group as `owned`.
 
@@ -83,7 +90,8 @@ runner/start.sh                            # in tmux, for good
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
 | `codex` | the Codex CLI that reviews with an OpenAI model (default `codex`, from `PATH`) |
-| `reviewConcurrency` | reviews Codex runs here at once (default 2) |
+| `reviewGroup` | the agent-deck group of the review sessions (default `<group>/reviews`); none of the agents' rules reaches it |
+| `reviewConcurrency` | reviews that run here at once, and so the number of review slots (default 2) |
 | `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
