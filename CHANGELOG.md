@@ -85,6 +85,11 @@ everything happening now.
   that is waiting on the agents page has *review now* for an approver. Its head is reviewed at once
   instead of after `settleFor`; nothing else is skipped - a head or a change that has its review is
   not reviewed twice, and the rounds and Job slots count as before.
+- **The reviewer is a requested reviewer** ([#345](https://github.com/TrueRelevance/hephaisto/issues/345),
+  rc16): when a round of the review starts, the agent's account is requested as a reviewer of the
+  pull request, so GitHub lists it as pending until the review is posted, and again on the next
+  round. Never on a pull request the account opened itself. `pullRequestReview.requestReview`,
+  on by default. A round ends approved or changes requested with `approve: true`.
 - **Session titles a person can read** (rc3): `TrueRelevance/CaitCsvExporter#58 OOM in scratch
   rebuild` - the identifier, then six words or 40 characters of the title; incidents
   `incident <id8> <alert>`. Sessions are matched by the identifier, never the whole title, so
@@ -147,6 +152,9 @@ everything happening now.
 - **An issue's comments, newest first** (rc8), with the box to write one above them.
 
 ### Fixed
+- **Moving between today and planning shows the other view**
+  ([#344](https://github.com/TrueRelevance/hephaisto/issues/344), rc16). `/` and `/planner` are
+  one page; a tab clicked between them changed the address and left the view as it was.
 - **A CronJob's JobFailed incident heals** once the CronJob's newest finished run succeeded
   ([#323](https://github.com/TrueRelevance/hephaisto/issues/323)). Its pods finish, so the
   "running and ready" check never applied, and every such incident stayed open until closed by
