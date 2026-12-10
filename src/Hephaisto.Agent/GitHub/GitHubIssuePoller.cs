@@ -50,7 +50,8 @@ public sealed partial class GitHubIssuePoller(
     GitHubHealth health,
     GitHubMetrics metrics,
     IClock clock,
-    ILogger<GitHubIssuePoller> logger) : BackgroundService
+    ILogger<GitHubIssuePoller> logger,
+    GitHubWakeups? wakeups = null) : BackgroundService
 {
     public const string AuditTaken = "workitem.taken";
     public const string AuditCancelled = "workitem.cancelled";
@@ -102,9 +103,17 @@ public sealed partial class GitHubIssuePoller(
 
             try
             {
-                await Task.Delay(
-                    interval >= GitHubOptions.MinimumPollInterval ? interval : GitHubOptions.MinimumPollInterval,
-                    stoppingToken).ConfigureAwait(false);
+                var wait = interval >= GitHubOptions.MinimumPollInterval ? interval : GitHubOptions.MinimumPollInterval;
+
+                // A webhook delivery of an issue (#250) ends the wait early.
+                if (wakeups is null)
+                {
+                    await Task.Delay(wait, stoppingToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await wakeups.DelayAsync(GitHubReader.Issues, wait, stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {

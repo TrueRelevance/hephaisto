@@ -276,6 +276,29 @@ of every run is one message to the routes that list `PlannerReviewFinished`; the
 `get_weekly_review` reads the verdicts. Values and the token are in `values.yaml` under
 `github.planner.review`.
 
+**GitHub's webhook** (`github.webhook`, v0.17.0, off by default) makes the readers above - the
+board, the pull request reviewer, the deployments followed, the assigned issues - look at GitHub
+as soon as something moves there, instead of at their next poll. `POST /github/webhook` answers
+on a port of its own (8086) and nothing else answers there, so a public route to that port
+reaches the one route. A delivery is believed only with GitHub's signature under the secret
+(`X-Hub-Signature-256`); its payload is never read, the event's name alone says which readers
+look, and they then ask GitHub as they always do. A burst of deliveries is one read per reader,
+no sooner than `minGap` after its last. The polls stay, as the fallback.
+
+```sh
+kubectl -n hephaisto create secret generic hephaisto-github-webhook \
+  --from-literal=GITHUB_WEBHOOK_SECRET=$(openssl rand -hex 32)
+helm upgrade ... --set github.webhook.enabled=true --set secrets.githubWebhook=hephaisto-github-webhook
+```
+
+Route a public host to the Service's port `github-webhook`, path `/github/webhook` only. Then an
+organisation webhook (or one per repository): payload URL that address, content type
+`application/json`, the same secret, and the events `issues`, `issue_comment`, `sub_issues`,
+`projects_v2_item`, `pull_request`, `pull_request_review`, `pull_request_review_comment`,
+`pull_request_review_thread`, `push`, `workflow_run`, `check_suite`, `status`,
+`deployment_status`. Deliveries are counted in `hephaisto_github_webhook_deliveries_total` by
+event and outcome. `scripts/e2e/github-webhook-local.sh` checks it against the stand-in.
+
 **What it takes on github.com**, as measured against it (`scripts/e2e/github-live.sh`), not as
 read in its documentation:
 

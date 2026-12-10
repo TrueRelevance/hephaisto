@@ -68,6 +68,9 @@ public sealed partial class GitHubOptions
     /// <summary>Following a merge into production (#322): the CI's stages, the rollout, a verification.</summary>
     public GitHubDeploymentOptions Deployments { get; set; } = new();
 
+    /// <summary>GitHub's webhook (#250): a delivery makes the readers look now instead of at their next poll.</summary>
+    public GitHubWebhookOptions Webhook { get; set; } = new();
+
     /// <summary>The approvers as numbers. Only meaningful once <see cref="Problems"/> is empty.</summary>
     public IReadOnlySet<long> ApproverIds() =>
         Approvers
@@ -109,6 +112,9 @@ public sealed partial class GitHubOptions
                 .Concat(Agents.Enabled
                     ? ["GitHub:Agents:Enabled needs GitHub:Enabled and the planner: an issue is handed to an agent on the board."]
                     : [])
+                .Concat(Webhook.Enabled
+                    ? ["GitHub:Webhook:Enabled needs GitHub:Enabled: a delivery wakes the readers of GitHub, and there are none."]
+                    : [])
                 .ToList();
         }
 
@@ -117,6 +123,7 @@ public sealed partial class GitHubOptions
         problems.AddRange(Planner.Problems());
         problems.AddRange(PullRequestReview.Problems());
         problems.AddRange(Agents.Problems());
+        problems.AddRange(Webhook.Problems());
 
         if (Agents.Enabled && !Planner.Enabled)
         {

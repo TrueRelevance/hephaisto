@@ -12,7 +12,7 @@ namespace Hephaisto.Agent.Planner;
 /// board is the person's, and reading it starts nothing. A read that fails keeps the last good
 /// board, which then says what went wrong, and the next tick is the retry.
 /// </remarks>
-public sealed class PlannerWarmer(PlannerService planner, ILogger<PlannerWarmer> logger) : BackgroundService
+public sealed class PlannerWarmer(PlannerService planner, ILogger<PlannerWarmer> logger, GitHub.GitHubWakeups? wakeups = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -42,7 +42,15 @@ public sealed class PlannerWarmer(PlannerService planner, ILogger<PlannerWarmer>
 
             try
             {
-                await Task.Delay(PlannerService.WarmEvery, stoppingToken).ConfigureAwait(false);
+                // A webhook delivery (#250) ends the wait early: the board is read once it said something moved.
+                if (wakeups is null)
+                {
+                    await Task.Delay(PlannerService.WarmEvery, stoppingToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await wakeups.DelayAsync(GitHub.GitHubReader.Board, PlannerService.WarmEvery, stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {

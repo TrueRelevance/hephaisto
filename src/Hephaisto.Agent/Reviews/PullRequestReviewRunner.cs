@@ -138,7 +138,8 @@ public sealed class PullRequestReviewRunner(
     IClock clock,
     ILogger<PullRequestReviewRunner> logger,
     IReviewerSettings? settings = null,
-    RunnerReviews? onRunner = null) : BackgroundService
+    RunnerReviews? onRunner = null,
+    GitHubWakeups? wakeups = null) : BackgroundService
 {
     /// <summary>Beyond the Job's deadline, before a Job that never ended is given up on.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(3);
@@ -220,9 +221,20 @@ public sealed class PullRequestReviewRunner(
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            // A webhook delivery (#250) ends the wait early, and the pass then lists the pull requests at once.
+            bool woken;
+
             try
             {
-                await Task.Delay(delay, stoppingToken).ConfigureAwait(false);
+                if (wakeups is null)
+                {
+                    await Task.Delay(delay, stoppingToken).ConfigureAwait(false);
+                    woken = false;
+                }
+                else
+                {
+                    woken = await wakeups.DelayAsync(GitHubReader.PullRequests, delay, stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -233,7 +245,7 @@ public sealed class PullRequestReviewRunner(
             {
                 try
                 {
-                    await PassAsync(stoppingToken).ConfigureAwait(false);
+                    await PassAsync(stoppingToken, listNow: woken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

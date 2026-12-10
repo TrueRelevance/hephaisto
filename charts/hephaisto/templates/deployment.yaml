@@ -165,6 +165,13 @@ spec:
               containerPort: {{ . }}
               protocol: TCP
             {{- end }}
+            {{- with include "hephaisto.githubWebhookPort" . }}
+            # GitHub's webhook (#250): POST /github/webhook and nothing else. The one port a public
+            # route may name.
+            - name: github-webhook
+              containerPort: {{ . }}
+              protocol: TCP
+            {{- end }}
           env:
             # ---------------------------------------------------------------------------
             # Mode - the env arm of the kill switch
@@ -963,6 +970,21 @@ spec:
               value: {{ .cloneBaseUrl | default "https://github.com" | quote }}
             {{- end }}
             {{- end }}
+            {{- with include "hephaisto.githubWebhookPort" $ }}
+            # GitHub's webhook (#250): a signed delivery makes the readers above look now. Its
+            # secret is the one GitHub signs with, from a Secret of this namespace.
+            - name: GitHub__Webhook__Enabled
+              value: "true"
+            - name: GitHub__Webhook__Port
+              value: {{ . | quote }}
+            - name: GitHub__Webhook__MinGap
+              value: {{ $.Values.github.webhook.minGap | default "00:00:15" | quote }}
+            - name: GitHub__Webhook__Secret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.githubWebhook }}
+                  key: GITHUB_WEBHOOK_SECRET
+            {{- end }}
             {{- end }}
             {{- end }}
 
@@ -1023,7 +1045,7 @@ spec:
               value: /etc/hephaisto
 
             - name: ASPNETCORE_URLS
-              value: "http://0.0.0.0:8080{{ if .Values.webhookPort }};http://0.0.0.0:{{ .Values.webhookPort }}{{ end }}{{ with include "hephaisto.teamsActionsPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.mcpPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.investigatorPort" . }};http://0.0.0.0:{{ . }}{{ end }}"
+              value: "http://0.0.0.0:8080{{ if .Values.webhookPort }};http://0.0.0.0:{{ .Values.webhookPort }}{{ end }}{{ with include "hephaisto.teamsActionsPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.mcpPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.investigatorPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.githubWebhookPort" . }};http://0.0.0.0:{{ . }}{{ end }}"
 
             {{- if .Values.auth.enabled }}
             # ---------------------------------------------------------------------------

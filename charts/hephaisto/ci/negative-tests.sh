@@ -877,6 +877,15 @@ else
     fail "with github off, the agent must have no route to the coder's proxy"
 fi
 
+# GitHub's webhook (#250): a port of its own, a secret from a Secret, and GitHub to wake.
+HOOK=(--set github.webhook.enabled=true --set secrets.githubWebhook=hephaisto-github-webhook)
+renders "a webhook with its secret from a Secret" "${GH[@]}" "${HOOK[@]}"
+refuses "a webhook without github" "${HOOK[@]}"
+refuses "a webhook with no Secret for its secret" "${GH[@]}" --set github.webhook.enabled=true
+refuses "a webhook on the console's port" "${GH[@]}" "${HOOK[@]}" --set github.webhook.port=8080
+refuses "a webhook on the MCP port" "${GH[@]}" "${HOOK[@]}" "${MCP[@]}" --set github.webhook.port=8083
+refuses "a webhook secret set behind the chart's back" --set 'extraEnv[0].name=GitHub__Webhook__Secret' --set 'extraEnv[0].value=x'
+
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

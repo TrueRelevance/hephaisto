@@ -24,6 +24,13 @@ github:
   # 443 and forwards to 80, to names on its allowlist: it would refuse this, rightly.
   useEgressProxy: false
 
+  # GitHub's webhook (#250), on :8086 (the Tilt port-forward is 8186). scripts/e2e/github-webhook-local.sh
+  # signs deliveries with the stand-in's secret and checks a reader looks at once. A short gap, so
+  # the suite does not wait on it.
+  webhook:
+    enabled: true
+    minGap: "00:00:03"
+
   # The planner (v0.15.0), against the board the stand-in seeds: issues of repositories
   # acme/..., which are not listed above, so the poller never asks about them. `stranger` is
   # the one login the stand-in answers 201 for and never assigns - the planner's suite reads the
@@ -92,3 +99,5 @@ secrets:
   # that pod's /github/api. Its own name, so that pointing a dev agent at github.com can never
   # be answered with this one.
   github: hephaisto-github-stand-in
+  # The secret scripts/e2e/github-webhook-local.sh signs with (infra/e2e/teams-stand-in.yaml).
+  githubWebhook: hephaisto-github-webhook-stand-in

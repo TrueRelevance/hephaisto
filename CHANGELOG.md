@@ -85,6 +85,13 @@ everything happening now.
   that is waiting on the agents page has *review now* for an approver. Its head is reviewed at once
   instead of after `settleFor`; nothing else is skipped - a head or a change that has its review is
   not reviewed twice, and the rounds and Job slots count as before.
+- **GitHub's webhook** ([#250](https://github.com/TrueRelevance/hephaisto/issues/250), rc17,
+  `github.webhook`, off by default): a signed delivery to `POST /github/webhook`, on a port of
+  its own (8086) where nothing else answers, makes the board, the pull request reviewer, the
+  deployments followed and the assigned issues read GitHub at once instead of at their next poll
+  (2 minutes for the board and the reviewer). The payload is not read beyond its signature: the
+  event's name says which readers look. A burst is one read per reader, `minGap` (15 s) apart;
+  the polls stay as the fallback. Secret `secrets.githubWebhook`, key `GITHUB_WEBHOOK_SECRET`.
 - **The reviewer is a requested reviewer** ([#345](https://github.com/TrueRelevance/hephaisto/issues/345),
   rc16): when a round of the review starts, the agent's account is requested as a reviewer of the
   pull request, so GitHub lists it as pending until the review is posted, and again on the next

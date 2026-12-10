@@ -242,6 +242,10 @@
         "github": {
           "type": "string",
           "description": "Secret in the RELEASE namespace holding the agent's GitHub token under key `GITHUB_TOKEN`. Required when github.enabled is true. Never the same name as secrets.codeFix."
+        },
+        "githubWebhook": {
+          "type": "string",
+          "description": "Secret holding GitHub's webhook secret under key GITHUB_WEBHOOK_SECRET; needed with github.webhook.enabled."
         }
       },
       "additionalProperties": false
@@ -1843,6 +1847,43 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "webhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "GitHub's webhook (#250): a signed delivery to POST /github/webhook, on its own port, makes the readers of GitHub look now instead of at their next poll. Needs github.enabled and secrets.githubWebhook.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "minGap": {
+              "type": "string",
+              "description": "The least time between two reads a delivery starts, per reader, as hh:mm:ss."
+            },
+            "networkPolicy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fromNamespaces": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "fromCIDRs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   }
                 }
               }

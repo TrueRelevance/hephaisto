@@ -158,6 +158,10 @@ public static class HephaistoWebExtensions
         webhooks.AllowAnonymous();
         console.RequireAuthorization(AuthenticationExtensions.ReadPolicy);
 
+        // GitHub's webhook (#250): outside sign-in on a port of its own, its signature the credential.
+        // Not in the webhooks group: Alertmanager's bearer token is not GitHub's to send.
+        GitHub.GitHubWebhookExtensions.MapGitHubWebhook(app);
+
         // The coding agents' runner (v0.16.0): outside the console's sign-in, as the webhook is, and
         // with a credential of its own - a GitHub token of an account in GitHub:Agents:Logins,
         // checked with GitHub (Agents.RunnerIdentity). 404 while agents are off.

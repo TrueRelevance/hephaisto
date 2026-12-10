@@ -97,7 +97,8 @@ public sealed partial class DeploymentTracker(
     IOptionsMonitor<EnvironmentCardOptions> environment,
     IClock clock,
     ILogger<DeploymentTracker> logger,
-    IDeploymentStore? store = null) : BackgroundService
+    IDeploymentStore? store = null,
+    GitHubWakeups? wakeups = null) : BackgroundService
 {
     /// <summary>The name on the activity lines and the messages it writes.</summary>
     public const string Actor = "Hephaisto deployments";
@@ -405,7 +406,17 @@ public sealed partial class DeploymentTracker(
                 logger.LogWarning(ex, "A pass over the deployments failed; the next one is the retry.");
             }
 
-            await Task.Delay(o.CheckEvery < TimeSpan.FromSeconds(15) ? TimeSpan.FromSeconds(15) : o.CheckEvery, stoppingToken).ConfigureAwait(false);
+            var every = o.CheckEvery < TimeSpan.FromSeconds(15) ? TimeSpan.FromSeconds(15) : o.CheckEvery;
+
+            // A webhook delivery (#250) - a push, a workflow run, a deployment - ends the wait early.
+            if (wakeups is null)
+            {
+                await Task.Delay(every, stoppingToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await wakeups.DelayAsync(GitHubReader.Deployments, every, stoppingToken).ConfigureAwait(false);
+            }
         }
     }
 

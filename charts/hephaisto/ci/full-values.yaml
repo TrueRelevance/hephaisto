@@ -52,6 +52,7 @@ secrets:
   grafanaMcp: grafana-mcp-caller-token
   mcp: hephaisto-mcp
   github: hephaisto-github
+  githubWebhook: hephaisto-github-webhook
 
 postgres:
   host: postgres
@@ -247,6 +248,12 @@ github:
       enabled: true
       label: agent-ready
       maxActive: 2
+  webhook:
+    enabled: true
+    port: 8086
+    minGap: "00:00:15"
+    networkPolicy:
+      fromNamespaces: [traefik]
   pullRequestReview:
     enabled: true
     repositories: [acme/shop, octo/*]

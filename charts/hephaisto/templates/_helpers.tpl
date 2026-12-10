@@ -465,3 +465,43 @@ the agent goes that way.
 {{- include "hephaisto.codeFixProxyUrl" . -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+GitHub's webhook port (#250): the port, when github.enabled and github.webhook.enabled, else
+nothing. Refuses what would let the public route reach more than it, or reach nothing.
+*/}}
+{{- define "hephaisto.githubWebhookPort" -}}
+{{- $github := .Values.github | default dict -}}
+{{- $hook := $github.webhook | default dict -}}
+{{- if $hook.enabled -}}
+  {{- if not $github.enabled -}}
+    {{- fail "github.webhook.enabled is refused without github.enabled: a delivery wakes the readers of GitHub, and there are none." -}}
+  {{- end -}}
+  {{- if not .Values.secrets.githubWebhook -}}
+    {{- fail "github.webhook.enabled is refused without secrets.githubWebhook: the Secret holding the webhook's secret under key GITHUB_WEBHOOK_SECRET. The chart never creates a Secret, it only references one." -}}
+  {{- end -}}
+  {{- $port := int ($hook.port | default 8086) -}}
+  {{- if eq $port 8080 -}}
+    {{- fail "github.webhook.port 8080 is refused: it is the console's. The webhook needs a port of its own, so that a public route to it reaches nothing else." -}}
+  {{- end -}}
+  {{- if and .Values.webhookPort (eq $port (int .Values.webhookPort)) -}}
+    {{- fail (printf "github.webhook.port %d is refused: it is webhookPort." $port) -}}
+  {{- end -}}
+  {{- with include "hephaisto.teamsActionsPort" . -}}
+    {{- if eq $port (int .) -}}
+      {{- fail (printf "github.webhook.port %d is refused: it is the Teams actions port." $port) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- with include "hephaisto.mcpPort" . -}}
+    {{- if eq $port (int .) -}}
+      {{- fail (printf "github.webhook.port %d is refused: it is mcp.port." $port) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- with include "hephaisto.investigatorPort" . -}}
+    {{- if eq $port (int .) -}}
+      {{- fail (printf "github.webhook.port %d is refused: it is the investigator port." $port) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $port -}}
+{{- end -}}
+{{- end -}}

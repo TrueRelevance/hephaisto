@@ -103,6 +103,13 @@ public static class HephaistoTelemetry
         /// </summary>
         public const string GitHubPolls = "hephaisto.github.polls";
 
+        /// <summary>
+        /// GitHub webhook deliveries (#250), by <c>event</c> (GitHub's event name, or <c>other</c>
+        /// for one it does not wake on) and <c>outcome</c>: <c>woke</c>, <c>ignored</c>,
+        /// <c>duplicate</c>, <c>bad_signature</c>, <c>too_large</c>. Never a repository.
+        /// </summary>
+        public const string GitHubWebhookDeliveries = "hephaisto.github.webhook.deliveries";
+
         /// <summary>Issues that became work items, by <c>source</c>.</summary>
         public const string WorkItemsTaken = "hephaisto.workitems.taken";
 

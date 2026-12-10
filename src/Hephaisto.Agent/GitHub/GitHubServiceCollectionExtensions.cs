@@ -58,6 +58,11 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<Reviews.RunnerReviews>();
         services.TryAddSingleton<Reviews.PullRequestReviewRunner>();
 
+        // GitHub's webhook (#250), registered always: the readers wait on the wakeups whether or not
+        // a delivery ever comes, and the route is only mapped when GitHub:Webhook:Enabled.
+        services.TryAddSingleton<GitHubWakeups>();
+        services.TryAddSingleton<GitHubWebhookHandler>();
+
         // Coding agents on a developer machine (v0.16.0), registered always: the runner's door
         // answers 404 and the page says "off" while they are off.
         services.TryAddSingleton<Agents.AgentBoard>();

@@ -463,6 +463,10 @@ secrets:
   # The chart refuses the same name as secrets.codeFix: one token for both is the coder's write
   # access held by the process that reads every issue.
   github: ""
+  # GitHub's webhook secret (#250), key GITHUB_WEBHOOK_SECRET: the same value as the hook's
+  # "Secret" on GitHub, at least 20 characters (`openssl rand -hex 32`). Needed with
+  # github.webhook.enabled.
+  githubWebhook: ""
 
 # -----------------------------------------------------------------------------------------
 # Alertmanager - for the SilenceAlert action, and nothing else
@@ -1071,6 +1075,24 @@ github:
   #
   # In memory: a restart forgets the commits it followed. The NetworkPolicy must let the CI's
   # namespace reach the webhook port (networkPolicy.webhookFromNamespaces).
+  # GitHub's webhook (#250). A delivery makes the readers above - the board, the pull request
+  # reviewer, the deployments, the assigned issues - look at GitHub now instead of at their next
+  # poll; the payload is not trusted beyond its signature, and the polls stay as the fallback.
+  # POST /github/webhook on its own port, and nothing else there: route a public host to that
+  # port only (the Service's port `github-webhook`). On GitHub: content type application/json,
+  # the secret from secrets.githubWebhook, events issues, issue_comment, sub_issues,
+  # projects_v2_item, pull_request, pull_request_review, pull_request_review_comment,
+  # pull_request_review_thread, push, workflow_run, check_suite, status, deployment_status.
+  webhook:
+    enabled: false
+    port: 8086
+    # The least time between two reads a delivery starts, per reader: a burst is one read.
+    minGap: "00:00:15"
+    # Who may reach the port, when networkPolicy.enabled: the ingress's namespace.
+    networkPolicy:
+      fromNamespaces: []
+      fromCIDRs: []
+
   deployments:
     enabled: false
     image: "{repo}"

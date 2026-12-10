@@ -46,3 +46,11 @@ spec:
       targetPort: investigator
       protocol: TCP
     {{- end }}
+    {{- with include "hephaisto.githubWebhookPort" . }}
+    # GitHub's webhook (#250). Point a public route at THIS port only: it answers
+    # POST /github/webhook and nothing else.
+    - name: github-webhook
+      port: {{ . }}
+      targetPort: github-webhook
+      protocol: TCP
+    {{- end }}

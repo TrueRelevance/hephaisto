@@ -130,6 +130,9 @@ app.UseTeamsBotActionsPort();
 // On the MCP port, only /mcp answers; /mcp answers nowhere else.
 app.UseMcpPort();
 
+// On GitHub's webhook port (#250), only POST /github/webhook answers; it answers nowhere else.
+app.UseGitHubWebhookPort();
+
 // On the investigator port (v0.12.0 F5), only /investigate answers; /investigate answers nowhere else.
 app.UseInvestigatorPort();
 

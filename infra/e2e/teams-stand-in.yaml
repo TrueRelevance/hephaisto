@@ -166,3 +166,16 @@ metadata:
 type: Opaque
 stringData:
   GITHUB_TOKEN: stand-in-github-token
+---
+# Not a credential either: the secret scripts/e2e/github-webhook-local.sh signs its deliveries with,
+# under the key secrets.githubWebhook reads (charts/hephaisto/values-dev-github.yaml).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hephaisto-github-webhook-stand-in
+  namespace: hephaisto
+  labels:
+    app.kubernetes.io/part-of: hephaisto-e2e
+type: Opaque
+stringData:
+  GITHUB_WEBHOOK_SECRET: stand-in-github-webhook-secret-0001

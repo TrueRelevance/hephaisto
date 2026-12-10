@@ -125,6 +125,28 @@ spec:
     {{- end }}
     {{- end }}
 
+    {{- with include "hephaisto.githubWebhookPort" . }}
+    {{- $from := $.Values.github.webhook.networkPolicy | default dict }}
+    {{- if or $from.fromNamespaces $from.fromCIDRs }}
+    # GitHub's webhook (#250), from the ingress that carries GitHub's deliveries, and to that port
+    # alone. The signature is the route's authentication; this keeps the rest of the cluster from
+    # getting to try one.
+    - from:
+        {{- range $from.fromNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- range $from.fromCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ . }}
+    {{- end }}
+    {{- end }}
+
     {{- with include "hephaisto.investigatorPort" . }}
     # The investigator port (v0.12.0 F5): from investigator pods in the coder namespace, and to
     # that port alone. One peer, namespace AND label: a coder pod in the same namespace carries

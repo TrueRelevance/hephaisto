@@ -540,7 +540,7 @@ if agent:
         k8s_yaml('infra/e2e/teams-stand-in.yaml')
         k8s_resource(
             'teams-stand-in',
-            objects = ['hephaisto-notification-teams-bot-stand-in:secret', 'hephaisto-github-stand-in:secret'],
+            objects = ['hephaisto-notification-teams-bot-stand-in:secret', 'hephaisto-github-stand-in:secret', 'hephaisto-github-webhook-stand-in:secret'],
             resource_deps = ['notification-receiver-image'],
             port_forwards = [tailnet(8110, 8080)],
             labels = ['agent'],
@@ -578,7 +578,7 @@ if agent:
 
     k8s_resource(
         'hephaisto',
-        port_forwards = [tailnet(8100, 8080)] + ([tailnet(8183, 8083)] if mcp else []),
+        port_forwards = [tailnet(8100, 8080)] + ([tailnet(8183, 8083)] if mcp else []) + ([tailnet(8186, 8086)] if github == 'stand-in' else []),
         resource_deps = ['hephaisto-postgres'] + (['kube-prometheus-stack'] if observability else []) + (['mcp-secrets'] if mcp else []),
         labels = ['agent'],
     )
