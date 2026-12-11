@@ -845,6 +845,40 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_second_opinion_that_waited_longer_takes_the_freed_place_before_a_later_round_of_the_reviewer()
+    {
+        // planning#235, 2026-12-11: an agent pushed to ten pull requests, a reviewer's review of a
+        // later round was always waiting, and rc20 let every one of them go before any second
+        // opinion: no second opinion started for half a day. The longest wait goes first now.
+        var clock = new TestClock();
+        var onRunner = new RunnerReviews(clock);
+        var (runner, gh, _) = Build(o => o.MaxConcurrentJobs = 1, clock, new FixedReviewer("claude-fable-5-2", "gpt-6.2-astra"), onRunner, "macstudio");
+        gh.Open.Add(Pr(11, Head1));
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+        var first = onRunner.ForRunner.Should().ContainSingle().Subject;
+        first.Number.Should().Be(11, "#11's first review goes before #12's second opinion");
+
+        // Ten minutes later #13 has a new head after its round 1: the reviewer's round 2 waits too.
+        clock.Advance(TimeSpan.FromMinutes(10));
+        gh.Open.Add(Pr(13, Head2));
+        gh.Reviews[13] = [Posted(2, Head1, "request_changes", 1)];
+        await runner.PassAsync(Ct, listNow: true);
+        onRunner.ForRunner.Should().ContainSingle("the one place is #11's");
+
+        onRunner.Take(first.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        onRunner.Answer(new RunnerReviewAnswer(first.AttemptId, "macstudio", "reviewed", "approve", "Fine.", []));
+        await runner.PassAsync(Ct, listNow: true);
+
+        var next = onRunner.ForRunner.Should().ContainSingle(r => r.AttemptId != first.AttemptId).Subject;
+        next.Second.Should().BeTrue("a second opinion waited since the first pass, #13's round 2 only ten minutes");
+        next.Number.Should().NotBe(13);
+        runner.Snapshot.Rows.Single(r => r.Number == 13).Note.Should().StartWith("waiting");
+    }
+
+    [Fact]
     public async Task The_reviewer_is_set_by_an_approver_to_offered_models_only()
     {
         var settings = new FixedReviewer(null, null);

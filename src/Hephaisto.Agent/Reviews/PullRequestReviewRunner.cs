@@ -172,14 +172,23 @@ public sealed class PullRequestReviewRunner(
     private readonly ConcurrentDictionary<string, (string Head, bool Again)> asked = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The pull requests whose reviewer's review found the developer machine full, this pass and the
-    /// one before. While any waits, no second opinion takes a place there: the review that counts
-    /// goes first, and a second opinion - advice, often on a head reviewed long ago - waits behind it.
-    /// Read and written only in a pass, under <see cref="gate"/>.
+    /// The reviews - reviewer's or second opinion, by slot - that found the developer machine full or
+    /// were held back, this pass and the one before, with since when they wait. A freed place goes to
+    /// the one that waited longest, except that a pull request's first review goes before everything
+    /// else (CaitSegmentManager#113, rc20). Before rc21 every reviewer's review went first, and with
+    /// an agent pushing to ten pull requests one was always waiting: no second opinion started for
+    /// half a day (planning#235, 2026-12-11). Read and written only in a pass, under <see cref="gate"/>.
     /// </summary>
-    private HashSet<string> primariesWaiting = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Waiting> waiting = new(StringComparer.OrdinalIgnoreCase);
 
-    private HashSet<string> primariesWaitingBefore = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Waiting> waitingBefore = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A review waiting for the developer machine: since when, and whether it is a pull request's first review.</summary>
+    private sealed record Waiting(DateTimeOffset Since, bool First)
+    {
+        /// <summary>This one takes a freed place before <paramref name="other"/>.</summary>
+        public bool Before(Waiting other) => First != other.First ? First : Since < other.Since;
+    }
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private string? botLogin;
@@ -414,10 +423,10 @@ public sealed class PullRequestReviewRunner(
         var now = clock.UtcNow;
         var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // What waited last pass still holds the second opinions back until it started: the pass
-        // can reach a second opinion before the pull request whose review waits.
-        primariesWaitingBefore = primariesWaiting;
-        primariesWaiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // What waited last pass still holds younger reviews back until it started: the pass can
+        // reach a younger review before the one that waited longer.
+        waitingBefore = waiting;
+        waiting = new Dictionary<string, Waiting>(StringComparer.OrdinalIgnoreCase);
 
         async Task TakeOpenAsync(string repository, GitHubOpenPullRequest pr)
         {
@@ -793,20 +802,27 @@ public sealed class PullRequestReviewRunner(
             return await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
         }
 
-        if (second && PrimaryWaiting(key) is { } waiting)
-        {
-            return $"waiting: the review of {waiting} goes first on the developer machine";
-        }
+        var mine = waiting.GetValueOrDefault(slot) ?? waitingBefore.GetValueOrDefault(slot) ?? new Waiting(now, First: !second && round == 1);
+        mine = mine with { First = !second && round == 1 };
 
-        if (running.Values.Count(j => j.OnRunner) >= o.MaxConcurrentJobs)
-        {
-            if (!second)
-            {
-                primariesWaiting.Add(key);
-            }
+        var free = o.MaxConcurrentJobs - running.Values.Count(j => j.OnRunner);
 
+        if (free <= 0)
+        {
+            waiting[slot] = mine;
             return $"waiting for the developer machine ({o.MaxConcurrentJobs} reviews at a time)";
         }
+
+        // The reviews that waited longer take the free places first; this one starts only if a
+        // place is left after them.
+        if (Ahead(slot, mine) is { Count: > 0 } ahead && ahead.Count >= free)
+        {
+            waiting[slot] = mine;
+            var first = waiting.GetValueOrDefault(ahead[0]) ?? waitingBefore.GetValueOrDefault(ahead[0]);
+            return $"waiting: {Describe(ahead[0])} {(first is { First: true } && !mine.First ? "is a first review" : "waited longer")} and goes first on the developer machine";
+        }
+
+        waiting.Remove(slot);
 
         onRunner.Open(new AgentReviewAsk(attemptId, repository, pr.Number, pr.Url, model.Id, model.Name, o.RunnerReasoningEffort, second, round,
             now, now + o.RunnerPickUpWithin, null, null, request));
@@ -817,10 +833,17 @@ public sealed class PullRequestReviewRunner(
         return $"started on the developer machine: {model.Name}";
     }
 
-    /// <summary>Another pull request whose reviewer's review waits for the developer machine and has not started, or null.</summary>
-    private string? PrimaryWaiting(string key) =>
-        primariesWaiting.Concat(primariesWaitingBefore)
-            .FirstOrDefault(k => !string.Equals(k, key, StringComparison.OrdinalIgnoreCase) && !running.ContainsKey(k));
+    /// <summary>The other reviews that wait for the developer machine, have not started and go before <paramref name="mine"/>, first in line first.</summary>
+    private List<string> Ahead(string slot, Waiting mine) =>
+        [.. waiting.Concat(waitingBefore)
+            .Where(w => !string.Equals(w.Key, slot, StringComparison.OrdinalIgnoreCase) && !running.ContainsKey(w.Key) && w.Value.Before(mine))
+            .DistinctBy(w => w.Key, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(w => w.Value.First ? 0 : 1).ThenBy(w => w.Value.Since)
+            .Select(w => w.Key)];
+
+    /// <summary>A slot for a person: "the review of owner/repo#12" or "the second opinion on owner/repo#12".</summary>
+    private static string Describe(string slot) =>
+        slot.EndsWith(SecondSlot, StringComparison.Ordinal) ? $"the second opinion on {slot[..^SecondSlot.Length]}" : $"the review of {slot}";
 
     /// <summary>The same review by the coder's Claude in a Job, saying which model it stands in for and why.</summary>
     private static ReviewJob InJob(ReviewJob job, string why) =>

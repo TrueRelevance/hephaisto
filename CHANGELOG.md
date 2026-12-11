@@ -174,8 +174,16 @@ everything happening now.
 - **A new pull request's review no longer waits behind second opinions** (rc20): with the
   developer machine full, a freed place went to whichever review the pass reached first - often a
   second opinion on a head reviewed weeks before - so a new pull request (CaitSegmentManager#113)
-  waited while second opinion after second opinion ran. A reviewer's review that found the machine
-  full now goes first: no second opinion starts there until it has.
+  waited while second opinion after second opinion ran. A pull request's first review now goes
+  first.
+- **Second opinions run again while an agent iterates** (rc21): rc20 let *every* reviewer's review
+  go first, and with an agent pushing to ten pull requests (planning#235) one was always waiting:
+  no second opinion started for half a day. A freed place on the developer machine now goes to the
+  review that waited longest, reviewer's or second opinion; only a pull request's first review
+  goes before that.
+- **An issue with several pull requests needs you only once every one is ready** (rc21): it was
+  under *needs you* as soon as one passed Hephaisto's review, while the others were still in review
+  rounds. Remarks waiting for the author are under *running now*, not *needs you*.
 - **Moving between today and planning shows the other view**
   ([#344](https://github.com/TrueRelevance/hephaisto/issues/344), rc16). `/` and `/planner` are
   one page; a tab clicked between them changed the address and left the view as it was.
