@@ -336,6 +336,14 @@ public interface IGitHubClient
     /// </summary>
     Task<GitHubResult<bool>> RequestReviewersAsync(string repository, int number, IReadOnlyList<string> reviewers, CancellationToken ct) =>
         Task.FromResult(new GitHubResult<bool>(GitHubOutcome.Rejected, false, "this client does not request reviews"));
+
+    /// <summary>
+    /// Sets a commit status on <paramref name="sha"/> (rc23): one per <paramref name="context"/>, the
+    /// newest wins, shown in a pull request's checks. <paramref name="state"/> is pending, success,
+    /// failure or error; GitHub keeps at most 140 characters of <paramref name="description"/>.
+    /// </summary>
+    Task<GitHubResult<bool>> SetCommitStatusAsync(string repository, string sha, string state, string description, string context, string? targetUrl, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<bool>(GitHubOutcome.Rejected, false, "this client does not set commit statuses"));
 }
 
 /// <summary>

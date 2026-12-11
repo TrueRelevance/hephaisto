@@ -940,6 +940,66 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task Both_reviews_of_a_head_show_on_GitHub_as_one_label_of_each_group_and_a_commit_status_each()
+    {
+        // rc23, the owner: "as a user I want to see when a PR is ready for review, or what state it currently is".
+        var onRunner = new RunnerReviews(new TestClock());
+        var (runner, gh, _) = Build(o =>
+        {
+            o.MaxConcurrentJobs = 1;
+            o.StatusLabels = true;
+            o.CommitStatuses = true;
+        }, settings: new FixedReviewer("claude-fable-5-2", "gpt-6.2-astra"), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(12, Head1));
+
+        // The reviewer's review takes the one place; the second opinion waits for it.
+        await runner.PassAsync(Ct, listNow: true);
+        gh.LabelWrites.Should().Equal("+review: reviewing #12", "+2nd opinion: queued #12");
+        gh.Statuses.Should().HaveCount(2);
+        gh.Statuses[0].Should().StartWith("Hephaisto review=pending: Fable 5.2 reviews it, round 1");
+        gh.Statuses[1].Should().StartWith("Hephaisto second opinion=pending: GPT-6.2 Astra: queued, after the review of this head");
+
+        // Nothing changed: nothing is written again.
+        await runner.PassAsync(Ct, listNow: true);
+        gh.LabelWrites.Should().HaveCount(2);
+        gh.Statuses.Should().HaveCount(2);
+
+        // The reviewer approves; the second opinion takes the place.
+        var first = onRunner.ForRunner.Single();
+        onRunner.Take(first.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        onRunner.Answer(new RunnerReviewAnswer(first.AttemptId, "macstudio", "reviewed", "approve", "Fine.", []));
+        await runner.PassAsync(Ct, listNow: true);
+
+        gh.LabelWrites.Skip(2).Should().BeEquivalentTo("+review: approved #12", "-review: reviewing #12", "+2nd opinion: reviewing #12", "-2nd opinion: queued #12");
+        gh.LabelWrites.Should().NotContain("+ready-for-review #12", "the second opinion still runs");
+        gh.Statuses.Skip(2).Should().Contain(x => x.StartsWith("Hephaisto review=success: approved: nothing blocking, round 1", StringComparison.Ordinal))
+            .And.Contain(x => x.StartsWith("Hephaisto second opinion=pending: GPT-6.2 Astra reviews it", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Hephaistos_own_label_writes_do_not_restart_the_settle_wait()
+    {
+        // rc22's flapping: a label Hephaisto put on bumped updatedAt, and the next pass found the pull
+        // request settling. A write of its own is not activity (rc23); somebody else's still is.
+        var clock = new TestClock(DateTimeOffset.UnixEpoch.AddHours(1));
+        var (runner, _, _) = Build(clock: clock);
+        var pr = Pr(12, Head1) with { UpdatedAt = clock.UtcNow.AddMinutes(-30) };
+
+        runner.ActivityAt("acme/api#12", pr).Should().Be(pr.UpdatedAt);
+
+        // Hephaisto wrote at t; GitHub's updatedAt is that write.
+        typeof(PullRequestReviewRunner).GetMethod("Wrote", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(runner, ["acme/api#12"]);
+        var bumped = pr with { UpdatedAt = clock.UtcNow.AddSeconds(2) };
+        runner.ActivityAt("acme/api#12", bumped).Should().Be(pr.UpdatedAt, "the bump is Hephaisto's own write");
+
+        // A person comments a minute later: that is activity.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var comment = pr with { UpdatedAt = clock.UtcNow };
+        runner.ActivityAt("acme/api#12", comment).Should().Be(comment.UpdatedAt);
+    }
+
+    [Fact]
     public async Task The_reviewer_is_set_by_an_approver_to_offered_models_only()
     {
         var settings = new FixedReviewer(null, null);
@@ -1236,6 +1296,15 @@ public class PullRequestReviewRunnerTests
 
         /// <summary>Every label write, as "+label #n" or "-label #n".</summary>
         public List<string> LabelWrites { get; } = [];
+
+        /// <summary>Every commit status, as "context=state: description @sha7".</summary>
+        public List<string> Statuses { get; } = [];
+
+        public Task<GitHubResult<bool>> SetCommitStatusAsync(string repository, string sha, string state, string description, string context, string? targetUrl, CancellationToken ct)
+        {
+            Statuses.Add($"{context}={state}: {description} @{sha[..7]}");
+            return Ok(true);
+        }
 
         public Task<GitHubResult<bool>> AddLabelAsync(string repository, int number, string label, CancellationToken ct)
         {

@@ -964,6 +964,10 @@ spec:
             {{- end }}
             - name: GitHub__PullRequestReview__Approve
               value: {{ .approve | default false | quote }}
+            - name: GitHub__PullRequestReview__StatusLabels
+              value: {{ .statusLabels | default false | quote }}
+            - name: GitHub__PullRequestReview__CommitStatuses
+              value: {{ .commitStatuses | default false | quote }}
             - name: GitHub__PullRequestReview__RequestReview
               value: {{ hasKey . "requestReview" | ternary .requestReview true | quote }}
             - name: GitHub__PullRequestReview__CloneBaseUrl

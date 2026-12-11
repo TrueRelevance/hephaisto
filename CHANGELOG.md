@@ -181,6 +181,14 @@ everything happening now.
   no second opinion started for half a day. A freed place on the developer machine now goes to the
   review that waited longest, reviewer's or second opinion; only a pull request's first review
   goes before that.
+- **Where both reviews stand, on the pull request itself** (rc23): with
+  `pullRequestReview.statusLabels`, one label of each group - `review: settling`, `queued`,
+  `reviewing`, `approved`, `remarks`, `changes requested`, `rounds used up`, `failed`, and
+  `2nd opinion: …` with `left out` - and with `commitStatuses`, the checks `Hephaisto review`
+  and `Hephaisto second opinion` on the head: pending with the place in line, success, failure
+  for changes, error when a person takes over. `ready-for-review` stays the one label that says
+  it is your turn. Hephaisto's own label changes, reviews and review requests no longer count as
+  activity on a pull request, so they do not restart the settle wait.
 - **How long reviews wait, on the agents & pull requests page** (rc23): above the pull requests,
   the developer machine's places in use, the reviews waiting (reviewer's and second opinions), how
   many pull requests are still settling, about when all are done and how long a review took

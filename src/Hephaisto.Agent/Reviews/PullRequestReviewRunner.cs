@@ -227,10 +227,34 @@ public sealed class PullRequestReviewRunner(
 
     private Dictionary<string, Waiting> waitingBefore = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// When Hephaisto last wrote to a pull request - a label, a review, a review request (rc23) - and
+    /// the newest updatedAt that was somebody else's. A write of its own bumps updatedAt like a
+    /// person's comment does; counted as activity it restarted SettleFor (rc22's label flapping).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, DateTimeOffset> ownWriteAt = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly ConcurrentDictionary<string, DateTimeOffset> activityAt = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How close to a write of its own an updatedAt counts as that write.</summary>
+    internal static readonly TimeSpan OwnWriteSlack = TimeSpan.FromSeconds(15);
+
+    /// <summary>Why GitHub refused commit statuses to this token, once: none is tried again until a restart.</summary>
+    private string? statusesRefused;
+
+    /// <summary>The status last shown on GitHub per pull request (rc23): written again only when it changes.</summary>
+    private readonly ConcurrentDictionary<string, ReviewStatus> shown = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>How long the last reviews on the developer machine took, from the ask to the posted review (rc23).</summary>
     private readonly ConcurrentQueue<TimeSpan> took = new();
 
     private const int TookKept = 20;
+
+    /// <summary>
+    /// A second opinion whose own pull request's review runs (rc23): it is not asked for while that
+    /// runs, so it is in neither line - kept here so it keeps its place when it is asked again.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Waiting> held = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A review waiting for the developer machine: since when, and whether it is a pull request's first review.</summary>
     private sealed record Waiting(DateTimeOffset Since, bool First)
@@ -471,6 +495,7 @@ public sealed class PullRequestReviewRunner(
         var problems = new List<string>();
         var now = clock.UtcNow;
         var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var decided = new List<(GitHubOpenPullRequest Pr, PullRequestReviewRow Row)>();
 
         // What waited last pass still holds younger reviews back until it started: the pass can
         // reach a younger review before the one that waited longer.
@@ -493,7 +518,9 @@ public sealed class PullRequestReviewRunner(
             }
 
             var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
-            rows.Add(await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false));
+            row = await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false);
+            rows.Add(row);
+            decided.Add((pr, row));
         }
 
         void TakeFinished(string repository, GitHubOpenPullRequest pr)
@@ -585,12 +612,27 @@ public sealed class PullRequestReviewRunner(
             }
         }
 
+        // Where both reviews stand, on GitHub (rc23): after the pass, so the place in line is this pass's.
+        var line = Queue(o);
+
+        if (o.StatusLabels || o.CommitStatuses)
+        {
+            foreach (var (pr, row) in decided)
+            {
+                await KeepStatusAsync(client, pr, row, line, o, ct).ConfigureAwait(false);
+            }
+        }
+
         // What closed is forgotten: its next life is a new pull request.
         foreach (var key in seen.Keys.Where(k => !open.Contains(k)).ToList())
         {
             seen.TryRemove(key, out _);
             failed.TryRemove(key, out _);
             failed.TryRemove(key + SecondSlot, out _);
+            ownWriteAt.TryRemove(key, out _);
+            activityAt.TryRemove(key, out _);
+            shown.TryRemove(key, out _);
+            held.TryRemove(key + SecondSlot, out _);
         }
 
         foreach (var key in asked.Keys.Where(k => !open.Contains(k)).ToList())
@@ -598,7 +640,7 @@ public sealed class PullRequestReviewRunner(
             asked.TryRemove(key, out _);
         }
 
-        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot, Queue(o));
+        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot, line);
         Changed?.Invoke();
     }
 
@@ -635,6 +677,8 @@ public sealed class PullRequestReviewRunner(
             ? await client.AddLabelAsync(row.Repository, row.Number, label, ct).ConfigureAwait(false)
             : await client.RemoveLabelAsync(row.Repository, row.Number, label, ct).ConfigureAwait(false);
 
+        Wrote(row.Reference);
+
         if (written.Ok || (!wanted && written.Outcome == GitHubOutcome.NotFound))
         {
             logger.LogInformation("{Change} {Label} on {PullRequest}.", wanted ? "Put" : "Took", label, row.Reference);
@@ -670,6 +714,11 @@ public sealed class PullRequestReviewRunner(
 
         if (RunningOf(key).FirstOrDefault() is { } job)
         {
+            if ((waiting.GetValueOrDefault(key + SecondSlot) ?? waitingBefore.GetValueOrDefault(key + SecondSlot)) is { } wait)
+            {
+                held[key + SecondSlot] = wait;
+            }
+
             return Row(PullRequestReviewState.Reviewing, RunningNote(key)) with { Rounds = job.Round - 1 };
         }
 
@@ -683,7 +732,7 @@ public sealed class PullRequestReviewRunner(
             var ask = asked.TryGetValue(key, out var a) && a.Head == pr.HeadSha ? a : default;
             var again = ask.Again;
 
-            if (ask.Head is null && now - pr.UpdatedAt < o.SettleFor)
+            if (ask.Head is null && now - ActivityAt(key, pr) < o.SettleFor)
             {
                 return Row(PullRequestReviewState.Waiting, $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} minutes");
             }
@@ -790,6 +839,7 @@ public sealed class PullRequestReviewRunner(
             return;
         }
 
+        Wrote(Key(repository, pr.Number));
         var requested = await client.RequestReviewersAsync(repository, pr.Number, [bot], ct).ConfigureAwait(false);
 
         if (!requested.Ok)
@@ -857,7 +907,7 @@ public sealed class PullRequestReviewRunner(
             return await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
         }
 
-        var mine = waiting.GetValueOrDefault(slot) ?? waitingBefore.GetValueOrDefault(slot) ?? new Waiting(now, First: !second && round == 1);
+        var mine = waiting.GetValueOrDefault(slot) ?? waitingBefore.GetValueOrDefault(slot) ?? held.GetValueOrDefault(slot) ?? new Waiting(now, First: !second && round == 1);
         mine = mine with { First = !second && round == 1 };
 
         var free = o.MaxConcurrentJobs - running.Values.Count(j => j.OnRunner);
@@ -878,6 +928,7 @@ public sealed class PullRequestReviewRunner(
         }
 
         waiting.Remove(slot);
+        held.TryRemove(slot, out _);
 
         onRunner.Open(new AgentReviewAsk(attemptId, repository, pr.Number, pr.Url, model.Id, model.Name, o.RunnerReasoningEffort, second, round,
             now, now + o.RunnerPickUpWithin, null, null, request));
@@ -895,6 +946,194 @@ public sealed class PullRequestReviewRunner(
             .DistinctBy(w => w.Key, StringComparer.OrdinalIgnoreCase)
             .OrderBy(w => w.Value.First ? 0 : 1).ThenBy(w => w.Value.Since)
             .Select(w => w.Key)];
+
+    /// <summary>Remembers a write of Hephaisto's own to a pull request, so the updatedAt it causes is not taken for activity.</summary>
+    private void Wrote(string key) => ownWriteAt[key] = clock.UtcNow;
+
+    /// <summary>
+    /// When somebody other than Hephaisto last did something on the pull request: its updatedAt,
+    /// unless that is a write of Hephaisto's own (within <see cref="OwnWriteSlack"/>), then the
+    /// last updatedAt that was not. Unknown after a restart: long ago.
+    /// </summary>
+    internal DateTimeOffset ActivityAt(string key, GitHubOpenPullRequest pr)
+    {
+        if (ownWriteAt.TryGetValue(key, out var own) && pr.UpdatedAt >= own - OwnWriteSlack && pr.UpdatedAt <= own + OwnWriteSlack)
+        {
+            return activityAt.TryGetValue(key, out var before) ? before : DateTimeOffset.MinValue;
+        }
+
+        activityAt[key] = pr.UpdatedAt;
+        return pr.UpdatedAt;
+    }
+
+    /// <summary>Where both reviews of the pull request's head stand, from what this process knows of it.</summary>
+    private ReviewStatus StatusOf(GitHubOpenPullRequest pr, PullRequestReviewRow row, ReviewQueue line, GitHubPullRequestReviewOptions o)
+    {
+        var key = Key(row.Repository, row.Number);
+        var head = pr.HeadSha;
+
+        if (row.State is PullRequestReviewState.Skipped or PullRequestReviewState.Closed or PullRequestReviewState.Merged)
+        {
+            return ReviewStatus.None(head);
+        }
+
+        var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;
+        var reviewerName = ReviewerModels.Resolve(choice.Model, o).Name;
+        var settling = row.State == PullRequestReviewState.Waiting && row.Note?.StartsWith("settling", StringComparison.Ordinal) == true;
+
+        (ReviewStep, string) Reviewer()
+        {
+            if (running.TryGetValue(key, out var j) && j.HeadSha == head)
+            {
+                return (ReviewStep.Reviewing, $"{j.By.Name} reviews it, round {j.Round} of {o.MaxReviewsPerPullRequest}");
+            }
+
+            if (known.Last is { } last && last.Sha == head)
+            {
+                var step = ReviewStatuses.OfVerdict(last.Verdict);
+                return (step, $"{(step switch { ReviewStep.Approved => "approved: nothing blocking", ReviewStep.ChangesRequested => "changes requested", _ => "remarks, none blocking" })}, round {last.Round} of {o.MaxReviewsPerPullRequest}");
+            }
+
+            if (failed.TryGetValue(key, out var f) && f.Head == head)
+            {
+                return (ReviewStep.Failed, $"failed, tried again later: {f.Why}");
+            }
+
+            if (row.State == PullRequestReviewState.HandedOver)
+            {
+                return (ReviewStep.RoundsUsedUp, $"{row.Rounds} rounds used up: a person takes over");
+            }
+
+            return settling
+                ? (ReviewStep.Settling, $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} min")
+                : (ReviewStep.Queued, $"{reviewerName}: {ReviewStatuses.Queued(line, row.Reference, second: false)}");
+        }
+
+        var (reviewer, reviewerText) = Reviewer();
+
+        // No second model, or the reviewer's rounds are used up: no second opinion comes for this head.
+        if (choice.SecondModel is null || reviewer == ReviewStep.RoundsUsedUp)
+        {
+            return new ReviewStatus(head, reviewer, reviewerText, ReviewStep.None, string.Empty);
+        }
+
+        var secondName = ReviewerModels.Resolve(choice.SecondModel, o).Name;
+        (ReviewStep, string) Second()
+        {
+            if (running.TryGetValue(key + SecondSlot, out var j) && j.HeadSha == head)
+            {
+                return (ReviewStep.Reviewing, $"{j.By.Name} reviews it, round {j.Round}");
+            }
+
+            if (known.Second is { } second && second.Sha == head)
+            {
+                var step = ReviewStatuses.OfVerdict(second.Verdict);
+                return (step, $"{secondName}: {(step switch { ReviewStep.Approved => "approved: nothing blocking", ReviewStep.ChangesRequested => "changes requested", _ => "remarks, none blocking" })}");
+            }
+
+            if (failed.TryGetValue(key + SecondSlot, out var f) && f.Head == head)
+            {
+                return (ReviewStep.LeftOut, $"left out on this head: {f.Why}");
+            }
+
+            return reviewer switch
+            {
+                ReviewStep.Settling => (ReviewStep.Settling, $"settling: reviewed once nothing has happened on it for {o.SettleFor.TotalMinutes:0} min"),
+                // Not asked for while the head's review runs: its place in line comes after.
+                ReviewStep.Reviewing => (ReviewStep.Queued, $"{secondName}: queued, after the review of this head"),
+                _ => (ReviewStep.Queued, $"{secondName}: {ReviewStatuses.Queued(line, row.Reference, second: true)}"),
+            };
+        }
+
+        var (secondStep, secondText) = Second();
+        return new ReviewStatus(head, reviewer, reviewerText, secondStep, secondText);
+    }
+
+    /// <summary>
+    /// Shows where both reviews stand on GitHub (rc23): one label of each group, and a commit status
+    /// of each context on the head - written only when it changed since the last pass. Best effort:
+    /// a refused write is logged and tried again next pass.
+    /// </summary>
+    private async Task KeepStatusAsync(IGitHubClient client, GitHubOpenPullRequest pr, PullRequestReviewRow row, ReviewQueue line, GitHubPullRequestReviewOptions o, CancellationToken ct)
+    {
+        var key = Key(row.Repository, row.Number);
+        var status = StatusOf(pr, row, line, o);
+        var before = shown.TryGetValue(key, out var b) ? b : null;
+        var ok = true;
+
+        if (o.StatusLabels)
+        {
+            var labels = pr.Labels ?? [];
+
+            foreach (var (step, second) in new[] { (status.Reviewer, false), (status.Second, true) })
+            {
+                var wanted = ReviewStatuses.Label(step, second);
+                var was = before is null ? null : ReviewStatuses.Label(second ? before.Second : before.Reviewer, second);
+
+                // What GitHub lists can be a pass old: what this process wrote last is trusted over it.
+                var on = before is not null
+                    ? (was is null ? [] : new[] { was })
+                    : labels.Where(l => ReviewStatuses.OfGroup(l, second)).ToArray();
+
+                if (wanted is not null && !on.Contains(wanted, StringComparer.OrdinalIgnoreCase))
+                {
+                    Wrote(key);
+                    var put = await client.AddLabelAsync(row.Repository, row.Number, wanted, ct).ConfigureAwait(false);
+                    ok &= put.Ok;
+
+                    if (!put.Ok)
+                    {
+                        logger.LogWarning("The label {Label} could not be put on {PullRequest}: {Why}", wanted, row.Reference, put.Describe());
+                    }
+                }
+
+                foreach (var stale in on.Where(l => !string.Equals(l, wanted, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Wrote(key);
+                    var taken = await client.RemoveLabelAsync(row.Repository, row.Number, stale, ct).ConfigureAwait(false);
+                    ok &= taken.Ok || taken.Outcome == GitHubOutcome.NotFound;
+                }
+            }
+        }
+
+        if (o.CommitStatuses && statusesRefused is null)
+        {
+            var target = string.IsNullOrWhiteSpace(codeFix.CurrentValue.ConsoleBaseUrl) ? null : codeFix.CurrentValue.ConsoleBaseUrl.TrimEnd('/') + "/agents";
+
+            foreach (var (step, text, beforeStep, beforeText, context) in new[]
+            {
+                (status.Reviewer, status.ReviewerText, before?.Reviewer, before?.ReviewerText, ReviewStatuses.ReviewerContext),
+                (status.Second, status.SecondText, before?.Second, before?.SecondText, ReviewStatuses.SecondContext),
+            })
+            {
+                if (ReviewStatuses.CommitState(step) is not { } state
+                    || (before?.Head == status.Head && beforeStep == step && beforeText == text))
+                {
+                    continue;
+                }
+
+                var set = await client.SetCommitStatusAsync(row.Repository, status.Head, state, text, context, target, ct).ConfigureAwait(false);
+                ok &= set.Ok;
+
+                if (set.Outcome is GitHubOutcome.Unauthorized or GitHubOutcome.NotFound)
+                {
+                    statusesRefused = set.Describe();
+                    logger.LogWarning("GitHub refused a commit status on {PullRequest} ({Why}): the token lacks commit statuses; none is set until a restart.", row.Reference, statusesRefused);
+                    break;
+                }
+
+                if (!set.Ok)
+                {
+                    logger.LogWarning("The commit status {Context} could not be set on {PullRequest}: {Why}", context, row.Reference, set.Describe());
+                }
+            }
+        }
+
+        if (ok)
+        {
+            shown[key] = status;
+        }
+    }
 
     /// <summary>The line as this pass left it: what waits and has not started, first in line first.</summary>
     private ReviewQueue Queue(GitHubPullRequestReviewOptions o)
@@ -1123,6 +1362,7 @@ public sealed class PullRequestReviewRunner(
         var comments = result.Comments.Select(PullRequestReviewText.Comment).ToList();
         var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, diff: job.Diff, by: job.By);
 
+        Wrote(Key(job.Repository, job.Number));
         var first = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, body, comments, ct).ConfigureAwait(false);
 
         if (first.Ok)

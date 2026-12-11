@@ -284,6 +284,21 @@ public sealed partial class GitHubClient
             (json, _) => Review(json),
             ct);
 
+    public Task<GitHubResult<bool>> SetCommitStatusAsync(string repository, string sha, string state, string description, string context, string? targetUrl, CancellationToken ct) =>
+        SendAsync(
+            HttpMethod.Post,
+            $"repos/{repository}/statuses/{Uri.EscapeDataString(sha)}",
+            new
+            {
+                state,
+                description = description.Length > 140 ? description[..139] + "…" : description,
+                context,
+                target_url = targetUrl,
+            },
+            null,
+            (_, _) => true,
+            ct);
+
     public Task<GitHubResult<bool>> RequestReviewersAsync(string repository, int number, IReadOnlyList<string> reviewers, CancellationToken ct) =>
         SendAsync(
             HttpMethod.Post,

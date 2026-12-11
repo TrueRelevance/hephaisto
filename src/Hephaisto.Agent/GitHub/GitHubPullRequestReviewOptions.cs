@@ -56,6 +56,22 @@ public sealed partial class GitHubPullRequestReviewOptions
     public string ReadyLabel { get; set; } = "ready-for-review";
 
     /// <summary>
+    /// Labels that say where both reviews of a pull request's head stand (rc23), one of each group
+    /// at a time: <c>review: settling</c>, <c>queued</c>, <c>reviewing</c>, <c>approved</c>,
+    /// <c>remarks</c>, <c>changes requested</c>, <c>rounds used up</c>, <c>failed</c>; and
+    /// <c>2nd opinion: …</c> with <c>left out</c> for one that could not be had. Hephaisto's own
+    /// label changes are not activity: they do not restart <see cref="SettleFor"/>.
+    /// </summary>
+    public bool StatusLabels { get; set; }
+
+    /// <summary>
+    /// Commit statuses on the head (rc23), <c>Hephaisto review</c> and <c>Hephaisto second
+    /// opinion</c>: pending while queued or reviewing (with the place in line), success, failure
+    /// for changes, error when a person takes over. Needs the token's commit statuses permission.
+    /// </summary>
+    public bool CommitStatuses { get; set; }
+
+    /// <summary>
     /// A pull request nothing happened on for this long is skipped, and costs no read of its
     /// reviews, until it moves again. With <c>owner/*</c> the old open pull requests of every
     /// repository come along; this keeps them from all being reviewed at once. Zero: off.
