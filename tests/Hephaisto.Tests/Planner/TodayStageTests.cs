@@ -144,7 +144,36 @@ public sealed class TodayStageTests
 
         Of(item: item, pulls: [Row(PullRequestReviewState.Reviewed)], agent: new AgentIssueState("studio", "running", null, null, null, Now))
             .Stage.Should().Be(TodayStage.AgentImplementing);
-        Of(item: item, pulls: [Row(PullRequestReviewState.Reviewed)]).Stage.Should().Be(TodayStage.NeedsReview);
+        var authors = Of(item: item, pulls: [Row(PullRequestReviewState.Reviewed)]);
+        authors.Stage.Should().Be(TodayStage.AgentImplementing);
+        authors.Up.Should().Be(TodayTurn.Author);
+        authors.Group.Should().NotBe("you", "remarks waiting for the author are not the person's review yet");
+    }
+
+    private static BoardPullRequest PullN(int n) => new("acme/api", n, $"https://github.com/acme/api/pull/{n}", BoardPullState.Open, Now.AddHours(-2));
+
+    private static PullRequestReviewRow RowN(int n, PullRequestReviewState state) => Row(state) with { Number = n, Url = $"https://github.com/acme/api/pull/{n}" };
+
+    [Fact]
+    public void An_issue_with_several_pull_requests_needs_the_person_only_once_every_one_is_ready()
+    {
+        var item = Item([PullN(70), PullN(71), PullN(72)]);
+
+        var reviewing = Of(item: item, pulls: [RowN(70, PullRequestReviewState.Ready), RowN(71, PullRequestReviewState.Waiting), RowN(72, PullRequestReviewState.Ready)]);
+        reviewing.Stage.Should().Be(TodayStage.InHephaistoReview);
+        reviewing.Group.Should().Be("agents");
+        reviewing.LinkText.Should().Be("#71");
+        reviewing.Detail.Should().Contain("2 of 3 pull requests ready");
+
+        var remarks = Of(item: item, pulls: [RowN(70, PullRequestReviewState.Ready), RowN(71, PullRequestReviewState.Ready), RowN(72, PullRequestReviewState.Reviewed)],
+            agent: new AgentIssueState("studio", "running", null, null, null, Now));
+        remarks.Stage.Should().Be(TodayStage.AgentImplementing);
+        remarks.LinkText.Should().Be("#72");
+
+        var all = Of(item: item, pulls: [RowN(70, PullRequestReviewState.Ready), RowN(71, PullRequestReviewState.HandedOver), RowN(72, PullRequestReviewState.Ready)]);
+        all.Stage.Should().Be(TodayStage.NeedsReview);
+        all.Group.Should().Be("you");
+        all.Detail.Should().Be("all 3 pull requests passed Hephaisto's review");
     }
 
     [Fact]

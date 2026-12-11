@@ -208,17 +208,15 @@ public static class TodayStages
             return new(TodayStage.Deploying, words, $"commit {d.Short}", d.Steps.LastOrDefault()?.Url, "CI", since, turn, state);
         }
 
-        // 2. Open pull requests: the person's to review, the reviewer's, or the author's turn.
+        // 2. Open pull requests: the reviewer's, the author's turn, or the person's to review. An
+        //    issue with several pull requests is the person's only once every one of them is
+        //    ready (planning#235: four approved and six still in review rounds showed it under
+        //    "needs you" while the agent was still answering remarks).
         if (open.Count > 0)
         {
             var rows = open.Select(p => f.Pulls.FirstOrDefault(r => string.Equals(r.Reference, p.Reference, StringComparison.OrdinalIgnoreCase))).ToList();
-
-            if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.ReadyForYou) is { } ready)
-            {
-                return new(TodayStage.NeedsReview, "needs your review",
-                    ready.State == PullRequestReviewState.HandedOver ? $"Hephaisto's {ready.Rounds} review rounds are used up" : "Hephaisto's review found nothing blocking",
-                    ready.Url, $"#{ready.Number}", ready.Last?.At ?? ready.UpdatedAt, State: "ready for review");
-            }
+            var readyCount = rows.Count(r => r?.Group == PullRequestReviewGroup.ReadyForYou);
+            var ofAll = open.Count > 1 ? $"; {readyCount} of {open.Count} pull requests ready" : string.Empty;
 
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.InReview) is { } reviewing)
             {
@@ -227,14 +225,24 @@ public static class TodayStages
                     PullRequestReviewState.Reviewing => "Hephaisto reviews it",
                     PullRequestReviewState.Failed => "Hephaisto's review failed; it tries again",
                     _ => "waiting for Hephaisto's review",
-                }, $"round {reviewing.Rounds + 1}", reviewing.Url, $"#{reviewing.Number}", reviewing.UpdatedAt);
+                }, $"round {reviewing.Rounds + 1}{ofAll}", reviewing.Url, $"#{reviewing.Number}", reviewing.UpdatedAt);
             }
 
+            // Remarks wait for the author: the agent's when it has the issue, else the author's.
+            // Neither is the person's review yet, so neither is under "needs you".
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.AuthorsTurn) is { } remarks)
             {
                 return f.Agent is not null
-                    ? new(TodayStage.AgentImplementing, "the agent answers review remarks", $"round {remarks.Rounds} of #{remarks.Number}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, State: "answering review")
-                    : new(TodayStage.NeedsReview, "review remarks wait for the author", $"round {remarks.Rounds}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, TodayTurn.Author, "author's turn");
+                    ? new(TodayStage.AgentImplementing, "the agent answers review remarks", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, State: "answering review")
+                    : new(TodayStage.AgentImplementing, "review remarks wait for the author", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, TodayTurn.Author, "author's turn");
+            }
+
+            if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.ReadyForYou) is { } ready)
+            {
+                return new(TodayStage.NeedsReview, "needs your review",
+                    open.Count > 1 ? $"all {open.Count} pull requests passed Hephaisto's review"
+                        : ready.State == PullRequestReviewState.HandedOver ? $"Hephaisto's {ready.Rounds} review rounds are used up" : "Hephaisto's review found nothing blocking",
+                    ready.Url, $"#{ready.Number}", ready.Last?.At ?? ready.UpdatedAt, State: "ready for review");
             }
 
             // Not followed by the reviewer (a draft, a skipped author, an unlisted repository): the person's.
