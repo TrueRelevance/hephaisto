@@ -860,6 +860,7 @@ public class PullRequestReviewRunnerTests
         await runner.PassAsync(Ct, listNow: true);
         var first = onRunner.ForRunner.Should().ContainSingle().Subject;
         first.Number.Should().Be(11, "#11's first review goes before #12's second opinion");
+        onRunner.Take(first.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
 
         // Ten minutes later #13 has a new head after its round 1: the reviewer's round 2 waits too.
         clock.Advance(TimeSpan.FromMinutes(10));
@@ -868,7 +869,18 @@ public class PullRequestReviewRunnerTests
         await runner.PassAsync(Ct, listNow: true);
         onRunner.ForRunner.Should().ContainSingle("the one place is #11's");
 
-        onRunner.Take(first.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        // The line the page shows (rc23): the second opinions that waited longest, then #13's round 2.
+        var line = runner.Snapshot.Queue!;
+        line.Places.Should().Be(1);
+        line.Running.Should().Be(1);
+        line.Waiting.Select(w => (w.Reference, w.Second)).Should().Equal(
+            [("acme/api#12", true), ("acme/api#13", false), ("acme/api#13", true)],
+            "#11's second opinion is asked once its own review is done; #12's waited since the first pass");
+        line.Position("acme/api#13", second: false).Should().Be(2);
+        line.Position("acme/api#11", second: true).Should().BeNull();
+        line.Typical.Should().BeNull("no review finished on the developer machine yet");
+
+        clock.Advance(TimeSpan.FromMinutes(4));
         onRunner.Answer(new RunnerReviewAnswer(first.AttemptId, "macstudio", "reviewed", "approve", "Fine.", []));
         await runner.PassAsync(Ct, listNow: true);
 
@@ -876,6 +888,11 @@ public class PullRequestReviewRunnerTests
         next.Second.Should().BeTrue("a second opinion waited since the first pass, #13's round 2 only ten minutes");
         next.Number.Should().NotBe(13);
         runner.Snapshot.Rows.Single(r => r.Number == 13).Note.Should().StartWith("waiting");
+
+        // #11's review is posted once the runner's answer is followed: the line learns how long one takes.
+        await runner.PassAsync(Ct, listNow: true);
+        gh.Posted.Should().ContainSingle();
+        runner.Snapshot.Queue!.Typical.Should().Be(TimeSpan.FromMinutes(14), "#11's review was asked 14 minutes before it was posted");
     }
 
     [Fact]
@@ -899,6 +916,27 @@ public class PullRequestReviewRunnerTests
         row.State.Should().Be(PullRequestReviewState.Waiting, "its second opinion is still to come");
         row.Note.Should().StartWith("waiting");
         gh.LabelWrites.Should().NotContain(w => w.EndsWith("#12", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(2, 0, 1, 0)]  // a free place: starts at once
+    [InlineData(2, 1, 1, 0)]
+    [InlineData(2, 2, 1, 5)]  // both places busy: after one review
+    [InlineData(2, 2, 3, 10)]
+    [InlineData(4, 4, 5, 10)]
+    public void The_line_says_about_when_a_review_starts(int places, int running, int position, int minutes)
+    {
+        var line = new ReviewQueue(places, running, [], TimeSpan.FromMinutes(5));
+        line.StartsIn(position).Should().Be(TimeSpan.FromMinutes(minutes));
+    }
+
+    [Fact]
+    public void The_line_without_a_typical_review_time_gives_no_estimate()
+    {
+        var line = new ReviewQueue(2, 2, [new ReviewInLine("acme/api#1", true, DateTimeOffset.UnixEpoch, false)], null);
+        line.StartsIn(1).Should().BeNull();
+        line.ClearsIn.Should().BeNull();
+        (line with { Typical = TimeSpan.FromMinutes(4) }).ClearsIn.Should().Be(TimeSpan.FromMinutes(8), "three reviews on two places: two rounds");
     }
 
     [Fact]

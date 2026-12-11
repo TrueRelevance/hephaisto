@@ -235,6 +235,28 @@
             </p>
         }
 
+        @if (snap.Queue is { } q && (q.Running > 0 || q.Waiting.Count > 0))
+        {
+            var settling = snap.Rows.Count(r => r.State == PullRequestReviewState.Waiting && r.Note?.StartsWith("settling", StringComparison.Ordinal) == true);
+            <p class="hp-muted" data-testid="review-queue">
+                developer machine: @q.Running of @q.Places places busy
+                &middot; <span data-testid="review-queue-waiting">@q.Waiting.Count waiting</span>
+                (@q.Waiting.Count(w => !w.Second) reviewer's, @q.Waiting.Count(w => w.Second) second @(q.Waiting.Count(w => w.Second) == 1 ? "opinion" : "opinions"))
+                @if (settling > 0)
+                {
+                    <span title="reviewed once nothing has happened on them for a while"> &middot; @settling settling</span>
+                }
+                @if (q.Waiting.Count > 0 && q.ClearsIn is { } clears)
+                {
+                    <span data-testid="review-queue-clears"> &middot; all done in about @Display.Minutes(clears)</span>
+                }
+                @if (q.Typical is { } typical)
+                {
+                    <span class="hp-faint"> &middot; a review takes about @Display.Minutes(typical) lately</span>
+                }
+            </p>
+        }
+
         @foreach (var p in snap.Problems)
         {
             <p class="hp-error" data-testid="pullrequests-problem"><span class="glyph">!!</span> @p</p>
@@ -297,6 +319,18 @@
                             @if (state.Why is { } why)
                             {
                                 <span class="hp-trow-detail hp-muted" data-testid="work-why">@why</span>
+                            }
+                            @if (snap.Queue is { } rq && r.ClosedAt is null)
+                            {
+                                @foreach (var isSecond in new[] { false, true })
+                                {
+                                    @if (rq.Position(r.Reference, isSecond) is { } place)
+                                    {
+                                        <span class="hp-trow-detail" data-testid="work-queue">
+                                            @(isSecond ? "second opinion" : "review"): @Ordinal(place) in line@(rq.StartsIn(place) is { } wait ? wait == TimeSpan.Zero ? ", starts at the next free place" : $", starts in about {Display.Minutes(wait)}" : string.Empty)
+                                        </span>
+                                    }
+                                }
                             }
                             @if (DeploymentOf(r) is { } d)
                             {
@@ -468,6 +502,12 @@
     private string? _model;
     private string? _second;
     private (bool Ok, string Text)? _reviewerSaid;
+
+    private static string Ordinal(int n) => (n % 100) switch
+    {
+        11 or 12 or 13 => $"{n}th",
+        _ => (n % 10) switch { 1 => $"{n}st", 2 => $"{n}nd", 3 => $"{n}rd", _ => $"{n}th" },
+    };
 
     private IReadOnlyList<Hephaisto.Agent.GitHub.ReviewerModelOption> Offered => GitHubOptions.CurrentValue.PullRequestReview.OfferedModels();
 

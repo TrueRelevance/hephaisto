@@ -84,9 +84,53 @@ public sealed record PullRequestReviewRow(
 
 /// <summary>What the console and the API show: the open pull requests of every listed repository, as last read.</summary>
 /// <param name="Problems">A repository that could not be listed, in GitHub's words.</param>
-public sealed record PullRequestReviewSnapshot(bool Enabled, DateTimeOffset? ReadAt, IReadOnlyList<PullRequestReviewRow> Rows, IReadOnlyList<string> Problems, string? BotLogin)
+/// <param name="Queue">The developer machine's line of reviews as the pass left it (rc23).</param>
+public sealed record PullRequestReviewSnapshot(bool Enabled, DateTimeOffset? ReadAt, IReadOnlyList<PullRequestReviewRow> Rows, IReadOnlyList<string> Problems, string? BotLogin,
+    ReviewQueue? Queue = null)
 {
     public static readonly PullRequestReviewSnapshot Off = new(false, null, [], [], null);
+}
+
+/// <summary>One review waiting for a place on the developer machine (rc23).</summary>
+/// <param name="Reference">The pull request, <c>owner/repo#12</c>.</param>
+/// <param name="Second">A second opinion, not the reviewer's review.</param>
+/// <param name="First">A pull request's first review: it goes before everything else.</param>
+public sealed record ReviewInLine(string Reference, bool Second, DateTimeOffset Since, bool First);
+
+/// <summary>
+/// The developer machine's line of reviews (rc23), so a person can tell how long they wait: its
+/// places, the reviews running there, those waiting in the order the places go to them, and how
+/// long a review took lately.
+/// </summary>
+/// <param name="Typical">The median time of the last reviews finished on the developer machine; null before the first.</param>
+public sealed record ReviewQueue(int Places, int Running, IReadOnlyList<ReviewInLine> Waiting, TimeSpan? Typical)
+{
+    public static readonly ReviewQueue Empty = new(0, 0, [], null);
+
+    /// <summary>The place in line, from 1, of a pull request's review or second opinion; null when it does not wait.</summary>
+    public int? Position(string reference, bool second)
+    {
+        for (var i = 0; i < Waiting.Count; i++)
+        {
+            if (Waiting[i].Second == second && string.Equals(Waiting[i].Reference, reference, StringComparison.OrdinalIgnoreCase))
+            {
+                return i + 1;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// About how long until the review at <paramref name="position"/> starts: one typical review
+    /// for every full set of places ahead of it, the running ones included. Null without a typical time.
+    /// </summary>
+    public TimeSpan? StartsIn(int position) =>
+        Typical is { } t && Places > 0 ? t * Math.Floor((Running + position - 1) / (double)Places) : null;
+
+    /// <summary>About how long until every waiting review has finished.</summary>
+    public TimeSpan? ClearsIn => Waiting.Count == 0 ? TimeSpan.Zero
+        : Typical is { } t && Places > 0 ? t * Math.Ceiling((Running + Waiting.Count) / (double)Places) : null;
 }
 
 /// <summary>One review of one head: a Job's, or - <see cref="OnRunner"/> - the developer machine's (#343).</summary>
@@ -182,6 +226,11 @@ public sealed class PullRequestReviewRunner(
     private Dictionary<string, Waiting> waiting = new(StringComparer.OrdinalIgnoreCase);
 
     private Dictionary<string, Waiting> waitingBefore = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How long the last reviews on the developer machine took, from the ask to the posted review (rc23).</summary>
+    private readonly ConcurrentQueue<TimeSpan> took = new();
+
+    private const int TookKept = 20;
 
     /// <summary>A review waiting for the developer machine: since when, and whether it is a pull request's first review.</summary>
     private sealed record Waiting(DateTimeOffset Since, bool First)
@@ -549,7 +598,7 @@ public sealed class PullRequestReviewRunner(
             asked.TryRemove(key, out _);
         }
 
-        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot);
+        Snapshot = new PullRequestReviewSnapshot(true, now, [.. rows.OrderBy(r => r.Group).ThenByDescending(r => r.ClosedAt ?? r.UpdatedAt)], problems, bot, Queue(o));
         Changed?.Invoke();
     }
 
@@ -847,6 +896,22 @@ public sealed class PullRequestReviewRunner(
             .OrderBy(w => w.Value.First ? 0 : 1).ThenBy(w => w.Value.Since)
             .Select(w => w.Key)];
 
+    /// <summary>The line as this pass left it: what waits and has not started, first in line first.</summary>
+    private ReviewQueue Queue(GitHubPullRequestReviewOptions o)
+    {
+        var line = waiting
+            .Where(w => !running.ContainsKey(w.Key))
+            .OrderBy(w => w.Value.First ? 0 : 1).ThenBy(w => w.Value.Since)
+            .Select(w => w.Key.EndsWith(SecondSlot, StringComparison.Ordinal)
+                ? new ReviewInLine(w.Key[..^SecondSlot.Length], true, w.Value.Since, w.Value.First)
+                : new ReviewInLine(w.Key, false, w.Value.Since, w.Value.First))
+            .ToList();
+        var times = took.ToArray().Order().ToArray();
+        TimeSpan? typical = times.Length == 0 ? null : times[times.Length / 2];
+
+        return new ReviewQueue(o.MaxConcurrentJobs, running.Values.Count(j => j.OnRunner), line, typical);
+    }
+
     /// <summary>A slot for a person: "the review of owner/repo#12" or "the second opinion on owner/repo#12".</summary>
     private static string Describe(string slot) =>
         slot.EndsWith(SecondSlot, StringComparison.Ordinal) ? $"the second opinion on {slot[..^SecondSlot.Length]}" : $"the review of {slot}";
@@ -1089,6 +1154,16 @@ public sealed class PullRequestReviewRunner(
     private void Remember(ReviewJob job, GitHubPullRequestReview posted, PullRequestReviewResult result)
     {
         var key = Key(job.Repository, job.Number);
+
+        if (job.By.OnRunner)
+        {
+            took.Enqueue(clock.UtcNow - job.StartedAt);
+
+            while (took.Count > TookKept && took.TryDequeue(out _))
+            {
+            }
+        }
+
         var review = new PostedReview(posted.Id, job.HeadSha, result.Verdict ?? "comment", job.Round, result.Summary, posted.SubmittedAt ?? clock.UtcNow, posted.Url, job.Diff,
             job.By.MarkerModel, job.Second);
         var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;

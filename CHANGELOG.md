@@ -181,6 +181,11 @@ everything happening now.
   no second opinion started for half a day. A freed place on the developer machine now goes to the
   review that waited longest, reviewer's or second opinion; only a pull request's first review
   goes before that.
+- **How long reviews wait, on the agents & pull requests page** (rc23): above the pull requests,
+  the developer machine's places in use, the reviews waiting (reviewer's and second opinions), how
+  many pull requests are still settling, about when all are done and how long a review took
+  lately; on each pull request whose review or second opinion waits, its place in line and about
+  when it starts.
 - **A second opinion that waits keeps the pull request in review** (rc22): an approved head whose
   second opinion waited for a place was marked ready, got the ready label, the label counted as
   activity, and the next pass found it settling and took the label off again. The second opinion

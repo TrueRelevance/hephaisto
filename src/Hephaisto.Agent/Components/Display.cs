@@ -554,6 +554,13 @@ public static class Display
         _ => $"attempt {attempt}",
     };
 
+    /// <summary>An estimate in whole minutes, rounded up (rc23): <c>1 min</c>, <c>14 min</c>, <c>1 h 05 min</c>.</summary>
+    public static string Minutes(TimeSpan span)
+    {
+        var minutes = Math.Max(1, (int)Math.Ceiling(span.TotalMinutes));
+        return minutes < 60 ? $"{minutes} min" : $"{minutes / 60} h {minutes % 60:D2} min";
+    }
+
     /// <summary>Compact and monotonic: 4s, 3m12s, 2h05m, 3d04h. Never "a few minutes ago" -
     /// during an incident the difference between 9 and 14 minutes is the whole question.</summary>
     public static string Duration(TimeSpan span)
