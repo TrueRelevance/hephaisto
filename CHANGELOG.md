@@ -57,7 +57,7 @@ everything happening now.
   *accept: works*. It writes `Settled check: works` (or `Startup check: works`) on the issue in
   the person's name, with the commit and what the check had said, and takes `not verified` off
   for the settled check - instead of writing that comment by hand.
-- **Every review runs on the developer machine, as an agent-deck session** ([#346](https://github.com/TrueRelevance/hephaisto/issues/346)):
+- **Every review runs on the developer machine, as an agent-deck session** ([#346](https://github.com/TrueRelevance/hephaisto/issues/346), rc18):
   Claude's models review there too now, not in a Job - the Job's Claude Code (2.1.283) cannot run
   Fable 5.2, and both rounds of a pull request failed that way on 2026-12-10. The runner starts each
   review as a session in `hephaisto-agents/reviews` (Claude Code for Claude's models and the coder's
