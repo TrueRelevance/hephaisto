@@ -879,6 +879,29 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_head_whose_second_opinion_waits_for_a_place_stays_in_review_without_the_ready_label()
+    {
+        // planning#235, 2026-12-11: an approved head whose second opinion waited was Ready, got the
+        // ready label, the label made it "settling" the next pass and was taken off again - the
+        // second opinion had one pass in every five minutes to start.
+        var onRunner = new RunnerReviews(new TestClock());
+        var (runner, gh, _) = Build(o => o.MaxConcurrentJobs = 1, settings: new FixedReviewer("claude-fable-5-2", "gpt-6.2-astra"), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(11, Head1));
+        await runner.PassAsync(Ct, listNow: true);
+        onRunner.ForRunner.Should().ContainSingle("#11's review holds the one place");
+
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct, listNow: true);
+
+        var row = runner.Snapshot.Rows.Single(r => r.Number == 12);
+        row.State.Should().Be(PullRequestReviewState.Waiting, "its second opinion is still to come");
+        row.Note.Should().StartWith("waiting");
+        gh.LabelWrites.Should().NotContain(w => w.EndsWith("#12", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_reviewer_is_set_by_an_approver_to_offered_models_only()
     {
         var settings = new FixedReviewer(null, null);

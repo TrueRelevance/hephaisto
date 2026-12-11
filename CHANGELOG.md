@@ -181,6 +181,10 @@ everything happening now.
   no second opinion started for half a day. A freed place on the developer machine now goes to the
   review that waited longest, reviewer's or second opinion; only a pull request's first review
   goes before that.
+- **A second opinion that waits keeps the pull request in review** (rc22): an approved head whose
+  second opinion waited for a place was marked ready, got the ready label, the label counted as
+  activity, and the next pass found it settling and took the label off again. The second opinion
+  had one pass in every five minutes to start, and lost its place in line each time.
 - **An issue with several pull requests needs you only once every one is ready** (rc21): it was
   under *needs you* as soon as one passed Hephaisto's review, while the others were still in review
   rounds. Remarks waiting for the author are under *running now*, not *needs you*.

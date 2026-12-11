@@ -708,8 +708,14 @@ public sealed class PullRequestReviewRunner(
 
                 if (reviewed)
                 {
-                    // Its second opinion could not start; the note says why.
-                    return Row(PullRequestReviewState.Reviewed, note);
+                    // Its second opinion waits for a place: still in Hephaisto's review, not the
+                    // author's or the person's. Ready here put the ready label on, the label bumped
+                    // the pull request's updatedAt, the next pass found it settling and took the label
+                    // off again - and the second opinion got one pass in every SettleFor to start
+                    // (planning#235, 2026-12-11: Cait#412, CaitApiExport#50 and #51 flapped every
+                    // 5.5 minutes for an hour). A second opinion that cannot be had at all is in
+                    // failed, so secondDone, and does not come here.
+                    return Row(PullRequestReviewState.Waiting, note);
                 }
 
                 return failed.TryGetValue(key, out var f) && f.Head == pr.HeadSha
