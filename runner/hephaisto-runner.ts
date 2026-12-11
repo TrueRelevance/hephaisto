@@ -955,17 +955,18 @@ export function briefText(brief: InvestigationBrief): string {
 
 /** What an agent is told when reviews of its pull request arrive: the reviewer's, and a second opinion's (#343). */
 export function reviewMessage(pr: PullRequest, repository: string, reviews: OurReview[], maxNote: boolean): string {
-  const verdict = (r: OurReview): string => (r.verdict === 'request_changes' ? 'changes requested' : 'remarks, none blocking');
+  const verdict = (r: OurReview): string => (r.verdict === 'approve' ? 'nothing left to fix' : 'changes requested');
   const by = (r: OurReview): string => (r.model && r.model !== 'claude' ? ` by ${r.model}` : '');
   return [
     ...reviews.map((r) =>
       r.second
-        ? `A second opinion on your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url} - weigh it as you weigh the review; it does not block on its own.`
+        ? `A second opinion on your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url} - its findings count as the review's: a person reviews only once both find nothing left.`
         : `Hephaisto reviewed your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url}`,
     ),
     '',
     `Read the review and its line comments: gh pr view ${pr.number} -R ${repository} --comments, and gh api repos/${repository}/pulls/${pr.number}/comments`,
-    'For each comment: fix it, or reply on its thread why not',
+    'Every comment is a finding to fix. Reply on its thread instead only when the finding is wrong, with the evidence -',
+    'the next review reads your reply and accepts it or says why it does not hold',
     `(gh api repos/${repository}/pulls/${pr.number}/comments/<comment id>/replies -f body='...').`,
     'Run the tests again, then push. A new push is reviewed again.',
     ...(maxNote ? ['', 'This was the reviewer\'s last round: after your answer a person takes over.'] : []),
@@ -1236,7 +1237,7 @@ export function answerSchema(): Record<string, unknown> {
     required: ['outcome', 'verdict', 'summary', 'comments'],
     properties: {
       outcome: { type: 'string', enum: ['reviewed', 'failed'], description: 'reviewed: you read the change and answer a verdict. failed: only when it cannot be reviewed at all; summary says why.' },
-      verdict: { type: 'string', enum: ['approve', 'comment', 'request_changes'] },
+      verdict: { type: 'string', enum: ['approve', 'request_changes'], description: 'approve: you have no finding at all. request_changes: you have at least one; every finding is fixed before the merge.' },
       summary: { type: 'string', description: 'Markdown, short. At most 5000 characters.' },
       comments: {
         type: 'array',
@@ -1340,12 +1341,14 @@ export function readReviewAnswer(text: string): { outcome: 'reviewed' | 'failed'
   if (!o || typeof o !== 'object') return 'the session did not answer an object';
   if (o.outcome !== 'reviewed' && o.outcome !== 'failed') return 'the session answered no outcome';
   if (o.verdict !== 'approve' && o.verdict !== 'comment' && o.verdict !== 'request_changes') return 'the session answered no verdict';
+  // Two verdicts (rc24): a "comment" from a session on an older prompt asks for changes all the same.
+  const verdict = o.verdict === 'approve' ? 'approve' : 'request_changes';
   if (typeof o.summary !== 'string' || !o.summary.trim()) return 'the session answered no summary';
   if (!Array.isArray(o.comments)) return 'the session answered no comments list';
   const comments = (o.comments as Record<string, unknown>[])
     .filter((c) => c && typeof c.path === 'string' && c.path.trim() && Number.isInteger(c.line) && (c.line as number) >= 1 && typeof c.body === 'string' && c.body.trim())
     .map((c) => ({ path: c.path as string, line: c.line as number, body: (c.body as string).slice(0, 2000) }));
-  return { outcome: o.outcome, verdict: o.verdict, summary: o.summary.slice(0, 5000), comments };
+  return { outcome: o.outcome, verdict, summary: o.summary.slice(0, 5000), comments };
 }
 
 /**

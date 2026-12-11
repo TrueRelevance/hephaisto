@@ -102,3 +102,11 @@ What it remembers - which reviews each session was handed - is
 `~/.config/hephaisto-runner/state.json`. Delete it and every newest review is handed on again.
 
 Tests: `node --test runner/test/runner.test.ts`.
+
+The review prompt end to end, with real models (rc24): `node runner/e2e/review-verdicts.ts`. It
+builds a small fixture repository - a change with a planted last-day defect, a copied helper and a
+test that passes regardless; a clean change; and two second rounds, one with a wrong finding the
+author answered rightly and one with a defect the author answered wrongly - and has every model
+review each through `runReview`, in review slots 90-97 and the agent-deck group
+`hephaisto-e2e/reviews`. Nothing reaches GitHub or Hephaisto. Codex must trust those slots'
+`repo` folders in `~/.codex/config.toml`, as it trusts slots 0-3. About ten minutes.

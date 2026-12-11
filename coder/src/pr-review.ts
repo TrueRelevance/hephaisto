@@ -68,7 +68,8 @@ export function prReviewOutputSchema(): Record<string, unknown> {
         enum: ['reviewed', 'failed'],
         description: 'reviewed: you read the change and answer a verdict. failed: only when the change cannot be reviewed at all; summary says why.',
       },
-      verdict: { enum: ['approve', 'comment', 'request_changes'], description: props.verdict!.description },
+      // Two verdicts (rc24): the contract still reads an older "comment"; a model is offered these two.
+      verdict: { enum: ['approve', 'request_changes'], description: 'approve: you have no finding at all. request_changes: you have at least one; every finding is fixed before the merge.' },
       summary: { ...props.summary, maxLength: 5000 },
       comments: props.comments,
     },

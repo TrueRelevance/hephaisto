@@ -239,6 +239,11 @@ public sealed class PullRequestReviewRunner(
     /// <summary>How close to a write of its own an updatedAt counts as that write.</summary>
     internal static readonly TimeSpan OwnWriteSlack = TimeSpan.FromSeconds(15);
 
+    /// <summary>Reviews not posted because their head was outdated when they ended (rc24), since the start.</summary>
+    private long outdated;
+
+    internal long Outdated => Interlocked.Read(ref outdated);
+
     /// <summary>Why GitHub refused commit statuses to this token, once: none is tried again until a restart.</summary>
     private string? statusesRefused;
 
@@ -654,7 +659,7 @@ public sealed class PullRequestReviewRunner(
     {
         // A second opinion on the same head that asks for changes keeps it with the author.
         if (row.State == PullRequestReviewState.Reviewed && row.Last is { Verdict: "approve" } last
-            && !(row.Second is { Verdict: "request_changes" } second && second.Sha == last.Sha))
+            && !(row.Second is { } second && second.Sha == last.Sha && ReviewVerdicts.Of(second.Verdict) != ReviewVerdicts.Approve))
         {
             row = row with { State = PullRequestReviewState.Ready };
         }
@@ -786,7 +791,7 @@ public sealed class PullRequestReviewRunner(
                 }
 
                 var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
-                var note = reviewed ? null : await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
+                var note = reviewed ? null : await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
 
                 if (!reviewed && running.TryGetValue(key, out var started) && started.HeadSha == pr.HeadSha && started.Round == round)
                 {
@@ -795,7 +800,7 @@ public sealed class PullRequestReviewRunner(
 
                 if (!secondDone)
                 {
-                    var secondNote = await StartOrWaitAsync(repository, pr, bot, ours, o, now, round, second: true, diff, ct).ConfigureAwait(false);
+                    var secondNote = await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: true, diff, ct).ConfigureAwait(false);
                     note ??= secondNote;
                 }
 
@@ -864,7 +869,7 @@ public sealed class PullRequestReviewRunner(
     /// a Job as before; an OpenAI model's review goes to Claude in a Job, and its second opinion is left out.
     /// </summary>
     private async Task<string?> StartOrWaitAsync(
-        string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now,
+        IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now,
         int round, bool second, string? diff, CancellationToken ct)
     {
         var key = Key(repository, pr.Number);
@@ -882,12 +887,18 @@ public sealed class PullRequestReviewRunner(
 
         var model = ReviewerModels.Resolve(second ? choice.SecondModel : choice.Model, o);
         var attemptId = Guid.CreateVersion7();
-        var request = Request(attemptId, repository, pr, [.. ours.Where(r => r.Second == second)], o, codeFix.CurrentValue);
+        var mineBefore = ours.Where(r => r.Second == second).ToList();
         var job = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, string.Empty, now, diff)
         {
             By = new ReviewAuthor(model.Id, model.Name, OnRunner: true, second),
-            Request = request,
         };
+
+        // Read only for a review that starts: its earlier findings and the author's replies to them (rc24).
+        async Task<ReviewJob> Ready(ReviewJob j)
+        {
+            GitHubResult<IReadOnlyList<GitHubPullRequestReviewComment>>? threads = mineBefore.Count == 0 ? null : await client.ListPullRequestReviewCommentsAsync(repository, pr.Number, ct).ConfigureAwait(false);
+            return j with { Request = Request(attemptId, repository, pr, mineBefore, o, codeFix.CurrentValue, threads is { Ok: true, Value: { } read } ? read : null) };
+        }
 
         if (onRunner is null || RunnerAround() is not { } runner)
         {
@@ -895,7 +906,7 @@ public sealed class PullRequestReviewRunner(
 
             if (model.Claude)
             {
-                return await LaunchAsync(slot, job with { By = job.By with { OnRunner = false } }, ct).ConfigureAwait(false);
+                return await LaunchAsync(slot, await Ready(job with { By = job.By with { OnRunner = false } }).ConfigureAwait(false), ct).ConfigureAwait(false);
             }
 
             if (second)
@@ -904,7 +915,7 @@ public sealed class PullRequestReviewRunner(
                 return $"no second opinion on this head: {failed[slot].Why}";
             }
 
-            return await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
+            return await LaunchAsync(slot, await Ready(InJob(job, why)).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
 
         var mine = waiting.GetValueOrDefault(slot) ?? waitingBefore.GetValueOrDefault(slot) ?? held.GetValueOrDefault(slot) ?? new Waiting(now, First: !second && round == 1);
@@ -930,8 +941,9 @@ public sealed class PullRequestReviewRunner(
         waiting.Remove(slot);
         held.TryRemove(slot, out _);
 
+        job = await Ready(job).ConfigureAwait(false);
         onRunner.Open(new AgentReviewAsk(attemptId, repository, pr.Number, pr.Url, model.Id, model.Name, o.RunnerReasoningEffort, second, round,
-            now, now + o.RunnerPickUpWithin, null, null, request));
+            now, now + o.RunnerPickUpWithin, null, null, job.Request!));
         Started(slot, job);
         logger.LogInformation("{Model} is to review {Repository}#{Number} at {Head}, round {Round}{Second}, on the developer machine ({Runner} reported lately).",
             model.Name, repository, pr.Number, pr.HeadSha[..12], round, second ? " (second opinion)" : string.Empty, runner);
@@ -1357,6 +1369,24 @@ public sealed class PullRequestReviewRunner(
     {
         var o = github.CurrentValue.PullRequestReview;
 
+        // Two verdicts (rc24): an approval that still names a finding, or a "comment" of an older
+        // prompt, asks for changes - every finding is fixed.
+        result = result with { Verdict = ReviewVerdicts.Of(result.Verdict, result.Comments.Count) };
+
+        // A review of a head that is no longer the pull request's (rc24): the author pushed while it
+        // ran. It is not posted and costs no round - 20 of 150 reviews on 2026-12-11 were such - and
+        // the new head gets its own. A head GitHub cannot say is taken as current.
+        var head = await client.GetPullRequestHeadAsync(job.Repository, job.Number, ct).ConfigureAwait(false);
+
+        if (head is { Ok: true, Value: { Length: >= 40 } now } && !string.Equals(now, job.HeadSha, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation(
+                "Not posted: the review of {Repository}#{Number} by {Model}{Second} is of {Head}, and the pull request moved on to {Now} while it ran; the new head is reviewed instead.",
+                job.Repository, job.Number, job.By.Name, job.Second ? " (second opinion)" : string.Empty, job.HeadSha[..12], now[..12]);
+            Interlocked.Increment(ref outdated);
+            return null;
+        }
+
         // A second opinion is advice beside the review that counts: a comment, whatever its verdict.
         var reviewEvent = job.Second ? GitHubReviewEvent.Comment : PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
         var comments = result.Comments.Select(PullRequestReviewText.Comment).ToList();
@@ -1451,7 +1481,8 @@ public sealed class PullRequestReviewRunner(
     }
 
     internal static PullRequestReviewRequest Request(
-        Guid attemptId, string repository, GitHubOpenPullRequest pr, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, CodeFixOptions c) => new()
+        Guid attemptId, string repository, GitHubOpenPullRequest pr, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, CodeFixOptions c,
+        IReadOnlyList<GitHubPullRequestReviewComment>? threads = null) => new()
     {
         AttemptId = attemptId,
         Budget = new InvestigateBudget(o.MaxCostUsd, (int)o.Deadline.TotalSeconds, o.MaxTurns),
@@ -1468,8 +1499,45 @@ public sealed class PullRequestReviewRunner(
             Cap(string.IsNullOrWhiteSpace(pr.HeadRef) ? "head" : pr.HeadRef, 255),
             pr.HeadSha,
             pr.Draft),
-        PreviousReviews = [.. ours.TakeLast(5).Select(r => new PullRequestReviewPrevious(r.Sha, r.Verdict, Cap(r.Summary, 4000), []))],
+        PreviousReviews = [.. ours.TakeLast(5).Select(r => new PullRequestReviewPrevious(r.Sha, ReviewVerdicts.Of(r.Verdict), Cap(r.Summary, 4000), Findings(r, threads)))],
     };
+
+    /// <summary>The longest reply kept, and how much of a finding's 2000 characters it keeps for its replies.</summary>
+    private const int ReplyMax = 600;
+
+    private const int FindingMax = 900;
+
+    /// <summary>
+    /// A review's findings on lines (rc24), each with the replies on its thread: the author answers a
+    /// finding there - fixed, or why not - and the next review has to judge that answer, never
+    /// repeat the finding unchanged. The replies ride in the finding's text (a marked tail), so the
+    /// contract does not change.
+    /// </summary>
+    internal static IReadOnlyList<PullRequestReviewComment> Findings(PostedReview review, IReadOnlyList<GitHubPullRequestReviewComment>? threads)
+    {
+        if (threads is null)
+        {
+            return [];
+        }
+
+        return [.. threads
+            .Where(t => t.ReviewId == review.Id && t.InReplyTo is null && t.Line is >= 1 && !string.IsNullOrWhiteSpace(t.Path) && !string.IsNullOrWhiteSpace(t.Body))
+            .OrderBy(t => t.Id)
+            .Take(30)
+            .Select(t =>
+            {
+                var replies = threads.Where(r => r.InReplyTo == t.Id).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToList();
+                var body = replies.Count == 0 ? Cap(t.Body.Trim(), 2000) : Cap(t.Body.Trim(), FindingMax);
+
+                if (replies.Count > 0)
+                {
+                    var tail = " | Replies on its thread: " + string.Join(" | ", replies.Select(r => $"@{r.Author.Login}: {Cap(r.Body.Trim(), ReplyMax)}"));
+                    body = Cap(body + tail, 2000);
+                }
+
+                return new PullRequestReviewComment(Cap(t.Path, 500), t.Line!.Value, body);
+            })];
+    }
 
     private static string Cap(string text, int max) =>
         text.Length <= max ? text : text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];

@@ -58,7 +58,7 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// <summary>
     /// Labels that say where both reviews of a pull request's head stand (rc23), one of each group
     /// at a time: <c>review: settling</c>, <c>queued</c>, <c>reviewing</c>, <c>approved</c>,
-    /// <c>remarks</c>, <c>changes requested</c>, <c>rounds used up</c>, <c>failed</c>; and
+    /// <c>changes requested</c>, <c>rounds used up</c>, <c>failed</c> (no <c>remarks</c> since rc24); and
     /// <c>2nd opinion: …</c> with <c>left out</c> for one that could not be had. Hephaisto's own
     /// label changes are not activity: they do not restart <see cref="SettleFor"/>.
     /// </summary>

@@ -228,13 +228,13 @@ public static class TodayStages
                 }, $"round {reviewing.Rounds + 1}{ofAll}", reviewing.Url, $"#{reviewing.Number}", reviewing.UpdatedAt);
             }
 
-            // Remarks wait for the author: the agent's when it has the issue, else the author's.
+            // Findings wait for the author: the agent's when it has the issue, else the author's.
             // Neither is the person's review yet, so neither is under "needs you".
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.AuthorsTurn) is { } remarks)
             {
                 return f.Agent is not null
-                    ? new(TodayStage.AgentImplementing, "the agent answers review remarks", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, State: "answering review")
-                    : new(TodayStage.AgentImplementing, "review remarks wait for the author", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, TodayTurn.Author, "author's turn");
+                    ? new(TodayStage.AgentImplementing, "the agent fixes review findings", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, State: "answering review")
+                    : new(TodayStage.AgentImplementing, "review findings wait for the author", $"round {remarks.Rounds} of #{remarks.Number}{ofAll}", remarks.Url, $"#{remarks.Number}", remarks.Last?.At, TodayTurn.Author, "author's turn");
             }
 
             if (rows.FirstOrDefault(r => r?.Group == PullRequestReviewGroup.ReadyForYou) is { } ready)

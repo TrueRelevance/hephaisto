@@ -22,9 +22,6 @@ public enum ReviewStep
     /// <summary>Nothing blocking.</summary>
     Approved,
 
-    /// <summary>Remarks, none blocking: the author's turn all the same.</summary>
-    Remarks,
-
     /// <summary>Changes requested.</summary>
     ChangesRequested,
 
@@ -68,7 +65,6 @@ public static class ReviewStatuses
             ReviewStep.Queued => "queued",
             ReviewStep.Reviewing => "reviewing",
             ReviewStep.Approved => "approved",
-            ReviewStep.Remarks => "remarks",
             ReviewStep.ChangesRequested => "changes requested",
             ReviewStep.RoundsUsedUp => "rounds used up",
             ReviewStep.Failed => "failed",
@@ -87,19 +83,15 @@ public static class ReviewStatuses
     public static string? CommitState(ReviewStep step) => step switch
     {
         ReviewStep.Settling or ReviewStep.Queued or ReviewStep.Reviewing => "pending",
-        ReviewStep.Approved or ReviewStep.Remarks or ReviewStep.LeftOut => "success",
+        ReviewStep.Approved or ReviewStep.LeftOut => "success",
         ReviewStep.ChangesRequested => "failure",
         ReviewStep.RoundsUsedUp or ReviewStep.Failed => "error",
         _ => null,
     };
 
-    /// <summary>A verdict as the step it is: approve, request_changes, anything else is remarks.</summary>
-    public static ReviewStep OfVerdict(string? verdict) => verdict switch
-    {
-        "approve" => ReviewStep.Approved,
-        "request_changes" => ReviewStep.ChangesRequested,
-        _ => ReviewStep.Remarks,
-    };
+    /// <summary>A verdict as the step it is: approve, anything else asks for changes (rc24).</summary>
+    public static ReviewStep OfVerdict(string? verdict) =>
+        ReviewVerdicts.Of(verdict) == ReviewVerdicts.Approve ? ReviewStep.Approved : ReviewStep.ChangesRequested;
 
     /// <summary>The line for a queued review: its place in line and about when it starts, as far as known.</summary>
     public static string Queued(ReviewQueue? line, string reference, bool second)
@@ -124,4 +116,28 @@ public static class ReviewStatuses
         11 or 12 or 13 => $"{n}th",
         _ => (n % 10) switch { 1 => $"{n}st", 2 => $"{n}nd", 3 => $"{n}rd", _ => $"{n}th" },
     };
+}
+
+/// <summary>
+/// The two verdicts (rc24): <c>approve</c> only when a review found nothing, <c>request_changes</c>
+/// when it found anything - every finding is fixed. The owner, 2026-12-11: "we are building a mostly
+/// autonomous development machine, that should develop code correctly and without code duplication /
+/// unnecessary complexity, correct tests". <c>comment</c> was a third: remarks, "none blocking",
+/// which carried real bugs as often as nits; one still arriving (an older prompt, a review posted
+/// before) counts as <c>request_changes</c>.
+/// </summary>
+public static class ReviewVerdicts
+{
+    public const string Approve = "approve";
+
+    public const string RequestChanges = "request_changes";
+
+    /// <summary>A verdict as one of the two; anything but approve asks for changes.</summary>
+    public static string Of(string? verdict) => verdict == Approve ? Approve : RequestChanges;
+
+    /// <summary>
+    /// The verdict a review's own content allows: an approval that still names a finding on a line
+    /// is not one - every finding is fixed - so it asks for changes.
+    /// </summary>
+    public static string Of(string? verdict, int comments) => comments > 0 ? RequestChanges : Of(verdict);
 }

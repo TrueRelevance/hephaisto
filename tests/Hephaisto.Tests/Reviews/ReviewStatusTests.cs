@@ -28,7 +28,6 @@ public sealed class ReviewStatusTests
     [InlineData(ReviewStep.Queued, "pending")]
     [InlineData(ReviewStep.Reviewing, "pending")]
     [InlineData(ReviewStep.Approved, "success")]
-    [InlineData(ReviewStep.Remarks, "success")]
     [InlineData(ReviewStep.LeftOut, "success")]
     [InlineData(ReviewStep.ChangesRequested, "failure")]
     [InlineData(ReviewStep.RoundsUsedUp, "error")]
@@ -46,4 +45,13 @@ public sealed class ReviewStatusTests
         ReviewStatuses.Queued(line with { Running = 0 }, "acme/api#1", second: false).Should().Be("queued: 1st in line, starts at the next free place");
         ReviewStatuses.Queued(line, "acme/api#9", second: false).Should().Be("queued for the developer machine");
     }
+
+    [Theory]
+    [InlineData("approve", 0, "approve")]
+    [InlineData("approve", 2, "request_changes")]
+    [InlineData("comment", 0, "request_changes")]
+    [InlineData("request_changes", 0, "request_changes")]
+    [InlineData(null, 0, "request_changes")]
+    public void There_are_two_verdicts_and_an_approval_names_no_finding(string? verdict, int comments, string expected) =>
+        ReviewVerdicts.Of(verdict, comments).Should().Be(expected);
 }

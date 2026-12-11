@@ -1019,7 +1019,7 @@ github:
     # Filter on it on GitHub (is:open label:ready-for-review) or in gh-dash. Empty: no label.
     readyLabel: ready-for-review
     # Where both reviews of a pull request's head stand, on GitHub (rc23): one label of each group,
-    # "review: queued|reviewing|approved|remarks|changes requested|settling|rounds used up|failed"
+    # "review: queued|reviewing|approved|changes requested|settling|rounds used up|failed"
     # and "2nd opinion: ...|left out"; and commit statuses "Hephaisto review" and "Hephaisto second
     # opinion" on the head (needs the token's commit statuses permission). Hephaisto's own label
     # changes do not restart settleFor.

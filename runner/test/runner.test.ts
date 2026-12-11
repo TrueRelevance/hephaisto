@@ -159,7 +159,8 @@ test('a second opinion of the same round is handed on with the review, and named
   const m = reviewMessage(pr(9, 'OPEN', ''), 'acme/api', nextHandOffs(ours, []), false);
   assert.match(m, /round 2: changes requested by gpt-6\.2-astra/);
   assert.match(m, /A second opinion .* by claude-opus-5-5/);
-  assert.match(m, /does not block on its own/);
+  assert.match(m, /its findings count as the review's/);
+  assert.match(m, /Every comment is a finding to fix/);
 });
 
 test('a message waits for the agent\'s turn to end', () => {
@@ -628,7 +629,7 @@ test('the session is told where its answer goes, and to do nothing else', () => 
 test('a review session\'s answer is read, or said why it is none', () => {
   assert.deepEqual(readReviewAnswer('{"outcome":"reviewed","verdict":"comment","summary":"ok","comments":[{"path":"a","line":2,"body":"b"},{"path":"a","line":0,"body":"bad"}]}'), {
     outcome: 'reviewed',
-    verdict: 'comment',
+    verdict: 'request_changes', // rc24: a "comment" of an older prompt asks for changes
     summary: 'ok',
     comments: [{ path: 'a', line: 2, body: 'b' }],
   });

@@ -71,7 +71,7 @@ describe('pr-review: the contract', () => {
     const s = prReviewOutputSchema() as { required: string[]; properties: Record<string, { enum?: string[]; maxItems?: number }> };
     expect(s.required).toEqual(['outcome', 'verdict', 'summary', 'comments']);
     expect(s.properties.outcome!.enum).toEqual(['reviewed', 'failed']);
-    expect(s.properties.verdict!.enum).toEqual(['approve', 'comment', 'request_changes']);
+    expect(s.properties.verdict!.enum).toEqual(['approve', 'request_changes']);
     expect(s.properties.comments!.maxItems).toBe(30);
   });
 });

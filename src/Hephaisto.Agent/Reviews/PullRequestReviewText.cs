@@ -135,13 +135,8 @@ public static partial class PullRequestReviewText
     public static string Body(
         PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null, ReviewAuthor? by = null)
     {
-        var verdict = result.Verdict ?? "comment";
-        var word = verdict switch
-        {
-            "request_changes" => "changes requested",
-            "approve" => "nothing blocks a merge",
-            _ => "remarks, none blocking",
-        };
+        var verdict = ReviewVerdicts.Of(result.Verdict);
+        var word = verdict == ReviewVerdicts.Approve ? "nothing left to fix" : "changes requested";
 
         var sb = new StringBuilder();
         sb.Append(by is { Second: true } ? $"**Hephaisto review, second opinion by {by.Name}** of `" : "**Hephaisto review** of `")

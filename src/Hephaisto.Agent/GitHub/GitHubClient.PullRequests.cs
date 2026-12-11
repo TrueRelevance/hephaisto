@@ -39,6 +39,12 @@ public sealed record GitHubPullRequestReview(
     DateTimeOffset? SubmittedAt,
     string Url);
 
+/// <summary>
+/// A review comment as GitHub lists it (rc24): a finding of a review (<paramref name="ReviewId"/>,
+/// no <paramref name="InReplyTo"/>), or a reply on its thread.
+/// </summary>
+public sealed record GitHubPullRequestReviewComment(long Id, long? ReviewId, long? InReplyTo, GitHubAccount Author, string Path, int? Line, string Body, DateTimeOffset CreatedAt);
+
 /// <summary>A comment of a new review, on a line of the new file (<c>side: RIGHT</c>).</summary>
 public sealed record GitHubReviewComment(string Path, int Line, string Body);
 
@@ -220,6 +226,42 @@ public sealed partial class GitHubClient
             (json, _) => [.. json.EnumerateArray().Select(Review)],
             ct);
 
+    /// <summary>Three pages, newest first: the last five reviews' findings and their replies fit in them.</summary>
+    public const int MaxReviewCommentPages = 3;
+
+    public async Task<GitHubResult<IReadOnlyList<GitHubPullRequestReviewComment>>> ListPullRequestReviewCommentsAsync(string repository, int number, CancellationToken ct)
+    {
+        var all = new List<GitHubPullRequestReviewComment>();
+
+        for (var page = 1; page <= MaxReviewCommentPages; page++)
+        {
+            var one = await SendAsync<IReadOnlyList<GitHubPullRequestReviewComment>>(
+                HttpMethod.Get,
+                $"repos/{repository}/pulls/{Number(number)}/comments?sort=created&direction=desc&per_page={PageSize}&page={page}",
+                null,
+                null,
+                (json, _) => [.. json.EnumerateArray().Select(ReviewComment)],
+                ct).ConfigureAwait(false);
+
+            if (!one.Ok)
+            {
+                return page == 1 ? one : new(GitHubOutcome.Ok, all, null);
+            }
+
+            all.AddRange(one.Value!);
+
+            if (one.Value!.Count < PageSize)
+            {
+                break;
+            }
+        }
+
+        return new(GitHubOutcome.Ok, all, null);
+    }
+
+    public Task<GitHubResult<string>> GetPullRequestHeadAsync(string repository, int number, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, $"repos/{repository}/pulls/{Number(number)}", null, null, (json, _) => Text(json.GetProperty("head"), "sha") ?? string.Empty, ct);
+
     /// <summary>Three pages: a pull request with more than 300 files is not one whose diff is compared.</summary>
     public const int MaxPullRequestFilePages = 3;
 
@@ -334,6 +376,17 @@ public sealed partial class GitHubClient
             Text(json, "closed_at") is { } closed && DateTimeOffset.TryParse(closed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c) ? c : null,
             Text(json, "merged_at") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null);
     }
+
+    private static GitHubPullRequestReviewComment ReviewComment(JsonElement json) => new(
+        json.GetProperty("id").GetInt64(),
+        json.TryGetProperty("pull_request_review_id", out var review) && review.ValueKind == JsonValueKind.Number ? review.GetInt64() : null,
+        json.TryGetProperty("in_reply_to_id", out var reply) && reply.ValueKind == JsonValueKind.Number ? reply.GetInt64() : null,
+        AccountOrGhost(json, "user"),
+        Text(json, "path") ?? string.Empty,
+        json.TryGetProperty("line", out var line) && line.ValueKind == JsonValueKind.Number ? line.GetInt32()
+            : json.TryGetProperty("original_line", out var was) && was.ValueKind == JsonValueKind.Number ? was.GetInt32() : null,
+        Text(json, "body") ?? string.Empty,
+        Stamp(json, "created_at"));
 
     private static GitHubPullRequestReview Review(JsonElement json) => new(
         json.GetProperty("id").GetInt64(),

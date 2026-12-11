@@ -147,6 +147,26 @@ everything happening now.
   as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
+- **Every review finding is fixed, and a review is approve or request changes** (rc24). The
+  owner, 2026-12-11: "we are building a mostly autonomous development machine, that should develop
+  code correctly and without code duplication / unnecessary complexity, correct tests". The third
+  verdict, "remarks, none blocking", carried real bugs as often as nits - of 23 such reviews on
+  that day, 11 named a real defect - and the remarks went to the coding agent all the same. Now:
+  - the review prompt defines a finding (what is wrong now, and what is measurably better after the
+    fix: more correct however rare the case, simpler, better tested, true, in line with a written
+    rule, safe), has every finding fixed, and has no optional remark: what is not worth fixing is
+    not raised. `approve` only when a review found nothing; an approval that still names a finding,
+    or a `comment` of an older prompt, counts as `request_changes`. `ready-for-review` needs both
+    reviews to find nothing left on the head, the second opinion's included; the `review: remarks`
+    labels are gone;
+  - a review reads its earlier findings with the author's replies on their threads (it had its
+    earlier summary only), and judges a reply - accepts it, or says why it does not hold - instead
+    of repeating the finding; it raises everything it finds at once;
+  - a review of a head the author pushed past while it ran is not posted and costs no round: the new
+    head gets its own. 20 of 150 reviews on 2026-12-11 were such.
+  - `runner/e2e/review-verdicts.ts` holds the prompt to this with real models: a planted last-day
+    defect, a copied helper and a test that passes regardless are each found; a clean change is
+    approved; a rightly answered finding is not repeated, a wrongly answered one is.
 - **A comment reads at length** (rc19): on an issue's page a comment's box grows to three quarters
   of the window instead of stopping at 16rem, and drags taller, like the description. A comment
   can be a whole implementation plan (planning#235), and reviewing one through a slot was hard.

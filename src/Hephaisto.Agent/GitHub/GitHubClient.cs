@@ -309,6 +309,18 @@ public interface IGitHubClient
         Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReview>>(GitHubOutcome.Rejected, null, "this client does not read reviews"));
 
     /// <summary>
+    /// The review comments of one pull request with their replies (rc24), newest first, up to
+    /// <see cref="GitHubClient.MaxReviewCommentPages"/> pages: what a re-review reads of its earlier
+    /// findings and of how the author answered each on its thread.
+    /// </summary>
+    Task<GitHubResult<IReadOnlyList<GitHubPullRequestReviewComment>>> ListPullRequestReviewCommentsAsync(string repository, int number, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<IReadOnlyList<GitHubPullRequestReviewComment>>(GitHubOutcome.Rejected, null, "this client does not read review comments"));
+
+    /// <summary>The commit a pull request's head is at now (rc24): a review of another one is of an outdated head.</summary>
+    Task<GitHubResult<string>> GetPullRequestHeadAsync(string repository, int number, CancellationToken ct) =>
+        Task.FromResult(new GitHubResult<string>(GitHubOutcome.Rejected, null, "this client does not read a pull request's head"));
+
+    /// <summary>
     /// The pull request's own change, file by file, as GitHub diffs it (merge base to head): up to
     /// <see cref="GitHubClient.MaxPullRequestFilePages"/> pages of <see cref="GitHubClient.PageSize"/>.
     /// <c>Complete</c> is false when there were more.

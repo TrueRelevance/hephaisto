@@ -639,7 +639,7 @@ public class PullRequestReviewRunnerTests
 
         body.Should().StartWith("**Hephaisto review, second opinion by GPT-6.2 Astra** of");
         body.Should().Contain("Reviewed by GPT-6.2 Astra through Codex, in a session on the developer machine");
-        body.Should().EndWith(PullRequestReviewText.Marker(Head1, "comment", 1), "a runner or a Hephaisto from before reads the review's marker as it always did");
+        body.Should().EndWith(PullRequestReviewText.Marker(Head1, "request_changes", 1), "a runner or a Hephaisto from before reads the marker as it always did; a comment asks for changes since rc24");
         parsed.Model.Should().Be("gpt-6.2-astra");
         parsed.Second.Should().BeTrue();
         parsed.Summary.Should().NotContain("pr-review-by");
@@ -939,6 +939,82 @@ public class PullRequestReviewRunnerTests
         (line with { Typical = TimeSpan.FromMinutes(4) }).ClearsIn.Should().Be(TimeSpan.FromMinutes(8), "three reviews on two places: two rounds");
     }
 
+    // --- rc24: findings to fix, replies judged, no review of an outdated head ---------------------
+
+    [Fact]
+    public async Task A_review_of_a_head_the_author_pushed_past_is_not_posted_and_costs_no_round()
+    {
+        // 20 of 150 reviews on 2026-12-11 were of a head already replaced when they ended.
+        var (runner, gh, launcher) = Build();
+        gh.Open.Add(Pr(12, Head1));
+        await runner.PassAsync(Ct, listNow: true);
+
+        // The author pushes while the review runs.
+        gh.Open[0] = Pr(12, Head2);
+        await runner.PassAsync(Ct);
+
+        gh.Posted.Should().BeEmpty("the review is of a head the pull request is no longer at");
+        runner.Outdated.Should().Be(1);
+
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Requests.Should().HaveCount(2);
+        launcher.Requests[1].PullRequest.HeadSha.Should().Be(Head2);
+        launcher.Requests[1].PreviousReviews.Should().BeEmpty("nothing of the dropped review counts");
+
+        await runner.PassAsync(Ct);
+        gh.Posted.Should().ContainSingle().Which.Body.Should().Contain("round 1 of 5", "the dropped review cost no round");
+    }
+
+    [Fact]
+    public async Task The_next_review_reads_its_earlier_findings_with_the_authors_replies_on_their_threads()
+    {
+        // The agent is told to fix a finding or reply on its thread why not; until rc24 the next
+        // review got its earlier summary only, and could neither judge a reply nor see its findings.
+        var (runner, gh, launcher) = Build();
+        launcher.VerdictOf = _ => "request_changes";
+        gh.Open.Add(Pr(12, Head1));
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct);
+        var first = gh.Reviews[12].Single();
+
+        gh.ReviewComments[12] =
+        [
+            new(5002, null, 5001, new GitHubAccount("Flou21", 40125985), "src/A.cs", 3, "Not changed: the caller checks it at B.cs:9.", DateTimeOffset.UnixEpoch.AddMinutes(2)),
+            new(5001, first.Id, null, new GitHubAccount(Bot, 9), "src/A.cs", 3, "Null here.", DateTimeOffset.UnixEpoch.AddMinutes(1)),
+            new(4001, 77, null, new GitHubAccount("someone", 1), "src/C.cs", 1, "Another reviewer's.", DateTimeOffset.UnixEpoch),
+        ];
+        gh.Open[0] = Pr(12, Head2);
+        await runner.PassAsync(Ct, listNow: true);
+
+        var previous = launcher.Requests.Last().PreviousReviews.Single();
+        previous.Verdict.Should().Be("request_changes");
+        previous.Comments.Should().ContainSingle().Which.Should().Be(new PullRequestReviewComment(
+            "src/A.cs", 3, "Null here. | Replies on its thread: @Flou21: Not changed: the caller checks it at B.cs:9."));
+    }
+
+    [Fact]
+    public void A_finding_keeps_room_for_its_replies_and_only_its_own()
+    {
+        var review = new Hephaisto.Agent.Reviews.PostedReview(101, Head1, "comment", 1, "s", null, "u");
+        var me = new GitHubAccount(Bot, 9);
+        var author = new GitHubAccount("Flou21", 40125985);
+        var threads = new List<GitHubPullRequestReviewComment>
+        {
+            new(1, 101, null, me, "a.cs", 4, new string('x', 3000), DateTimeOffset.UnixEpoch),
+            new(2, null, 1, author, "a.cs", 4, "Because " + new string('y', 1000), DateTimeOffset.UnixEpoch.AddMinutes(1)),
+            new(3, 101, null, me, "b.cs", null, "On a line gone from the diff.", DateTimeOffset.UnixEpoch),
+            new(4, 101, null, me, "c.cs", 9, "No reply.", DateTimeOffset.UnixEpoch),
+        };
+
+        var findings = PullRequestReviewRunner.Findings(review, threads);
+
+        findings.Select(f => f.Path).Should().Equal("a.cs", "c.cs");
+        findings[0].Body.Length.Should().BeLessThanOrEqualTo(2000);
+        findings[0].Body.Should().StartWith(new string('x', 900) + " | Replies on its thread: @Flou21: Because ");
+        findings[1].Body.Should().Be("No reply.");
+        PullRequestReviewRunner.Findings(review, null).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Both_reviews_of_a_head_show_on_GitHub_as_one_label_of_each_group_and_a_commit_status_each()
     {
@@ -1154,7 +1230,10 @@ public class PullRequestReviewRunnerTests
 
             if (VerdictOf is { } verdictOf)
             {
-                answer = answer with { Verdict = verdictOf(modelOf[jobName]) };
+                var verdict = verdictOf(modelOf[jobName]);
+
+                // An approval names no finding (rc24): one that did would ask for changes.
+                answer = answer with { Verdict = verdict, Comments = verdict == "approve" ? [] : answer.Comments };
             }
 
             return Task.FromResult<string?>("progress\n" + CodeFixResultParser.Frame(JsonSerializer.Serialize(answer, CodeFixContract.Json)));
@@ -1296,6 +1375,18 @@ public class PullRequestReviewRunnerTests
 
         /// <summary>Every label write, as "+label #n" or "-label #n".</summary>
         public List<string> LabelWrites { get; } = [];
+
+        /// <summary>The review comments GitHub lists for a pull request (rc24): findings and the replies on their threads.</summary>
+        public Dictionary<int, List<GitHubPullRequestReviewComment>> ReviewComments { get; } = [];
+
+        public Task<GitHubResult<IReadOnlyList<GitHubPullRequestReviewComment>>> ListPullRequestReviewCommentsAsync(string repository, int number, CancellationToken ct) =>
+            Ok<IReadOnlyList<GitHubPullRequestReviewComment>>(ReviewComments.TryGetValue(number, out var c) ? [.. c] : []);
+
+        /// <summary>The head GitHub says a pull request is at now: the listed one.</summary>
+        public Task<GitHubResult<string>> GetPullRequestHeadAsync(string repository, int number, CancellationToken ct) =>
+            Open.FirstOrDefault(p => p.Number == number) is { } pr
+                ? Ok(pr.HeadSha)
+                : Task.FromResult(new GitHubResult<string>(GitHubOutcome.NotFound, null, "no such pull request"));
 
         /// <summary>Every commit status, as "context=state: description @sha7".</summary>
         public List<string> Statuses { get; } = [];
