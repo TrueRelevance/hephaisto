@@ -814,6 +814,37 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task A_new_pull_requests_review_takes_the_freed_place_on_the_developer_machine_before_any_second_opinion()
+    {
+        // CaitSegmentManager#113, 2026-12-11: second opinions on heads reviewed weeks before took
+        // every freed place, one after another, and the new pull request's review waited behind them.
+        var onRunner = new RunnerReviews(new TestClock());
+        var (runner, gh, _) = Build(o => o.MaxConcurrentJobs = 1, settings: new FixedReviewer("claude-fable-5-2", "gpt-6.2-astra"), onRunner: onRunner, runner: "macstudio");
+        gh.Open.Add(Pr(11, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        var first = onRunner.ForRunner.Should().ContainSingle().Subject;
+        first.Second.Should().BeFalse();
+
+        // While #11 holds the place: #12 has its review from before and wants only a second opinion,
+        // and #13 is new. The pass reaches #12 first.
+        gh.Open.Add(Pr(12, Head1));
+        gh.Reviews[12] = [Posted(1, Head1, "approve", 1)];
+        gh.Open.Add(Pr(13, Head2));
+        await runner.PassAsync(Ct, listNow: true);
+        onRunner.ForRunner.Should().ContainSingle("the one place is #11's");
+
+        onRunner.Take(first.AttemptId, "macstudio", TimeSpan.FromMinutes(30));
+        onRunner.Answer(new RunnerReviewAnswer(first.AttemptId, "macstudio", "reviewed", "approve", "Fine.", []));
+        await runner.PassAsync(Ct, listNow: true);
+
+        var next = onRunner.ForRunner.Should().ContainSingle().Subject;
+        next.Number.Should().Be(13, "the review that counts goes first; #11's and #12's second opinions wait");
+        next.Second.Should().BeFalse();
+        runner.Snapshot.Rows.Single(r => r.Number == 12).Note.Should().Contain("goes first");
+    }
+
+    [Fact]
     public async Task The_reviewer_is_set_by_an_approver_to_offered_models_only()
     {
         var settings = new FixedReviewer(null, null);

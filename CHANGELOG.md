@@ -171,6 +171,11 @@ everything happening now.
 - **An issue's comments, newest first** (rc8), with the box to write one above them.
 
 ### Fixed
+- **A new pull request's review no longer waits behind second opinions** (rc20): with the
+  developer machine full, a freed place went to whichever review the pass reached first - often a
+  second opinion on a head reviewed weeks before - so a new pull request (CaitSegmentManager#113)
+  waited while second opinion after second opinion ran. A reviewer's review that found the machine
+  full now goes first: no second opinion starts there until it has.
 - **Moving between today and planning shows the other view**
   ([#344](https://github.com/TrueRelevance/hephaisto/issues/344), rc16). `/` and `/planner` are
   one page; a tab clicked between them changed the address and left the view as it was.

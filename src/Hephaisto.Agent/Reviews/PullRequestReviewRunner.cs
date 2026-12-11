@@ -171,6 +171,16 @@ public sealed class PullRequestReviewRunner(
     /// </summary>
     private readonly ConcurrentDictionary<string, (string Head, bool Again)> asked = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The pull requests whose reviewer's review found the developer machine full, this pass and the
+    /// one before. While any waits, no second opinion takes a place there: the review that counts
+    /// goes first, and a second opinion - advice, often on a head reviewed long ago - waits behind it.
+    /// Read and written only in a pass, under <see cref="gate"/>.
+    /// </summary>
+    private HashSet<string> primariesWaiting = new(StringComparer.OrdinalIgnoreCase);
+
+    private HashSet<string> primariesWaitingBefore = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly SemaphoreSlim gate = new(1, 1);
     private string? botLogin;
 
@@ -403,6 +413,11 @@ public sealed class PullRequestReviewRunner(
         var problems = new List<string>();
         var now = clock.UtcNow;
         var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // What waited last pass still holds the second opinions back until it started: the pass
+        // can reach a second opinion before the pull request whose review waits.
+        primariesWaitingBefore = primariesWaiting;
+        primariesWaiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         async Task TakeOpenAsync(string repository, GitHubOpenPullRequest pr)
         {
@@ -778,8 +793,18 @@ public sealed class PullRequestReviewRunner(
             return await LaunchAsync(slot, InJob(job, why), ct).ConfigureAwait(false);
         }
 
+        if (second && PrimaryWaiting(key) is { } waiting)
+        {
+            return $"waiting: the review of {waiting} goes first on the developer machine";
+        }
+
         if (running.Values.Count(j => j.OnRunner) >= o.MaxConcurrentJobs)
         {
+            if (!second)
+            {
+                primariesWaiting.Add(key);
+            }
+
             return $"waiting for the developer machine ({o.MaxConcurrentJobs} reviews at a time)";
         }
 
@@ -791,6 +816,11 @@ public sealed class PullRequestReviewRunner(
 
         return $"started on the developer machine: {model.Name}";
     }
+
+    /// <summary>Another pull request whose reviewer's review waits for the developer machine and has not started, or null.</summary>
+    private string? PrimaryWaiting(string key) =>
+        primariesWaiting.Concat(primariesWaitingBefore)
+            .FirstOrDefault(k => !string.Equals(k, key, StringComparison.OrdinalIgnoreCase) && !running.ContainsKey(k));
 
     /// <summary>The same review by the coder's Claude in a Job, saying which model it stands in for and why.</summary>
     private static ReviewJob InJob(ReviewJob job, string why) =>
