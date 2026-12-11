@@ -147,6 +147,9 @@ everything happening now.
   as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
+- **A comment reads at length** (rc19): on an issue's page a comment's box grows to three quarters
+  of the window instead of stopping at 16rem, and drags taller, like the description. A comment
+  can be a whole implementation plan (planning#235), and reviewing one through a slot was hard.
 - **An issue's page offers *mark done* at every stage** (rc11, #335), not only once its stage
   says it can be done: a merged issue whose deployment is still being checked had no way to be
   closed there. It is the primary button only at *ready to close*.
