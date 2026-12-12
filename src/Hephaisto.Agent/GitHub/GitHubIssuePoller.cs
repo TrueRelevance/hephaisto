@@ -75,11 +75,10 @@ public sealed partial class GitHubIssuePoller(
 
         // Once, what this process will ask of GitHub - and never the token.
         logger.LogInformation(
-            "GitHub issues are ON: polling {Repositories} at {ApiBaseUrl} every {Interval}{Proxy}; {Approvers} approver(s).",
+            "GitHub issues are ON: polling {Repositories} at {ApiBaseUrl} every {Interval}; {Approvers} approver(s).",
             string.Join(", ", o.Repositories),
             SecretRedactor.Redact(o.ApiBaseUrl),
             o.PollInterval,
-            string.IsNullOrWhiteSpace(o.ProxyUrl) ? string.Empty : " through the egress proxy",
             o.ApproverIds().Count);
 
         while (!stoppingToken.IsCancellationRequested)

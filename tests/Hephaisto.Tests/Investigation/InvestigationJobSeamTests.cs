@@ -184,7 +184,7 @@ public sealed class InvestigationJobSeamTests
             .RunAsync(NewIncident(), CancellationToken.None);
 
         investigation.Calls.Should().Be(0, "the Job ran the model loop, not the in-process provider");
-        outcome.Investigation.Executor.Should().Be(InvestigationExecutors.Job);
+        outcome.Investigation.Executor.Should().Be(InvestigationExecutors.Runner);
         outcome.Investigation.ModelId.Should().Be("claude-test");
         outcome.Investigation.StepsUsed.Should().Be(3, "the Job's turns");
         outcome.Investigation.TerminationReason.Should().Be(TerminationReason.Concluded);
@@ -279,49 +279,11 @@ public sealed class InvestigationJobSeamTests
     }
 
     [Fact]
-    public async Task A_Job_that_gives_no_answer_falls_back_to_the_in_process_loop()
-    {
-        var investigation = new FakeChatClient(
-            (_, _) => FakeChatClient.CallsTool("c1", "get_pod_logs", new Dictionary<string, object?> { ["pod"] = "api" }),
-            (_, conversation) =>
-            {
-                var stepId = Regex.Match(FakeChatClient.Transcript(conversation), @"\[step ([0-9a-fA-F-]{36})\]").Groups[1].Value;
-                return FakeChatClient.CallsTool("c2", "conclude", new Dictionary<string, object?>
-                {
-                    ["summary"] = "in-process",
-                    ["confidence"] = 0.7,
-                    ["findings"] = JsonSerializer.SerializeToElement(new[]
-                    {
-                        new FindingDraft
-                        {
-                            Category = "dependency", Hypothesis = "mongo", Confidence = 0.7, Primary = true,
-                            Evidence = [new EvidenceDraft { StepId = stepId, Excerpt = LogLine }],
-                        },
-                    }),
-                });
-            },
-            (_, _) => FakeChatClient.Text("Concluded."));
-        var planning = new FakeChatClient((_, _) => FakeChatClient.Text(NoActionPlan()));
-        var job = new ScriptedJobLoop(
-            new JobLoopDecision(ExecutorChoice.Job, "job"),
-            _ => Task.FromResult(JobLoopOutcome.Fallback("the Job vanished")));
-
-        var outcome = await Runner(new FakeChatClientFactory(FreePricing, investigation, planning), job)
-            .RunAsync(NewIncident(), CancellationToken.None);
-
-        investigation.Calls.Should().BeGreaterThan(0, "the in-process loop took over");
-        outcome.Investigation.Executor.Should().Be(InvestigationExecutors.JobFallback);
-        outcome.Investigation.ModelId.Should().Be("fake-model");
-        outcome.Investigation.TerminationReason.Should().Be(TerminationReason.Concluded);
-        outcome.Investigation.Findings.Should().ContainSingle();
-    }
-
-    [Fact]
     public async Task A_decision_for_in_process_never_starts_the_Job()
     {
         var investigation = new FakeChatClient((_, _) => FakeChatClient.Text("nothing to see"));
         var job = new ScriptedJobLoop(
-            new JobLoopDecision(ExecutorChoice.Overflow, "every slot taken"),
+            JobLoopDecision.InProcess("the executor is in-process"),
             _ => throw new InvalidOperationException("must not run"));
 
         var outcome = await Runner(new FakeChatClientFactory(FreePricing, investigation), job)

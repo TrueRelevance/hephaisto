@@ -20,7 +20,7 @@
 
         @if (_run is { State: TriageState.Running } running)
         {
-            <span class="hp-state st-running" data-testid="planner-claude-running" data-where="@(running.OnRunner ? "runner" : "job")">
+            <span class="hp-state st-running" data-testid="planner-claude-running" data-where="runner">
                 <span class="glyph">~</span> Claude is reading it, since @Display.TimeOnly(running.StartedAt) (asked by @running.RequestedBy)@Where(running)
             </span>
         }
@@ -113,14 +113,10 @@
 
     private string Reference => $"{Repository}#{Number}";
 
-    /// <summary>Where the ask is: a session on the developer machine, or the coder Job.</summary>
-    private static string Where(TriageRun run) => run switch
-    {
-        { OnRunner: true, Runner: { } runner } => $", in a session on {runner}",
-        { OnRunner: true } => ", waiting for the developer machine to start a session",
-        { Limited: true } => ", in a Job without code or production: no developer machine took it",
-        _ => string.Empty,
-    };
+    /// <summary>Where the ask is: a session on the developer machine, or waiting for one.</summary>
+    private static string Where(TriageRun run) => run.Runner is { } runner
+        ? $", in a session on {runner}"
+        : ", waiting for the developer machine to start a session";
 
     private string Line => PlannerEndpoints.ExecuteLine(Repository, Number);
 

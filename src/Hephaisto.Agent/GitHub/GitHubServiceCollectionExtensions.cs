@@ -65,6 +65,7 @@ public static class GitHubServiceCollectionExtensions
 
         // Coding agents on a developer machine (v0.16.0), registered always: the runner's door
         // answers 404 and the page says "off" while they are off.
+        services.TryAddSingleton<Agents.RunnerTasks>();
         services.TryAddSingleton<Agents.AgentBoard>();
         services.TryAddSingleton<Agents.IRunnerPresence>(sp => sp.GetRequiredService<Agents.AgentBoard>());
 
@@ -114,8 +115,8 @@ public static class GitHubServiceCollectionExtensions
     }
 
     /// <summary>
-    /// The connection to GitHub: through <see cref="GitHubOptions.ProxyUrl"/> when one is set,
-    /// otherwise however the process reaches anything else.
+    /// The connection to GitHub: however the process reaches anything else (rc25: the coder's egress
+    /// proxy, the one a GitHub proxy pointed at, is gone).
     /// </summary>
     internal static SocketsHttpHandler PrimaryHandler(GitHubOptions options)
     {
@@ -124,12 +125,6 @@ public static class GitHubServiceCollectionExtensions
             // The factory rotates handlers; this bounds a connection held across a DNS change.
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         };
-
-        if (!string.IsNullOrWhiteSpace(options.ProxyUrl))
-        {
-            handler.Proxy = new WebProxy(new Uri(options.ProxyUrl.Trim()));
-            handler.UseProxy = true;
-        }
 
         return handler;
     }

@@ -46,9 +46,6 @@ public sealed partial class GitHubOptions
 
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>An HTTP proxy for every call to GitHub, or empty for a direct connection.</summary>
-    public string ProxyUrl { get; set; } = string.Empty;
-
     /// <summary>
     /// Who may answer a plan on the issue, by account NUMBER. Kept as the strings the operator
     /// typed so that a login where a number belongs is refused with a sentence rather than with
@@ -152,12 +149,6 @@ public sealed partial class GitHubOptions
         if (!Uri.TryCreate(ApiBaseUrl, UriKind.Absolute, out var api) || api.Scheme is not ("http" or "https"))
         {
             problems.Add($"GitHub:ApiBaseUrl '{ApiBaseUrl}' is not an absolute http(s) URL.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(ProxyUrl)
-            && (!Uri.TryCreate(ProxyUrl, UriKind.Absolute, out var proxy) || proxy.Scheme is not ("http" or "https")))
-        {
-            problems.Add($"GitHub:ProxyUrl '{ProxyUrl}' is not an absolute http(s) URL.");
         }
 
         if (PollInterval < MinimumPollInterval)
@@ -336,33 +327,15 @@ public sealed class GitHubPlannerStatusOptions
 /// working on it means. Bound from <c>GitHub:Planner:Triage:*</c>.
 /// </summary>
 /// <remarks>
-/// It runs as a coder Job - the coder's image, namespace, Secret, egress proxy, model and
-/// dev-context, all from <c>CodeFix:*</c> - and costs what one read-only Claude run costs. Nothing
-/// starts it but a click.
+/// A session on the developer machine answers it (v0.16.0-rc5; rc25: nothing else does), so it
+/// needs coding agents on (<see cref="GitHubAgentOptions"/>). Nothing starts it but a click.
 /// </remarks>
 public sealed class GitHubPlannerTriageOptions
 {
     public bool Enabled { get; set; }
 
-    public decimal MaxCostUsd { get; set; } = 2m;
-
-    public int MaxTurns { get; set; } = 40;
-
-    public TimeSpan Deadline { get; set; } = TimeSpan.FromMinutes(15);
-
-    /// <summary>At most this many triage Jobs at once; a click beyond it is refused and says so.</summary>
-    public int MaxConcurrentJobs { get; set; } = 2;
-
-    /// <summary>
-    /// With coding agents on (<see cref="GitHubAgentOptions"/>), a click asks the runner on the
-    /// developer machine (v0.16.0-rc5): a session there reads the issue with its comments, the
-    /// code and production's metrics and logs, and answers. The coder Job is then only the
-    /// fallback, for when no runner reported lately or none took the ask in time.
-    /// </summary>
-    public bool OnRunner { get; set; } = true;
-
-    /// <summary>How long an ask waits for a runner to start a session for it, before the coder Job takes it.</summary>
-    public TimeSpan PickUpWithin { get; set; } = TimeSpan.FromMinutes(3);
+    /// <summary>How long an ask waits for a runner to start a session for it; then it fails, and the button asks again.</summary>
+    public TimeSpan PickUpWithin { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>How long a runner's session has for its answer, once started.</summary>
     public TimeSpan RunnerDeadline { get; set; } = TimeSpan.FromMinutes(30);
@@ -376,29 +349,9 @@ public sealed class GitHubPlannerTriageOptions
 
         var problems = new List<string>();
 
-        if (MaxCostUsd <= 0)
+        if (PickUpWithin < TimeSpan.FromSeconds(30) || PickUpWithin > TimeSpan.FromHours(4))
         {
-            problems.Add("GitHub:Planner:Triage:MaxCostUsd must be more than 0.");
-        }
-
-        if (MaxTurns is < 1 or > 500)
-        {
-            problems.Add("GitHub:Planner:Triage:MaxTurns must be between 1 and 500.");
-        }
-
-        if (Deadline < TimeSpan.FromMinutes(2) || Deadline > TimeSpan.FromHours(2))
-        {
-            problems.Add("GitHub:Planner:Triage:Deadline must be between 2 minutes and 2 hours.");
-        }
-
-        if (MaxConcurrentJobs < 1)
-        {
-            problems.Add("GitHub:Planner:Triage:MaxConcurrentJobs must be at least 1.");
-        }
-
-        if (PickUpWithin < TimeSpan.FromSeconds(30) || PickUpWithin > TimeSpan.FromHours(1))
-        {
-            problems.Add("GitHub:Planner:Triage:PickUpWithin must be between 30 seconds and 1 hour.");
+            problems.Add("GitHub:Planner:Triage:PickUpWithin must be between 30 seconds and 4 hours.");
         }
 
         if (RunnerDeadline < TimeSpan.FromMinutes(2) || RunnerDeadline > TimeSpan.FromHours(4))
@@ -412,13 +365,13 @@ public sealed class GitHubPlannerTriageOptions
 
 /// <summary>
 /// The weekly review (#312): every open issue of the planner's organisation, on the board or not,
-/// sorted by a read-only coder Job of phase <c>review</c> into can be closed, a real bug, still to
+/// sorted by read-only sessions on the developer machine (runner tasks, rc25) into can be closed, a real bug, still to
 /// build - or unsure. Bound from <c>GitHub:Planner:Review:*</c>.
 /// </summary>
 /// <remarks>
 /// It proposes and writes nothing to GitHub: every close or field change is a person's click
-/// through <see cref="Planner.PlannerService"/>. Like triage it runs as coder Jobs and borrows
-/// the coder's image, namespace, Secret, egress proxy, model and dev-context from <c>CodeFix:*</c>.
+/// through <see cref="Planner.PlannerService"/>. It borrows the coder's model and dev-context from
+/// <c>CodeFix:*</c>, and needs coding agents on.
 /// </remarks>
 public sealed class GitHubPlannerReviewOptions
 {

@@ -136,6 +136,46 @@ public static class AgentEndpoints
             })
             .WithName("ReceiveRunnerReview");
 
+        // What coder Jobs did until rc25 - a code fix's plan and implementation, the weekly review's
+        // batches: the runner takes a task before it starts its session, once, and answers it with
+        // the contract result. 404 for a task that does not wait: it ended, or Hephaisto restarted.
+        runner.MapPost("/tasks/{attemptId:guid}/start", (Guid attemptId, HttpContext http, RunnerTasks tasks) =>
+            {
+                var (outcome, message) = tasks.Take(attemptId, RunnerName(http));
+
+                return outcome == RunnerTaskOutcome.Taken
+                    ? Results.Ok(new { message, answerBy = tasks.Find(attemptId)?.AnswerBy })
+                    : Results.NotFound(new { message });
+            })
+            .WithName("StartRunnerTask");
+
+        // Asked by the runner right before it pushes an implementation: a task Hephaisto closed
+        // while its session ran (the issue was taken back, the kill switch, a restart) is 404, and
+        // nothing is pushed. A coder Job was deleted instead; a session runs on.
+        runner.MapGet("/tasks/{attemptId:guid}", (Guid attemptId, RunnerTasks tasks) =>
+                tasks.Observe(attemptId).State == RunnerTaskState.Taken
+                    ? Results.Ok(new { state = "taken" })
+                    : Results.NotFound(new { message = "no task with that attempt is open: it was closed, or Hephaisto restarted" }))
+            .WithName("ReadRunnerTask");
+
+        runner.MapPost("/tasks/{attemptId:guid}", (Guid attemptId, RunnerTaskAnswer answer, RunnerTasks tasks) =>
+            {
+                if (answer is null || answer.AttemptId != attemptId)
+                {
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["attemptId"] = ["attemptId is the task's, as in the path."] });
+                }
+
+                var (outcome, message) = tasks.Answer(answer);
+
+                return outcome switch
+                {
+                    RunnerTaskOutcome.Taken => Results.Ok(new { message }),
+                    RunnerTaskOutcome.NotWaiting => Results.NotFound(new { message }),
+                    _ => Results.ValidationProblem(new Dictionary<string, string[]> { ["answer"] = [message] }),
+                };
+            })
+            .WithName("ReceiveRunnerTask");
+
         return runner;
     }
 

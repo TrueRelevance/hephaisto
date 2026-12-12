@@ -123,7 +123,7 @@ public sealed class RunnerInvestigationRun
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>In memory, on purpose</b> - like <see cref="InvestigationJobSessions"/>. A run holds its
+/// <b>In memory, on purpose</b>. A run holds its
 /// worker slot while it waits, exactly as it waits for a Job; an agent restart forgets it, the
 /// session's answer is refused (404), and <c>StrandedIncidentRequeue</c> re-runs the incident.
 /// </para>
@@ -216,7 +216,7 @@ public sealed class RunnerInvestigations(IClock clock)
 
         if (Withheld.Contains(name))
         {
-            return InvestigatorEndpoint.ToolResult(
+            return ToolResult(
                 $"REFUSED: {name} is not called here. Write your answer to the file the prompt names; the runner hands it to Hephaisto.", isError: true);
         }
 
@@ -225,7 +225,7 @@ public sealed class RunnerInvestigations(IClock clock)
             run.CountCall();
         }
 
-        return await InvestigatorEndpoint.CallToolAsync(run.Tools, name, parameters, ct).ConfigureAwait(false);
+        return await CallToolAsync(run.Tools, name, parameters, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -310,4 +310,62 @@ public sealed class RunnerInvestigations(IClock clock)
 
         return kept.Length == 0 ? "-" : kept;
     }
+
+    internal static async Task<JsonObject> CallToolAsync(
+        IReadOnlyDictionary<string, AIFunction> tools, string name, JsonObject? parameters, CancellationToken ct)
+    {
+        if (!tools.TryGetValue(name, out var tool))
+            return ToolResult($"REFUSED: there is no tool '{name}' in this investigation.", isError: true);
+
+        try
+        {
+            var result = await tool.InvokeAsync(Arguments(parameters?["arguments"] as JsonObject), ct).ConfigureAwait(false);
+
+            return ToolResult(result switch
+            {
+                null => "(no result)",
+                string s => s,
+                JsonElement { ValueKind: JsonValueKind.String } e => e.GetString() ?? string.Empty,
+                _ => JsonSerializer.Serialize(result),
+            }, isError: false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // SafeToolDecorator turns a failing tool into text itself; this is only a binding failure
+            // (a missing required argument, say), which the model can correct from the message.
+            return ToolResult($"ERROR: {name} could not be called: {ex.Message}", isError: true);
+        }
+    }
+
+    /// <summary>
+    /// Arguments as the in-process loop hands them over, with one improvement: a string is a
+    /// <see cref="string"/>, not a <see cref="JsonElement"/>, so <see cref="Llm.SafeToolDecorator"/>'s
+    /// range and time-bound refusals read it. Everything else stays a <see cref="JsonElement"/>, which
+    /// every binder here accepts.
+    /// </summary>
+    internal static AIFunctionArguments Arguments(JsonObject? arguments)
+    {
+        var bound = new AIFunctionArguments();
+
+        if (arguments is null)
+            return bound;
+
+        foreach (var (key, value) in arguments)
+        {
+            bound[key] = value switch
+            {
+                null => null,
+                JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+                _ => JsonSerializer.SerializeToElement(value),
+            };
+        }
+
+        return bound;
+    }
+
+    internal static JsonObject ToolResult(string text, bool isError) => new()
+    {
+        ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
+        ["isError"] = isError,
+    };
 }

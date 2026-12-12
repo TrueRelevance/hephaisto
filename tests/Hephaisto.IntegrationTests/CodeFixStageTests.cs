@@ -47,7 +47,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher();
+        var launcher = new RunnerStandIn();
 
         await using (var db = pg.CreateContext())
         {
@@ -75,7 +75,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher();
+        var launcher = new RunnerStandIn();
 
         await using (var db = pg.CreateContext())
         {
@@ -93,7 +93,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
             attempt.State.Should().Be(CodeFixState.Planning);
             attempt.RepositoryUrl.Should().Be(Repo);
             attempt.Branch.Should().MatchRegex("^hephaisto/codefix-[0-9a-f]{12}$");
-            attempt.PlanJobName.Should().Be(CodeFixJobSpec.JobName(attempt.Id, CodeFixPhase.Plan));
+            attempt.PlanJobName.Should().Be(RunnerStandIn.Name(attempt.Id, CodeFixPhase.Plan));
 
             launcher.Launched.Should().ContainSingle().Which.Phase.Should().Be(CodeFixPhase.Plan);
 
@@ -110,10 +110,10 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher();
+        var launcher = new RunnerStandIn();
         var attemptId = await StartAsync(incidentId, investigationId, launcher);
 
-        launcher.Log = "progress\n" + CodeFixResultParser.Frame(PlanJson(attemptId, cost: 1.25m));
+        launcher.Answer(PlanJson(attemptId, cost: 1.25m));
 
         await using (var db = pg.CreateContext())
         {
@@ -138,14 +138,14 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     }
 
     [Fact]
-    public async Task A_forged_result_naming_another_attempt_fails_the_attempt_and_is_charged_the_cap()
+    public async Task A_forged_result_naming_another_attempt_fails_the_attempt()
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher();
+        var launcher = new RunnerStandIn();
         var attemptId = await StartAsync(incidentId, investigationId, launcher);
 
-        launcher.Log = CodeFixResultParser.Frame(PlanJson(Guid.CreateVersion7(), cost: 0.01m));
+        launcher.Answer(PlanJson(Guid.CreateVersion7(), cost: 0.01m));
 
         await using (var db = pg.CreateContext())
         {
@@ -159,7 +159,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
             attempt.State.Should().Be(CodeFixState.Failed);
             attempt.FailureReason.Should().Contain("contract violation").And.Contain("names attempt");
 
-            (await db.LlmUsage.AsNoTracking().SumAsync(u => u.CostUsd, Ct)).Should().Be(5m, "an unreadable runner is charged its phase cap");
+            (await db.LlmUsage.AsNoTracking().SumAsync(u => u.CostUsd, Ct)).Should().Be(0m, "a session on the developer machine spends no API money (rc25)");
             (await db.AuditEvents.AsNoTracking().AnyAsync(e => e.Type == "codefix.failed", Ct)).Should().BeTrue();
         }
     }
@@ -225,7 +225,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
             var attempt = await db.CodeFixAttempts.AsNoTracking().SingleAsync(a => a.Id == attemptId, Ct);
             attempt.State.Should().Be(CodeFixState.Implementing);
             attempt.ApprovedBy.Should().Be("flo");
-            attempt.ImplementJobName.Should().Be(CodeFixJobSpec.JobName(attemptId, CodeFixPhase.Implement));
+            attempt.ImplementJobName.Should().Be(RunnerStandIn.Name(attemptId, CodeFixPhase.Implement));
 
             launcher.Launched.Select(l => l.Phase).Should().Equal(CodeFixPhase.Plan, CodeFixPhase.Implement);
             (await db.AuditEvents.AsNoTracking().Where(e => e.Type == "codefix.approved").Select(e => e.Actor).SingleAsync(Ct)).Should().Be("flo");
@@ -285,7 +285,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher { Phase = CodeFixJobPhase.Running };
+        var launcher = new RunnerStandIn();
         var attemptId = await StartAsync(incidentId, investigationId, launcher);
 
         await using (var db = pg.CreateContext())
@@ -297,20 +297,20 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
         await using (var db = pg.CreateContext())
         {
             (await db.CodeFixAttempts.AsNoTracking().SingleAsync(a => a.Id == attemptId, Ct)).State.Should().Be(CodeFixState.Cancelled);
-            launcher.Deleted.Should().ContainSingle();
+            launcher.Closed.Should().ContainSingle();
         }
     }
 
     // ------------------------------------------------------------------------------------------
 
-    private async Task<(Guid IncidentId, Guid AttemptId, RecordingLauncher Launcher)> PlanReadyAsync()
+    private async Task<(Guid IncidentId, Guid AttemptId, RunnerStandIn Launcher)> PlanReadyAsync()
     {
         await pg.ResetAsync();
         var (incidentId, investigationId) = await SeedEscalatedIncidentAsync();
-        var launcher = new RecordingLauncher();
+        var launcher = new RunnerStandIn();
         var attemptId = await StartAsync(incidentId, investigationId, launcher);
 
-        launcher.Log = CodeFixResultParser.Frame(PlanJson(attemptId, cost: 1m));
+        launcher.Answer(PlanJson(attemptId, cost: 1m));
 
         await using var db = pg.CreateContext();
         var attempt = await db.CodeFixAttempts.SingleAsync(a => a.Id == attemptId, Ct);
@@ -320,7 +320,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
         return (incidentId, attemptId, launcher);
     }
 
-    private async Task<Guid> StartAsync(Guid incidentId, Guid investigationId, RecordingLauncher launcher)
+    private async Task<Guid> StartAsync(Guid incidentId, Guid investigationId, RunnerStandIn launcher)
     {
         await using var db = pg.CreateContext();
         var (incident, investigation) = await LoadAsync(db, incidentId, investigationId);
@@ -407,12 +407,11 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
         return (incident.Id, investigation.Id);
     }
 
-    private static CodeFixCoordinator Coordinator(HephaistoDbContext db, ICodeFixJobLauncher launcher, ICodeFixSwitch codeFixSwitch, bool allowUnauthenticated = true)
+    private static CodeFixCoordinator Coordinator(HephaistoDbContext db, RunnerStandIn launcher, ICodeFixSwitch codeFixSwitch, bool allowUnauthenticated = true)
     {
         var clock = new FixedClock(Now);
         var options = new OptionsStub<CodeFixOptions>(new CodeFixOptions
         {
-            Image = "hephaisto/coder:test",
             Repositories = [new RepositoryBinding { Workload = Workload, Url = Repo, DefaultBranch = "main" }],
             AllowedRepositoryHosts = ["github.com"],
             EligibleCategories = ["application"],
@@ -430,7 +429,7 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
             db,
             new AuditRepository(db, clock),
             codeFixSwitch,
-            launcher,
+            launcher.Tasks,
             new NullWorkloadImageReader(),
             new CodeFixRequestBuilder(options),
             new CodeFixStateMachine(clock),
@@ -463,36 +462,6 @@ public sealed class CodeFixStageTests(PostgresFixture pg)
     private sealed class StubSwitch(CodeFixModeResolution resolution) : ICodeFixSwitch
     {
         public Task<CodeFixModeResolution> ResolveAsync(CancellationToken ct) => Task.FromResult(resolution);
-    }
-
-    private sealed class RecordingLauncher : ICodeFixJobLauncher
-    {
-        public List<(Guid AttemptId, CodeFixPhase Phase, string Json)> Launched { get; } = [];
-
-        public List<string> Deleted { get; } = [];
-
-        public string? Log { get; set; }
-
-        public CodeFixJobPhase Phase { get; set; } = CodeFixJobPhase.Succeeded;
-
-        public bool IsAvailable => true;
-
-        public Task<string> LaunchAsync(CodeFixAttempt attempt, CodeFixPhase phase, string requestJson, CancellationToken ct)
-        {
-            Launched.Add((attempt.Id, phase, requestJson));
-            return Task.FromResult(CodeFixJobSpec.JobName(attempt.Id, phase));
-        }
-
-        public Task<CodeFixJobObservation> ObserveAsync(string jobName, CancellationToken ct) =>
-            Task.FromResult(new CodeFixJobObservation(Phase, null));
-
-        public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct) => Task.FromResult(Log);
-
-        public Task DeleteAsync(string jobName, CancellationToken ct)
-        {
-            Deleted.Add(jobName);
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class NullNotifier : IIncidentNotifier

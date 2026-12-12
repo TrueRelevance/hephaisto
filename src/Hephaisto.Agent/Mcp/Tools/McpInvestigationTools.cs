@@ -90,7 +90,7 @@ public sealed class McpInvestigationTools(McpIncidentReader reader, IClock clock
         McpAnswer.Of(await reader.AlertNoteAsync(alertName, McpQuery.Limit(limit, 20, 100), cursor, cancellationToken).ConfigureAwait(false));
 
     [McpServerTool(Name = "list_code_fixes", Title = "Code fixes", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("List code fixes across incidents and GitHub issues, newest first: the attempts of the coder to plan and implement a fix in a repository, filtered by state (planning, plan ready, implementing, pull request opened, failed, denied), repository, workload, incident and time range. Returns state, repository, branch, summary, the incident or the issue it is for, pull request URL and cost. Paged. Answers which pull requests (PR) were opened and which plans wait for a person.")]
+    [Description("List code fixes across incidents and GitHub issues, newest first: the attempts to plan and implement a fix in a repository, each phase a session on the developer machine, filtered by state (planning, plan ready, implementing, pull request opened, failed, denied), repository, workload, incident and time range. Returns state, repository, branch, summary, the incident or the issue it is for, pull request URL and cost. Paged. Answers which pull requests (PR) were opened and which plans wait for a person.")]
     public async Task<string> ListCodeFixesAsync(
         [Description("Eligible, Planning, PlanReady, Implementing, PrOpened, Failed, Denied, Expired or Cancelled; several separated by commas.")] string? state = null,
         [Description("Part of the repository URL.")] string? repository = null,

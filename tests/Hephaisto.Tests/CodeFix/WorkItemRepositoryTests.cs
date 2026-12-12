@@ -113,34 +113,6 @@ public sealed class WorkItemRepositoryTests
         o.PathFor(string.Empty, "https://github.com/octo/shop").Should().BeEmpty();
     }
 
-    // --- the Job ----------------------------------------------------------------------------
-
-    [Fact]
-    public void TheJobOfAWorkItemsAttempt_IsLabelledWithTheWorkItem_AndNoIncident()
-    {
-        var attempt = new CodeFixAttempt { WorkItemId = Guid.CreateVersion7(), RepositoryUrl = InCluster };
-        attempt.Branch = CodeFixJobSpec.BranchName(attempt.Id);
-
-        var job = CodeFixJobSpec.Job(attempt, CodeFixPhase.Plan, new CodeFixOptions { Image = "hephaisto/coder:test" });
-        var labels = job.Spec.Template.Metadata.Labels;
-
-        labels[CodeFixJobSpec.AttemptLabel].Should().Be(attempt.Id.ToString());
-        labels[CodeFixJobSpec.PhaseLabel].Should().Be("plan");
-        labels[CodeFixJobSpec.WorkItemLabel].Should().Be(attempt.WorkItemId.ToString());
-        labels.Should().NotContainKey(CodeFixJobSpec.IncidentLabel, "an empty label value would select every Job that has none");
-        job.Metadata.Labels.Should().Equal(labels);
-        job.Metadata.Name.Should().Be(CodeFixJobSpec.JobName(attempt.Id, CodeFixPhase.Plan));
-    }
-
-    [Fact]
-    public void TheJobOfAnIncidentsAttempt_IsLabelledAsItAlwaysWas()
-    {
-        var attempt = new CodeFixAttempt { IncidentId = Guid.CreateVersion7(), Workload = "a/Deployment/b", RepositoryUrl = InCluster };
-
-        CodeFixJobSpec.Job(attempt, CodeFixPhase.Implement, new CodeFixOptions { Image = "hephaisto/coder:test" }).Metadata.Labels.Keys
-            .Should().Equal("app.kubernetes.io/name", "app.kubernetes.io/managed-by", CodeFixJobSpec.AttemptLabel, CodeFixJobSpec.IncidentLabel, CodeFixJobSpec.PhaseLabel);
-    }
-
     // --- the lifecycle ----------------------------------------------------------------------
 
     [Fact]

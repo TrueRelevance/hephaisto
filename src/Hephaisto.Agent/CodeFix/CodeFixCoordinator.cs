@@ -138,7 +138,8 @@ public sealed record CodeFixSubject
 }
 
 /// <summary>
-/// Joins the code-fix stage to the database, the kill switch and the Job launcher. Everything that
+/// Joins the code-fix stage to the database, the kill switch and the runner on the developer machine
+/// (rc25: a plan and an implementation are runner tasks, no longer coder Jobs). Everything that
 /// changes a <see cref="CodeFixAttempt"/> goes through here.
 /// </summary>
 /// <remarks>
@@ -157,7 +158,7 @@ public sealed class CodeFixCoordinator(
     HephaistoDbContext db,
     IAuditRepository audit,
     ICodeFixSwitch codeFixSwitch,
-    ICodeFixJobLauncher launcher,
+    Agents.RunnerTasks tasks,
     IWorkloadImageReader images,
     CodeFixRequestBuilder requests,
     CodeFixStateMachine machine,
@@ -261,8 +262,7 @@ public sealed class CodeFixCoordinator(
             EscalationReason = incident.EscalationReason,
             Kind = incident.Kind,
             SelfSignal = incident.EscalationReason == EscalationReason.SelfSignal
-                || ingest.CurrentValue.SelfNamespaces.Contains(ns)
-                || string.Equals(ns, o.Namespace, StringComparison.Ordinal),
+                || ingest.CurrentValue.SelfNamespaces.Contains(ns),
             Termination = investigation?.TerminationReason,
             WorkloadKey = workload,
             PrimaryCategory = primary?.Category,
@@ -343,7 +343,7 @@ public sealed class CodeFixCoordinator(
             TraceId = System.Diagnostics.Activity.Current?.TraceId.ToString(),
         };
 
-        attempt.Branch = CodeFixJobSpec.BranchName(attempt.Id);
+        attempt.Branch = BranchName(attempt.Id);
         db.CodeFixAttempts.Add(attempt);
 
         try
@@ -531,7 +531,7 @@ public sealed class CodeFixCoordinator(
             CommandCommentId = existing is null ? null : Newest(existing.CommandCommentId, existing.PlanCommentId),
         };
 
-        attempt.Branch = CodeFixJobSpec.BranchName(attempt.Id);
+        attempt.Branch = BranchName(attempt.Id);
 
         // The request is decided here, with the row, and not when the Job is created: a
         // process that dies between the two relaunches the SAME request two minutes later
@@ -625,7 +625,7 @@ public sealed class CodeFixCoordinator(
             if (phase == CodeFixPhase.Plan)
                 attempt.RequestJson = json;
 
-            var job = await launcher.LaunchAsync(attempt, phase, json, ct).ConfigureAwait(false);
+            var job = OpenTask(attempt, phase, subject, json);
 
             if (phase == CodeFixPhase.Plan)
                 machine.BeginPlanning(attempt, job);
@@ -634,13 +634,13 @@ public sealed class CodeFixCoordinator(
 
             metrics.JobStarted();
             audit.Enlist(Audit(subject, attempt.InvestigationId, attempt.Id, AuditLaunched, IncidentStateMachine.SystemActor,
-                $"{phase} job {job} started for {attempt.RepositoryUrl}", new { job, phase = phase.ToString(), image }));
+                $"{phase} handed to the developer machine for {attempt.RepositoryUrl}", new { task = job, phase = phase.ToString(), image }));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Could not start the {Phase} job for code fix {AttemptId}.", phase, attempt.Id);
+            logger.LogWarning(ex, "Could not hand the {Phase} of code fix {AttemptId} to the developer machine.", phase, attempt.Id);
 
-            FailInternal(attempt, subject, $"the {phase.ToString().ToLowerInvariant()} job could not be started: {ex.Message}");
+            FailInternal(attempt, subject, $"the {phase.ToString().ToLowerInvariant()} could not be handed to the developer machine: {ex.Message}");
         }
 
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -1008,71 +1008,79 @@ public sealed class CodeFixCoordinator(
 
     private static long? Newest(long? a, long? b) => a is null ? b : b is null ? a : Math.Max(a.Value, b.Value);
 
-    /// <summary>One watcher pass over one running attempt: deadline, completion, result.</summary>
+    /// <summary>The runner task's name, as the attempt records it where it recorded a Job's.</summary>
+    public static string TaskName(CodeFixPhase phase, Guid attemptId) => $"runner-{phase.ToString().ToLowerInvariant()}-{attemptId:N}";
+
+    /// <summary>
+    /// Hands a phase to the runner on the developer machine: the request a coder Job got, the model
+    /// and the phase's deadline, which counts from the moment a runner takes it. Until then it waits.
+    /// </summary>
+    private string OpenTask(CodeFixAttempt attempt, CodeFixPhase phase, CodeFixSubject subject, string requestJson)
+    {
+        var o = options.CurrentValue;
+        var repository = CodeFixResultParser.RepositoryPath(attempt.RepositoryUrl)?.Trim('/') ?? attempt.RepositoryUrl;
+        var about = subject.WorkItem is { } item ? $"{item.Repository}#{item.Number}" : $"{repository} incident {subject.IncidentId:N}"[..Math.Min(80, repository.Length + 42)];
+        var kind = phase == CodeFixPhase.Plan ? Agents.RunnerTaskKinds.Plan : Agents.RunnerTaskKinds.Implement;
+        using var request = JsonDocument.Parse(requestJson);
+
+        tasks.Open(attempt.Id, kind, Agents.RunnerTaskTitles.Title(kind, about, attempt.Id), repository, o.Model, request.RootElement.Clone(),
+            phase == CodeFixPhase.Plan ? o.PlanDeadline : o.ImplementDeadline);
+
+        return TaskName(phase, attempt.Id);
+    }
+
+    /// <summary>One watcher pass over one running attempt: its runner task, waiting, taken, answered or gone.</summary>
     public async Task CollectAsync(CodeFixAttempt attempt, CancellationToken ct)
     {
         var phase = attempt.State == CodeFixState.Implementing ? CodeFixPhase.Implement : CodeFixPhase.Plan;
         var job = phase == CodeFixPhase.Plan ? attempt.PlanJobName : attempt.ImplementJobName;
-        var started = (phase == CodeFixPhase.Plan ? attempt.PlanStartedAt : attempt.ImplementStartedAt) ?? attempt.CreatedAt;
-        var o = options.CurrentValue;
         var subject = await RequireSubjectAsync(attempt, ct).ConfigureAwait(false);
 
         if (job is null)
         {
-            // An approval is durable BEFORE its Job exists (DecideCoreAsync: "a Job can never
-            // exist without the record of the human who let it"), so for the moment between the
-            // two an attempt is Implementing and names no Job. That moment is not a failure: a
-            // pass that fell into it used to end the attempt as failed while its Job was being
-            // created - and the Job then ran to its pull request for an attempt that said it
-            // had not worked. Only an attempt that has stayed without a Job for longer than a
-            // launch takes was left by a process that died in between.
+            // An approval is durable BEFORE its task is opened (DecideCoreAsync), so for the moment
+            // between the two an attempt is Implementing and names no task. That moment is not a
+            // failure; only an attempt that stayed so for longer was left by a process that died in between.
             if (phase == CodeFixPhase.Implement && clock.UtcNow - (attempt.DecidedAt ?? attempt.CreatedAt) <= LaunchGrace)
                 return;
 
-            Finish(attempt, subject, phase, "failed", $"the {phase} phase has no job recorded");
+            Finish(attempt, subject, phase, "failed", $"the {phase} phase has no task recorded");
             await SaveAndPublishAsync(attempt, ct).ConfigureAwait(false);
             return;
         }
 
-        var observed = await launcher.ObserveAsync(job, ct).ConfigureAwait(false);
-        var deadline = (phase == CodeFixPhase.Plan ? o.PlanDeadline : o.ImplementDeadline) + TimeSpan.FromMinutes(2);
+        var observed = tasks.Observe(attempt.Id);
 
-        if (observed.Phase is CodeFixJobPhase.Pending or CodeFixJobPhase.Running)
+        if (observed.State is Agents.RunnerTaskState.Waiting or Agents.RunnerTaskState.Taken)
+            return;
+
+        tasks.Close(attempt.Id);
+
+        if (observed.State is Agents.RunnerTaskState.Missing or Agents.RunnerTaskState.Failed)
         {
-            if (clock.UtcNow - started <= deadline)
-                return;
-
-            await launcher.DeleteAsync(job, ct).ConfigureAwait(false);
-            Charge(attempt, phase, PhaseCap(o, phase));
-            Finish(attempt, subject, phase, "deadline", $"the {phase} job ran past its deadline and was deleted");
+            Finish(attempt, subject, phase, "failed", $"the {phase.ToString().ToLowerInvariant()} on the developer machine ended without a result: {observed.Error}");
             await SaveAndPublishAsync(attempt, ct).ConfigureAwait(false);
             return;
         }
 
         using var span = HephaistoMetrics.ActivitySource.StartActivity(HephaistoTelemetry.Spans.CodeFixCollect);
         span?.SetTag("codefix.phase", phase.ToString());
-        span?.SetTag("codefix.job_phase", observed.Phase.ToString());
-
-        var log = observed.Phase == CodeFixJobPhase.Missing
-            ? null
-            : await launcher.ReadResultLogAsync(job, ct).ConfigureAwait(false);
 
         if (phase == CodeFixPhase.Plan)
-            ApplyPlan(attempt, subject, CodeFixResultParser.ParsePlan(log, attempt.Id), observed);
+            ApplyPlan(attempt, subject, CodeFixResultParser.ParsePlan(observed.Result, attempt.Id), observed.Runner);
         else
-            await ApplyImplementAsync(attempt, subject, CodeFixResultParser.ParseImplement(log, attempt.Id), log, observed, ct).ConfigureAwait(false);
+            await ApplyImplementAsync(attempt, subject, CodeFixResultParser.ParseImplement(observed.Result, attempt.Id), observed, ct).ConfigureAwait(false);
 
         await SaveAndPublishAsync(attempt, ct).ConfigureAwait(false);
     }
 
-    private void ApplyPlan(CodeFixAttempt attempt, CodeFixSubject subject, CodeFixParse<CodeFixPlanResult> parse, CodeFixJobObservation observed)
+    private void ApplyPlan(CodeFixAttempt attempt, CodeFixSubject subject, CodeFixParse<CodeFixPlanResult> parse, string? runner)
     {
         var o = options.CurrentValue;
 
         if (!parse.Ok)
         {
-            Charge(attempt, CodeFixPhase.Plan, o.MaxCostUsdPerPlan);
-            ContractViolation(attempt, subject, CodeFixPhase.Plan, parse.Violation!, observed);
+            ContractViolation(attempt, subject, CodeFixPhase.Plan, parse.Violation!, runner);
             return;
         }
 
@@ -1116,14 +1124,13 @@ public sealed class CodeFixCoordinator(
     }
 
     private async Task ApplyImplementAsync(
-        CodeFixAttempt attempt, CodeFixSubject subject, CodeFixParse<CodeFixImplementResult> parse, string? log, CodeFixJobObservation observed, CancellationToken ct)
+        CodeFixAttempt attempt, CodeFixSubject subject, CodeFixParse<CodeFixImplementResult> parse, Agents.RunnerTaskObservation observed, CancellationToken ct)
     {
         var o = options.CurrentValue;
 
         if (!parse.Ok)
         {
-            Charge(attempt, CodeFixPhase.Implement, o.MaxCostUsdPerImplement);
-            ContractViolation(attempt, subject, CodeFixPhase.Implement, parse.Violation!, observed);
+            ContractViolation(attempt, subject, CodeFixPhase.Implement, parse.Violation!, observed.Runner);
             return;
         }
 
@@ -1138,7 +1145,7 @@ public sealed class CodeFixCoordinator(
 
         if (violation is not null)
         {
-            ContractViolation(attempt, subject, CodeFixPhase.Implement, violation, observed);
+            ContractViolation(attempt, subject, CodeFixPhase.Implement, violation, observed.Runner);
             return;
         }
 
@@ -1151,10 +1158,9 @@ public sealed class CodeFixCoordinator(
 
         machine.PrOpened(attempt, result.PrUrl!, result.PrNumber);
 
-        // What the publish role sent GitHub as the description, from a block of its own in the
-        // log it printed the result in. Kept only for a pull request that was believed - the
-        // checks above - and never a reason to disbelieve one: an older runner prints none.
-        attempt.PrBody = CodeFixResultParser.ParsePrBody(log);
+        // The description the session gave the pull request, as the runner read it back from
+        // GitHub. Kept only for a pull request that was believed - the checks above.
+        attempt.PrBody = observed.PrBody is { } body ? Trim(body, CodeFixResultParser.MaxPrBodyChars) : null;
 
         metrics.JobEnded();
         metrics.PhaseFinished(CodeFixPhase.Implement, result.Outcome,
@@ -1171,15 +1177,16 @@ public sealed class CodeFixCoordinator(
             await annotator.CodeFixPrOpenedAsync(incident, attempt, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Cancels an open attempt, deleting its Job if one runs. The kill switch's path.</summary>
+    /// <summary>Cancels an open attempt, closing its runner task if one runs. The kill switch's path.</summary>
     public async Task CancelAsync(CodeFixAttempt attempt, string reason, CancellationToken ct)
     {
         var wasRunning = attempt.State.IsRunning();
         var wasWaiting = attempt.State == CodeFixState.PlanReady;
         var job = attempt.State == CodeFixState.Implementing ? attempt.ImplementJobName : attempt.PlanJobName;
 
-        if (wasRunning && job is not null)
-            await launcher.DeleteAsync(job, ct).ConfigureAwait(false);
+        // A session that already took it runs on; its answer is refused. It changes nothing a person did not approve.
+        if (wasRunning)
+            tasks.Close(attempt.Id);
 
         var subject = await RequireSubjectAsync(attempt, ct).ConfigureAwait(false);
 
@@ -1258,13 +1265,11 @@ public sealed class CodeFixCoordinator(
             .OrderByDescending(i => i.StartedAt)
             .FirstOrDefaultAsync(ct);
 
-    private void ContractViolation(CodeFixAttempt attempt, CodeFixSubject subject, CodeFixPhase phase, string violation, CodeFixJobObservation observed)
+    private void ContractViolation(CodeFixAttempt attempt, CodeFixSubject subject, CodeFixPhase phase, string violation, string? runner)
     {
-        logger.LogWarning("Code fix {AttemptId} {Phase}: {Violation} (job {JobPhase} {Detail})",
-            attempt.Id, phase, violation, observed.Phase, observed.Detail);
+        logger.LogWarning("Code fix {AttemptId} {Phase}: {Violation} (runner {Runner})", attempt.Id, phase, violation, runner);
 
-        Finish(attempt, subject, phase, "contract_violation",
-            $"contract violation: {violation}" + (observed.Detail is { Length: > 0 } d ? $" (job: {d})" : string.Empty));
+        Finish(attempt, subject, phase, "contract_violation", $"contract violation: {violation}" + (runner is { Length: > 0 } r ? $" (from {r})" : string.Empty));
     }
 
     private void Finish(CodeFixAttempt attempt, CodeFixSubject subject, CodeFixPhase phase, string outcome, string reason)
@@ -1302,8 +1307,8 @@ public sealed class CodeFixCoordinator(
     }
 
     /// <summary>
-    /// Coder spend enters the same ledger as every investigation's, so the global budget sees it. A
-    /// runner that died without reporting is charged its phase cap: the money may well have been spent.
+    /// What a phase reported it spent enters the same ledger as every investigation's, so the global
+    /// budget sees it. A session on the developer machine runs on its subscription and reports none.
     /// </summary>
     private void Charge(CodeFixAttempt attempt, CodeFixPhase phase, decimal costUsd)
     {
@@ -1321,8 +1326,11 @@ public sealed class CodeFixCoordinator(
         });
     }
 
-    private static decimal PhaseCap(CodeFixOptions o, CodeFixPhase phase) =>
-        phase == CodeFixPhase.Plan ? o.MaxCostUsdPerPlan : o.MaxCostUsdPerImplement;
+    /// <summary>
+    /// <c>hephaisto/codefix-&lt;id12&gt;</c>: the one branch the session may push. The last twelve hex
+    /// digits: a version-7 guid's first twelve are its millisecond timestamp, the tail is random.
+    /// </summary>
+    public static string BranchName(Guid attemptId) => $"hephaisto/codefix-{attemptId.ToString("N")[^12..]}";
 
     private async Task SaveAndPublishAsync(CodeFixAttempt attempt, CancellationToken ct)
     {

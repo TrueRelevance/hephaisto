@@ -6,16 +6,15 @@ using Hephaisto.Agent.WorkItems;
 namespace Hephaisto.Agent.Planner;
 
 /// <summary>
-/// How an analysis came about, beyond the model's answer (v0.16.0-rc5): what the person asked, the
-/// developer machine whose session answered, or that only the limited coder Job could.
+/// How an analysis came about, beyond the model's answer (v0.16.0-rc5): what the person asked, and
+/// the developer machine whose session answered.
 /// </summary>
 /// <param name="Request">What the person asked Claude to look at, from the box beside the button.</param>
-/// <param name="Runner">The runner whose session answered; null when the coder Job did.</param>
-/// <param name="Limited">The coder Job answered although a runner could have: no code, no production.</param>
-/// <param name="Plan">The implementation plan a runner's session wrote (rc6), markdown; a Job writes none.</param>
-public sealed record TriageNote(string? Request, string? Runner, bool Limited, string? Plan = null)
+/// <param name="Runner">The runner whose session answered.</param>
+/// <param name="Plan">The implementation plan the session wrote (rc6), markdown.</param>
+public sealed record TriageNote(string? Request, string? Runner, string? Plan = null)
 {
-    public static readonly TriageNote None = new(null, null, false);
+    public static readonly TriageNote None = new(null, null);
 }
 
 /// <summary>
@@ -52,11 +51,6 @@ public static class TriageComment
             text.Append("**Asked.** ").Append(IssueComments.Neutralise(note.Request, 1000)).Append("\n\n");
         }
 
-        if (note.Limited)
-        {
-            text.Append("*Limited analysis: no code or production access. No developer machine took the ask in time, so a Job with the shared notes only answered it.*\n\n");
-        }
-
         text.Append("**Summary.** ").Append(IssueComments.NeutraliseBlock(result.Summary, 500)).Append("\n\n");
 
         if (!string.IsNullOrWhiteSpace(result.Analysis))
@@ -68,10 +62,6 @@ public static class TriageComment
         if (!string.IsNullOrWhiteSpace(note.Plan))
         {
             text.Append("#### Implementation plan\n\n").Append(IssueComments.NeutraliseBlock(note.Plan, MaxPlan)).Append("\n\n");
-        }
-        else if (note.Limited)
-        {
-            text.Append("#### Implementation plan\n\n*None: a limited analysis cannot see the code. Ask again when the developer machine is up.*\n\n");
         }
 
         if (result.Steps.Count > 0)

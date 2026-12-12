@@ -164,8 +164,9 @@ public sealed class InvestigationRunner(
 
         try
         {
-            // v0.12.0 F5: the model loop may run in a Job. Everything around it - the tools, the
-            // recorder, the conclusion holder, grounding and phase 2 - is this file's either way.
+            // v0.12.0 F5: the model loop may run elsewhere - since rc25 only on the developer machine.
+            // Everything around it - the tools, the recorder, the conclusion holder, grounding and
+            // phase 2 - is this file's either way.
             var decision = jobLoop is null
                 ? null
                 : await jobLoop.DecideAsync(incident, ct).ConfigureAwait(false);
@@ -174,7 +175,7 @@ public sealed class InvestigationRunner(
 
             if (decision is { UseJob: true })
             {
-                activity?.SetTag("investigation.executor", decision.OnRunner ? InvestigationExecutors.Runner : InvestigationExecutors.Job);
+                activity?.SetTag("investigation.executor", InvestigationExecutors.Runner);
 
                 var tools = await BuildToolsAsync(
                     llm, new InvestigationBudget(jobLoop!.BudgetFor(llm.Investigation, decision), clock),
@@ -196,14 +197,14 @@ public sealed class InvestigationRunner(
             else if (decision is not null && decision.Choice != Core.Investigations.ExecutorChoice.InProcessByMode)
             {
                 logger.LogInformation(
-                    "Investigating incident {IncidentId} in-process rather than in a Job: {Why}",
+                    "Investigating incident {IncidentId} in-process rather than on the developer machine: {Why}",
                     incident.Id, decision.Explanation);
             }
 
-            if (job is { FellBack: false })
+            if (job is not null)
             {
-                // A Job, or a session on the developer machine (v0.17.0): the same tools, the same grounding.
-                investigation.Executor = job.Executor ?? InvestigationExecutors.Job;
+                // A session on the developer machine (v0.17.0): the same tools, the same grounding.
+                investigation.Executor = job.Executor;
                 investigation.ModelId = job.ModelId ?? investigation.ModelId;
                 termination = job.Termination;
                 error = job.Error;
@@ -211,16 +212,6 @@ public sealed class InvestigationRunner(
             }
             else
             {
-                if (job is { FellBack: true })
-                {
-                    // A fresh budget: the Job's time must not be charged to the loop that replaces it.
-                    investigation.Executor = InvestigationExecutors.JobFallback;
-                    budget = new InvestigationBudget(llm.Investigation, clock);
-                    logger.LogWarning(
-                        "The investigator Job for incident {IncidentId} gave no answer ({Reason}); investigating in-process",
-                        incident.Id, job.FallbackReason);
-                }
-
                 termination = await InvestigateAsync(
                     incident, opts, llm, recorder, budget, conclusion, rollout, note, ct).ConfigureAwait(false);
             }
@@ -266,8 +257,8 @@ public sealed class InvestigationRunner(
 
         // ---- grounding, between the phases ----
 
-        // A Job's conclude grounded its findings already, and its plan cites their ids: keep those.
-        var remote = jobResult is { FellBack: false };
+        // The session's conclude grounded its findings already, and its plan cites their ids: keep those.
+        var remote = jobResult is not null;
         var claimed = remote && jobPlanning.Claimed is { } jobClaimed
             ? jobClaimed
             : conclusion.Value is { } request
@@ -279,7 +270,7 @@ public sealed class InvestigationRunner(
 
         investigation.Findings = [.. grounding.Findings];
 
-        if (jobResult is { FellBack: false, CodeRefs.Count: > 0 } withRefs && conclusion.Value is { } concluded)
+        if (jobResult is { CodeRefs.Count: > 0 } withRefs && conclusion.Value is { } concluded)
         {
             AttachCodeRefs(investigation.Findings, concluded, withRefs);
         }
@@ -936,11 +927,11 @@ public sealed class InvestigationRunner(
         using var activity = LlmInstrumentation.Source.StartActivity(HephaistoTelemetry.Spans.Plan, ActivityKind.Internal);
 
         activity?.SetTag("investigation.id", investigation.Id);
-        activity?.SetTag("investigation.executor", InvestigationExecutors.Job);
+        activity?.SetTag("investigation.executor", InvestigationExecutors.Runner);
 
         if (draft is null)
         {
-            logger.LogInformation("The investigator Job proposed no plan for investigation {Id}", investigation.Id);
+            logger.LogInformation("The session on the developer machine proposed no plan for investigation {Id}", investigation.Id);
             return (null, null, []);
         }
 

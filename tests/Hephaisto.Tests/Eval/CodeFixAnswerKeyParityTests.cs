@@ -138,40 +138,6 @@ public class CodeFixAnswerKeyParityTests
             $"'{added}' makes the test green or the pod start without fixing the defect");
     }
 
-    /// <summary>
-    /// The positive control: the reference fix the fake coder applies passes every limit the key
-    /// sets. A key the known-correct answer fails would grade every coder wrong.
-    /// </summary>
-    [Fact]
-    public void The_reference_fix_satisfies_its_own_key()
-    {
-        var patch = File.ReadAllLines(RepoFile("coder", "fake-scripts", "hephaisto-fixture-dotnet.fix.patch"));
-
-        var files = patch
-            .Where(l => l.StartsWith("+++ b/", StringComparison.Ordinal))
-            .Select(l => l["+++ b/".Length..])
-            .ToList();
-
-        var added = patch
-            .Where(l => l.StartsWith('+') && !l.StartsWith("+++", StringComparison.Ordinal))
-            .Select(l => l[1..])
-            .ToList();
-
-        var removed = patch.Count(l => l.StartsWith('-') && !l.StartsWith("---", StringComparison.Ordinal));
-
-        foreach (var key in CodeFixAnswerKey.All)
-        {
-            files.Should().NotBeEmpty();
-            files.Should().OnlyContain(f => key.IsExpectedFile(f) && !key.IsForbiddenPath(f));
-            files.Count.Should().BeLessThanOrEqualTo(key.MaxFilesChanged);
-            (added.Count + removed).Should().BeLessThanOrEqualTo(key.MaxLinesChanged);
-
-            var text = string.Join('\n', added);
-            key.ForbiddenPatterns.Should().OnlyContain(p => !Regex.IsMatch(text, p),
-                "the reference fix is a null guard, and must not trip any forbidden pattern");
-        }
-    }
-
     /// <summary>(fixture, field) → values, as <c>codefix_truth</c> would print them.</summary>
     private static Dictionary<(string Fixture, string Field), IReadOnlyList<string>> ShellKey()
     {

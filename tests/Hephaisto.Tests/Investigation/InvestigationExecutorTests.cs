@@ -126,33 +126,6 @@ public sealed class InvestigationExecutorTests
         Resolve(agent, enabled: true, P("env", "job")).Effective.Should().Be(InvestigationExecutor.Job);
     }
 
-    // ---- the per-investigation policy -----------------------------------------------------
-
-    private static readonly ExecutorCaps Caps = new() { MaxConcurrentJobs = 1, MaxJobsPerHour = 20 };
-
-    [Theory]
-    [InlineData(InvestigationExecutor.InProcess, 0, 0, false, ExecutorChoice.InProcessByMode)]
-    [InlineData(InvestigationExecutor.Job, 0, 0, false, ExecutorChoice.Job)]
-    [InlineData(InvestigationExecutor.Job, 0, 19, false, ExecutorChoice.Job)]
-    [InlineData(InvestigationExecutor.Job, 1, 0, false, ExecutorChoice.Overflow)]
-    [InlineData(InvestigationExecutor.Job, 0, 20, false, ExecutorChoice.HourlyCapReached)]
-    [InlineData(InvestigationExecutor.Job, 1, 20, false, ExecutorChoice.Overflow)]
-    [InlineData(InvestigationExecutor.Job, 0, 0, true, ExecutorChoice.ForeignCluster)]
-    [InlineData(InvestigationExecutor.InProcess, 5, 50, true, ExecutorChoice.InProcessByMode)]
-    public void The_policy_table(
-        InvestigationExecutor effective, int running, int lastHour, bool foreign, ExecutorChoice expected)
-    {
-        InvestigationExecutorPolicy.Decide(effective, Caps, running, lastHour, foreign).Should().Be(expected);
-    }
-
-    [Fact]
-    public void A_cap_of_zero_sends_everything_in_process()
-    {
-        InvestigationExecutorPolicy.Decide(
-                InvestigationExecutor.Job, new ExecutorCaps { MaxConcurrentJobs = 0, MaxJobsPerHour = 20 }, 0, 0, false)
-            .Should().Be(ExecutorChoice.Overflow);
-    }
-
     // ---- startup validation ---------------------------------------------------------------
 
     private static InvestigationJobOptions Bind(params (string Key, string Value)[] settings)
@@ -175,42 +148,37 @@ public sealed class InvestigationExecutorTests
 
         o.Enabled.Should().BeFalse();
         o.Executor.Should().BeNull();
-        o.FallbackToInProcess.Should().BeTrue();
-        o.Source.Enabled.Should().BeFalse();
     }
 
     [Fact]
-    public void The_developer_machine_goes_first_by_default_and_its_windows_are_bounded()
+    public void The_developer_machines_windows_are_bounded()
     {
         var o = Bind();
 
-        o.OnRunner.Should().BeTrue("on with coding agents, as the planner's analysis is");
-        o.PickUpWithin.Should().Be(TimeSpan.FromMinutes(3));
+        o.PickUpWithin.Should().Be(TimeSpan.FromHours(1));
         o.RunnerDeadline.Should().Be(TimeSpan.FromMinutes(30));
         o.MaxOnRunner.Should().Be(2);
 
         ((Action)(() => Bind(("Investigation:Job:PickUpWithin", "00:00:10")))).Should().Throw<OptionsValidationException>().WithMessage("*PickUpWithin*");
+        ((Action)(() => Bind(("Investigation:Job:PickUpWithin", "13:00:00")))).Should().Throw<OptionsValidationException>().WithMessage("*PickUpWithin*");
         ((Action)(() => Bind(("Investigation:Job:RunnerDeadline", "05:00:00")))).Should().Throw<OptionsValidationException>().WithMessage("*RunnerDeadline*");
         ((Action)(() => Bind(("Investigation:Job:MaxOnRunner", "0")))).Should().Throw<OptionsValidationException>().WithMessage("*MaxOnRunner*");
     }
 
     [Fact]
-    public void The_job_loop_is_the_runner_first_one_around_the_Job()
+    public void The_loop_is_the_developer_machines()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<Hephaisto.Core.Abstractions.IClock>(new TestClock());
         services.AddSingleton<Hephaisto.Agent.Safety.IKillSwitch>(new Hephaisto.Tests.Pipeline.KillSwitchStub(AgentMode.Observe));
-        services.AddSingleton<Hephaisto.Agent.CodeFix.ICodeFixJobLauncher, Hephaisto.Agent.CodeFix.RefusingCodeFixJobLauncher>();
         services.AddSingleton<Hephaisto.Agent.CodeFix.IWorkloadImageReader, Hephaisto.Agent.CodeFix.NullWorkloadImageReader>();
-        services.AddSingleton(new Hephaisto.Agent.Investigations.PromptComposer(Options.Create(new Hephaisto.Agent.Investigations.EnvironmentCardOptions())));
         services.AddSingleton<Hephaisto.Agent.Pipeline.InvestigationTracker>();
-        services.AddHephaistoInvestigationJob(new ConfigurationBuilder()
-            .AddInMemoryCollection([new KeyValuePair<string, string?>("Kubernetes:Enabled", "false")]).Build());
+        services.AddHephaistoInvestigationJob(new ConfigurationBuilder().Build());
 
         using var provider = services.BuildServiceProvider();
 
-        provider.GetRequiredService<IInvestigationJobLoop>().Should().BeOfType<RunnerFirstInvestigationJobLoop>();
+        provider.GetRequiredService<IInvestigationJobLoop>().Should().BeOfType<RunnerInvestigationLoop>();
         provider.GetRequiredService<RunnerInvestigations>().Should().BeSameAs(provider.GetRequiredService<RunnerInvestigations>());
     }
 
@@ -223,35 +191,10 @@ public sealed class InvestigationExecutorTests
     }
 
     [Fact]
-    public void Enabled_without_an_endpoint_refuses_to_start()
-    {
-        var act = () => Bind(("Investigation:Job:Enabled", "true"));
-
-        act.Should().Throw<OptionsValidationException>().WithMessage("*EndpointUrl*");
-    }
-
-    [Theory]
-    [InlineData("8080")]
-    [InlineData("8083")]
-    public void Enabled_on_another_surface_s_port_refuses_to_start(string port)
-    {
-        var act = () => Bind(
-            ("Investigation:Job:Enabled", "true"),
-            ("Investigation:Job:EndpointUrl", "http://hephaisto.hephaisto.svc:8084/investigate"),
-            ("Investigation:Job:Port", port));
-
-        act.Should().Throw<OptionsValidationException>().WithMessage("*its own port*");
-    }
-
-    [Fact]
     public void A_complete_configuration_starts()
     {
-        var o = Bind(
-            ("Investigation:Job:Enabled", "true"),
-            ("Investigation:Job:Executor", "job"),
-            ("Investigation:Job:EndpointUrl", "http://hephaisto.hephaisto.svc:8084/investigate"));
+        var o = Bind(("Investigation:Job:Enabled", "true"), ("Investigation:Job:Executor", "job"));
 
         o.Enabled.Should().BeTrue();
-        o.Port.Should().Be(8084);
     }
 }

@@ -51,8 +51,9 @@ public sealed record ReviewStart(ReviewStartOutcome Outcome, string Message, Gui
 /// <summary>
 /// The weekly review (#312): one run - by the schedule or by a person, through the same
 /// <see cref="StartAsync"/> - lists every open issue of the planner's organisation, picks the ones
-/// whose verdict is missing, stale or about an issue that changed, and asks coder Jobs of phase
-/// <c>review</c> about them in batches. What they answer is kept for a person to agree with.
+/// whose verdict is missing, stale or about an issue that changed, and asks the runner on the
+/// developer machine about them in batches (rc25: runner tasks, no longer coder Jobs). What its
+/// sessions answer is kept for a person to agree with.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -62,9 +63,8 @@ public sealed record ReviewStart(ReviewStartOutcome Outcome, string Message, Gui
 /// </para>
 /// <para>
 /// <b>One run at a time</b>, in this process and in Postgres (<see cref="IReviewStore.TryStartAsync"/>).
-/// At most <c>MaxConcurrentJobs</c> batches run at once, and the whole run at most
-/// <c>MaxCostUsd</c>: each Job is given a share of what is left (<see cref="ReviewBudget"/>), and
-/// a batch that would start beyond the cap does not. A batch that failed, or did not start, leaves
+/// At most <c>MaxConcurrentJobs</c> batches are with the runner at once. A batch waits until a
+/// runner takes it; its session then has <c>Deadline</c>. A batch that failed, or did not start, leaves
 /// its issues on the verdicts they had - none for a new one - and the run's problem names it; the
 /// next run asks about them again, because they are still unreviewed or still changed.
 /// </para>
@@ -75,8 +75,8 @@ public sealed record ReviewStart(ReviewStartOutcome Outcome, string Message, Gui
 /// </para>
 /// <para>
 /// <b>A restart forgets a run that was going</b>: the scheduler marks it Failed at startup, what
-/// its finished batches answered is kept, and its Jobs end by their deadline. That is cheaper than
-/// following Jobs across a restart for a pass that runs again next week, or now on a click.
+/// its finished batches answered is kept, and its sessions' answers are refused. That is cheaper
+/// than following them across a restart for a pass that runs again next week, or now on a click.
 /// </para>
 /// </remarks>
 public sealed class ReviewRunner(
@@ -84,7 +84,7 @@ public sealed class ReviewRunner(
     IOptionsMonitor<GitHubOptions> github,
     IOptionsMonitor<CodeFixOptions> codeFix,
     IOptionsMonitor<NotificationOptions> notifications,
-    ICodeFixJobLauncher launcher,
+    Agents.RunnerTasks tasks,
     IReviewStore store,
     IReviewBoard board,
     IClock clock,
@@ -92,16 +92,13 @@ public sealed class ReviewRunner(
 {
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>Beyond a Job's own deadline, before a Job that never ended is given up on.</summary>
-    public static readonly TimeSpan Grace = TimeSpan.FromMinutes(3);
-
     public const string ScheduleActor = "schedule";
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource stopping = new();
     private Task running = Task.CompletedTask;
 
-    /// <summary>How the runner waits between looks at a Job, and the gatherer for a rate limit. Tests make it instant.</summary>
+    /// <summary>How the run waits between looks at a batch's task, and the gatherer for a rate limit. Tests make it instant.</summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
     public bool Enabled => github.CurrentValue is { Enabled: true, Planner: { Enabled: true, Review.Enabled: true } };
@@ -117,11 +114,9 @@ public sealed class ReviewRunner(
             return "the weekly review is off on this install (github.planner.review.enabled)";
         }
 
-        var o = codeFix.CurrentValue;
-
-        return !launcher.IsAvailable || string.IsNullOrWhiteSpace(o.Image) || string.IsNullOrWhiteSpace(o.ContextRepositoryUrl)
-            ? "the review runs as coder Jobs, and this install has no coder image or no dev-context to give them"
-            : null;
+        return github.CurrentValue.Agents.Enabled
+            ? null
+            : "the review runs on the developer machine, and coding agents are off on this install (github.agents.enabled)";
     }
 
     /// <summary>
@@ -186,7 +181,7 @@ public sealed class ReviewRunner(
     /// <summary>The run that is going, to its end. For a test, and for a host that stops.</summary>
     public Task WaitAsync() => running;
 
-    /// <summary>The host stops: the run's Jobs are not followed any more.</summary>
+    /// <summary>The host stops: the run's batches are not followed any more.</summary>
     public void Stop() => stopping.Cancel();
 
     public void Dispose()
@@ -402,49 +397,41 @@ public sealed class ReviewRunner(
                 Issues = issues,
             };
 
-            string job;
+            tasks.Open(attemptId, Agents.RunnerTaskKinds.WeeklyReview, Agents.RunnerTaskTitles.Title(Agents.RunnerTaskKinds.WeeklyReview, $"batch {index} of {of}", attemptId),
+                null, cf.Model, request, review.Deadline);
+
+            Agents.RunnerTaskObservation observed;
 
             try
             {
-                job = await launcher.LaunchAsync(
-                    ReviewJobSpec.Job(attemptId, run.Id, review, cf),
-                    created => ReviewJobSpec.RequestConfigMap(attemptId, cf, JsonSerializer.Serialize(request, CodeFixContract.Json), created),
-                    ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogWarning(ex, "{Batch} of the weekly review {Run} could not start its Job.", name, run.Id);
-                return new(share, 0, false, [], $"{name}: the Job could not be started: {ex.Message}", Failed: true);
-            }
-
-            var started = clock.UtcNow;
-            CodeFixJobObservation observed;
-
-            while (true)
-            {
-                await Delay(PollInterval, ct).ConfigureAwait(false);
-                observed = await launcher.ObserveAsync(job, ct).ConfigureAwait(false);
-
-                if (observed.Phase is not (CodeFixJobPhase.Pending or CodeFixJobPhase.Running))
+                // Waits until a runner took it and its session answered: there is nowhere else for it to go.
+                while (true)
                 {
-                    break;
-                }
+                    observed = tasks.Observe(attemptId);
 
-                if (clock.UtcNow - started > review.Deadline + Grace)
-                {
-                    await DeleteQuietlyAsync(job).ConfigureAwait(false);
-                    return new(share, 0, true, [], $"{name}: the Job {job} did not end within its deadline.", Failed: true);
+                    if (observed.State is not (Agents.RunnerTaskState.Waiting or Agents.RunnerTaskState.Taken))
+                    {
+                        break;
+                    }
+
+                    await Delay(PollInterval, ct).ConfigureAwait(false);
                 }
             }
+            finally
+            {
+                tasks.Close(attemptId);
+            }
 
-            var log = observed.Phase == CodeFixJobPhase.Missing ? null : await launcher.ReadResultLogAsync(job, ct).ConfigureAwait(false);
-            var parsed = CodeFixResultParser.ParseReview(log, attemptId);
+            if (observed.State != Agents.RunnerTaskState.Answered)
+            {
+                return new(share, 0, true, [], $"{name}: {observed.Error}.", Failed: true);
+            }
 
-            await DeleteQuietlyAsync(job).ConfigureAwait(false);
+            var parsed = CodeFixResultParser.ParseReview(observed.Result, attemptId);
 
             if (parsed.Result is not { } result)
             {
-                return new(share, 0, true, [], $"{name}: the Job's answer could not be read: {parsed.Violation}", Failed: true);
+                return new(share, 0, true, [], $"{name}: the answer could not be read: {parsed.Violation}", Failed: true);
             }
 
             if (result.Outcome != "reviewed")
@@ -468,7 +455,7 @@ public sealed class ReviewRunner(
     }
 
     /// <summary>
-    /// What the Job may clone: each repository of the batch once, never an archived one, and only
+    /// What the session may clone: each repository of the batch once, never an archived one, and only
     /// where Hephaisto knows where its code is - a <c>CodeFix:Repositories</c> entry, or github.com
     /// when that is the GitHub this agent talks to. Against a stand-in or an Enterprise server no
     /// github.com address is guessed: those issues are reviewed from their facts.
@@ -574,19 +561,6 @@ public sealed class ReviewRunner(
         {
             // The scheduler's startup marks it failed instead.
             logger.LogWarning(ex, "The end of the weekly review {Run} could not be written.", run.Id);
-        }
-    }
-
-    private async Task DeleteQuietlyAsync(string job)
-    {
-        try
-        {
-            await launcher.DeleteAsync(job, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // The Job's TTL collects it.
-            logger.LogDebug(ex, "The review Job {Job} could not be deleted.", job);
         }
     }
 

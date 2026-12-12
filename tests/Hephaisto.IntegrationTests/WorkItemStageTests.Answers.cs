@@ -637,7 +637,6 @@ public sealed partial class WorkItemStageTests
         await poller.PassAsync(Ct);
 
         (await AttemptAsync()).State.Should().Be(CodeFixState.Implementing);
-        world.Launcher.Phase = CodeFixJobPhase.Running;
 
         // Taken back while it implements - and somebody approves once more in the same moment.
         world.GitHub.Unassign(Repo, issue);
@@ -647,7 +646,9 @@ public sealed partial class WorkItemStageTests
         var attempt = await AttemptAsync();
         attempt.State.Should().Be(CodeFixState.Cancelled);
         attempt.PrUrl.Should().BeNull("nothing was pushed, and no pull request appears");
-        world.Launcher.Deleted.Should().Equal(CodeFixJobSpec.JobName(attemptId, CodeFixPhase.Implement));
+        world.Launcher.Closed.Should().Equal(
+            [RunnerStandIn.Name(attemptId, CodeFixPhase.Plan), RunnerStandIn.Name(attemptId, CodeFixPhase.Implement)],
+            "the plan's task closed when it was collected, the implementation's when the issue was taken back");
 
         var item = (await WorkItemsAsync()).Should().ContainSingle().Subject;
         item.State.Should().Be(WorkItemState.Cancelled);
@@ -656,13 +657,13 @@ public sealed partial class WorkItemStageTests
         world.GitHub.Comments.Should().ContainSingle(c => c.Body.Contains("**Hephaisto has let go of this issue:**") && c.Body.Contains("was stopped"));
 
         // The result of a Job that was deleted is not collected, whatever its log would say.
-        world.Launcher.Log = CodeFixResultParser.Frame(ImplementJson(attemptId, attempt.Branch, $"{CloneUrl}/pull/7"));
+        world.Launcher.Answer(ImplementJson(attemptId, attempt.Branch, $"{CloneUrl}/pull/7"));
         await poller.PassAsync(Ct);
         await poller.PassAsync(Ct);
 
         (await AttemptAsync()).State.Should().Be(CodeFixState.Cancelled);
         world.Launcher.Launched.Should().HaveCount(2);
-        world.Launcher.Deleted.Should().ContainSingle();
+        world.Launcher.Closed.Should().HaveCount(2, "nothing more was opened or closed");
         Answers(world).Should().BeEmpty("an approval of an issue that is no longer Hephaisto's is not answered either");
         (await CommandAuditAsync()).Should().ContainSingle("the one approval that counted");
     }
@@ -1026,6 +1027,6 @@ public sealed partial class WorkItemStageTests
 
         var left = await AttemptAsync();
         left.State.Should().Be(CodeFixState.Failed);
-        left.FailureReason.Should().Be("the Implement phase has no job recorded");
+        left.FailureReason.Should().Be("the Implement phase has no task recorded");
     }
 }

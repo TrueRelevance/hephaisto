@@ -98,9 +98,9 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             attempt.State.Should().Be(CodeFixState.Planning);
             attempt.RepositoryUrl.Should().Be(CloneUrl);
             attempt.DefaultBranch.Should().Be("trunk", "the CodeFix:Repositories entry that names the repository says so");
-            attempt.Branch.Should().Be(CodeFixJobSpec.BranchName(attempt.Id));
+            attempt.Branch.Should().Be(CodeFixCoordinator.BranchName(attempt.Id));
             attempt.RequestedBy.Should().Be("hephaisto/system");
-            attempt.PlanJobName.Should().Be(CodeFixJobSpec.JobName(attempt.Id, CodeFixPhase.Plan));
+            attempt.PlanJobName.Should().Be(RunnerStandIn.Name(attempt.Id, CodeFixPhase.Plan));
 
             var launched = world.Launcher.Launched.Should().ContainSingle().Subject;
             launched.AttemptId.Should().Be(attempt.Id);
@@ -653,7 +653,6 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
     {
         await pg.ResetAsync();
         var world = new World(pg);
-        world.Launcher.Phase = CodeFixJobPhase.Running;
         var issue = world.GitHub.Open(Repo, "t", Body);
         world.GitHub.Assign(Repo, issue);
 
@@ -679,7 +678,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             attempt.State.Should().Be(CodeFixState.Cancelled);
             attempt.FailureReason.Should().Be($"the issue was taken back: {reason}");
 
-            world.Launcher.Deleted.Should().Equal(CodeFixJobSpec.JobName(attempt.Id, CodeFixPhase.Plan));
+            world.Launcher.Closed.Should().Equal(RunnerStandIn.Name(attempt.Id, CodeFixPhase.Plan));
 
             var audit = await db.AuditEvents.AsNoTracking().SingleAsync(e => e.Type == CodeFixCoordinator.AuditCancelled, Ct);
             audit.IncidentId.Should().BeNull();
@@ -696,14 +695,13 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
         await poller.PassAsync(Ct);
         await poller.PassAsync(Ct);
 
-        world.Launcher.Deleted.Should().ContainSingle();
+        world.Launcher.Closed.Should().ContainSingle();
         world.GitHub.Writes.Should().HaveCount(writes);
 
         // Handed over again: a new work item, and a plan of its own.
         if (how == "unassign")
         {
             world.GitHub.Assign(Repo, issue);
-            world.Launcher.Phase = CodeFixJobPhase.Succeeded;
             await poller.PassAsync(Ct);
 
             await using var db = pg.CreateContext();
@@ -792,7 +790,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             attempt.State.Should().Be(CodeFixState.Implementing);
             attempt.ApprovedBy.Should().Be("flo");
             attempt.ApprovalSource.Should().Be(ApprovalSource.Oidc);
-            attempt.ImplementJobName.Should().Be(CodeFixJobSpec.JobName(attemptId, CodeFixPhase.Implement));
+            attempt.ImplementJobName.Should().Be(RunnerStandIn.Name(attemptId, CodeFixPhase.Implement));
 
             world.Launcher.Launched.Select(l => l.Phase).Should().Equal(CodeFixPhase.Plan, CodeFixPhase.Implement);
 
@@ -948,7 +946,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
         await using (var db = pg.CreateContext())
         {
             var stranded = new CodeFixAttempt { WorkItemId = workItemId, RepositoryUrl = CloneUrl, DefaultBranch = "trunk", CreatedAt = Now.AddMinutes(-5) };
-            stranded.Branch = CodeFixJobSpec.BranchName(stranded.Id);
+            stranded.Branch = CodeFixCoordinator.BranchName(stranded.Id);
             attemptId = stranded.Id;
             db.CodeFixAttempts.Add(stranded);
             await db.SaveChangesAsync(Ct);
@@ -988,14 +986,14 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
     }
 
     [Fact]
-    public async Task A_forged_result_for_a_work_item_fails_the_attempt_and_is_charged_the_cap()
+    public async Task A_forged_result_for_a_work_item_fails_the_attempt()
     {
         await pg.ResetAsync();
         var world = new World(pg);
         world.GitHub.Assign(Repo, world.GitHub.Open(Repo, "t", Body));
         await world.Poller().PassAsync(Ct);
 
-        world.Launcher.Log = CodeFixResultParser.Frame(PlanJson(Guid.CreateVersion7(), 0.01m, "planned", "forged"));
+        world.Launcher.Answer(PlanJson(Guid.CreateVersion7(), 0.01m, "planned", "forged"));
 
         await using (var db = pg.CreateContext())
         {
@@ -1008,7 +1006,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
 
         failed.State.Should().Be(CodeFixState.Failed);
         failed.FailureReason.Should().Contain("contract violation").And.Contain("names attempt");
-        (await read.LlmUsage.AsNoTracking().SingleAsync(Ct)).Should().Match<LlmUsageRecord>(u => u.CostUsd == 5m && u.IncidentId == null);
+        (await read.LlmUsage.AsNoTracking().AnyAsync(Ct)).Should().BeFalse("a session on the developer machine spends no API money (rc25)");
     }
 
     // --- the surfaces that knew only incidents -----------------------------------------------------
@@ -1242,11 +1240,11 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
     /// Everything a pass needs, composed the way the agent composes it: a poller whose scopes
     /// hold the real coordinator over the real database, with GitHub and the cluster recorded.
     /// </summary>
-    private sealed class World(PostgresFixture pg, FakeGitHub? github = null, RecordingLauncher? launcher = null)
+    private sealed class World(PostgresFixture pg, FakeGitHub? github = null, RunnerStandIn? launcher = null)
     {
         public FakeGitHub GitHub { get; } = github ?? new FakeGitHub();
 
-        public RecordingLauncher Launcher { get; } = launcher ?? new RecordingLauncher();
+        public RunnerStandIn Launcher { get; } = launcher ?? new RunnerStandIn();
 
         public GitHubHealth Health { get; } = new();
 
@@ -1263,7 +1261,6 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
 
         public CodeFixOptions Options { get; } = new()
         {
-            Image = "hephaisto/coder:test",
             Repositories =
             [
                 // The first entry that names octo/shop wins; the second is the same repository on another branch.
@@ -1288,7 +1285,6 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             {
                 options = new CodeFixOptions
                 {
-                    Image = Options.Image,
                     Repositories = Options.Repositories,
                     AllowedRepositoryHosts = Options.AllowedRepositoryHosts,
                     AllowUnauthenticatedApproval = false,
@@ -1308,7 +1304,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
                 db,
                 new AuditRepository(db, clock),
                 Switch,
-                Launcher,
+                Launcher.Tasks,
                 new NullWorkloadImageReader(),
                 new CodeFixRequestBuilder(monitor),
                 new CodeFixStateMachine(clock),
@@ -1363,7 +1359,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             await using var db = pg.CreateContext();
             var attempt = await db.CodeFixAttempts.SingleAsync(a => a.WorkItemId != null && a.State == CodeFixState.Planning, Ct);
 
-            Launcher.Log = CodeFixResultParser.Frame(PlanJson(attempt.Id, cost, outcome, summary, questions, notes));
+            Launcher.Answer(PlanJson(attempt.Id, cost, outcome, summary, questions, notes));
             await Coordinator(db).CollectAsync(attempt, Ct);
 
             return attempt.Id;
@@ -1375,8 +1371,7 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
             await using var db = pg.CreateContext();
             var attempt = await db.CodeFixAttempts.SingleAsync(a => a.Id == attemptId, Ct);
 
-            Launcher.Log = (prBody is null ? string.Empty : CodeFixResultParser.FramePrBody(prBody))
-                + CodeFixResultParser.Frame(ImplementJson(attemptId, attempt.Branch, prUrl, prNumber));
+            Launcher.Answer(ImplementJson(attemptId, attempt.Branch, prUrl, prNumber), prBody);
             await Coordinator(db).CollectAsync(attempt, Ct);
         }
 
@@ -1423,36 +1418,6 @@ public sealed partial class WorkItemStageTests(PostgresFixture pg)
         public ModeResolution External => ModeResolver.Resolve(Arm);
 
         public Task<ModeResolution> ResolveAsync(CancellationToken ct) => Task.FromResult(External);
-    }
-
-    private sealed class RecordingLauncher : ICodeFixJobLauncher
-    {
-        public List<(Guid AttemptId, CodeFixPhase Phase, string Json)> Launched { get; } = [];
-
-        public List<string> Deleted { get; } = [];
-
-        public string? Log { get; set; }
-
-        public CodeFixJobPhase Phase { get; set; } = CodeFixJobPhase.Succeeded;
-
-        public bool IsAvailable => true;
-
-        public Task<string> LaunchAsync(CodeFixAttempt attempt, CodeFixPhase phase, string requestJson, CancellationToken ct)
-        {
-            Launched.Add((attempt.Id, phase, requestJson));
-            return Task.FromResult(CodeFixJobSpec.JobName(attempt.Id, phase));
-        }
-
-        public Task<CodeFixJobObservation> ObserveAsync(string jobName, CancellationToken ct) =>
-            Task.FromResult(new CodeFixJobObservation(Phase, null));
-
-        public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct) => Task.FromResult(Log);
-
-        public Task DeleteAsync(string jobName, CancellationToken ct)
-        {
-            Deleted.Add(jobName);
-            return Task.CompletedTask;
-        }
     }
 
     /// <summary>A reaction on a comment: which of GitHub's eight, and whose.</summary>

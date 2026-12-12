@@ -366,5 +366,5 @@ public class DeploymentTrackerTests
 
     private static PullRequestReviewRunner Reviews(GitHubOptions options) =>
         new(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), new PlannerServiceTests.StaticOptions<GitHubOptions>(options),
-            new PlannerServiceTests.StaticOptions<CodeFixOptions>(new CodeFixOptions()), new RefusingCodeFixJobLauncher(), new TestClock(), NullLogger<PullRequestReviewRunner>.Instance);
+            new PlannerServiceTests.StaticOptions<CodeFixOptions>(new CodeFixOptions()), new TestClock(), NullLogger<PullRequestReviewRunner>.Instance);
 }

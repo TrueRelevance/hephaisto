@@ -145,6 +145,7 @@ public sealed class ReviewRulesTests
         var options = new PlannerServiceTests.StaticOptions<GitHubOptions>(new GitHubOptions
         {
             Enabled = true,
+            Agents = new GitHubAgentOptions { Enabled = true },
             Token = "t",
             Repositories = ["acme/api"],
             Planner = new GitHubPlannerOptions { Enabled = true, Owner = "acme", Number = 3, Review = new GitHubPlannerReviewOptions { Enabled = true } },
@@ -153,9 +154,9 @@ public sealed class ReviewRulesTests
         var runner = new ReviewRunner(
             new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             options,
-            new PlannerServiceTests.StaticOptions<Hephaisto.Agent.CodeFix.CodeFixOptions>(new Hephaisto.Agent.CodeFix.CodeFixOptions { Image = "i", ContextRepositoryUrl = "c" }),
+            new PlannerServiceTests.StaticOptions<Hephaisto.Agent.CodeFix.CodeFixOptions>(new Hephaisto.Agent.CodeFix.CodeFixOptions { ContextRepositoryUrl = "c" }),
             new PlannerServiceTests.StaticOptions<Hephaisto.Core.Notifications.NotificationOptions>(new Hephaisto.Core.Notifications.NotificationOptions()),
-            new ReviewLauncher(),
+            new ReviewLauncher().Tasks,
             store,
             new ReviewBoardStub(null),
             clock,

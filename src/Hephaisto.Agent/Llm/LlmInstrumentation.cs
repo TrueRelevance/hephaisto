@@ -40,9 +40,6 @@ internal static class LlmInstrumentation
     public static readonly Histogram<double> ToolDuration =
         Meter.CreateHistogram<double>(HephaistoTelemetry.Metrics.ToolDuration, "ms");
 
-    public static readonly Counter<long> InvestigationJobFallbacks =
-        Meter.CreateCounter<long>(HephaistoTelemetry.Metrics.InvestigationJobFallbacks);
-
     // An investigation's steps, duration, termination and grounding rejections are NOT here.
     // They were, beside the registrations in HephaistoMetrics under the same names (backlog
     // #15): a counter beside a histogram, milliseconds beside seconds, and two counters that

@@ -52,7 +52,7 @@ public enum RunnerReviewOutcome
 {
     Taken = 0,
 
-    /// <summary>No review with that attempt waits for a runner: it ended, went to a Job, or Hephaisto restarted.</summary>
+    /// <summary>No review with that attempt waits for a runner: it ended, or Hephaisto restarted.</summary>
     NotWaiting = 1,
     Invalid = 2,
 }
@@ -60,7 +60,7 @@ public enum RunnerReviewOutcome
 /// <summary>
 /// The reviews with the runner (#343), as far as this process knows. The pull request reviewer
 /// opens one, the runner takes it and answers it, and the reviewer - following its reviews every
-/// 15 seconds - posts the answer or gives the review to a Job.
+/// 15 seconds - posts the answer (rc25: there is no Job to give it to).
 /// </summary>
 /// <remarks>
 /// In memory, as <see cref="Investigations.Jobs.RunnerInvestigations"/> is: a restart forgets
@@ -86,10 +86,14 @@ public sealed class RunnerReviews(IClock clock)
     public IReadOnlyList<AgentReviewAsk> ForRunner =>
         [.. entries.Values.Where(e => e.Answer is null).Select(e => e.Ask).OrderBy(a => a.AskedAt)];
 
+    /// <summary>Raised when a review is opened for the runner; the tests' developer machine answers on it.</summary>
+    public event Action<AgentReviewAsk>? Opened;
+
     public void Open(AgentReviewAsk ask)
     {
         ArgumentNullException.ThrowIfNull(ask);
         entries[ask.AttemptId] = new Entry(ask);
+        Opened?.Invoke(ask);
     }
 
     public void Close(Guid attemptId) => entries.TryRemove(attemptId, out _);

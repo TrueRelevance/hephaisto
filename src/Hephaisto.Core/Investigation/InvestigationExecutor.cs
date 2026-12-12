@@ -11,8 +11,8 @@ namespace Hephaisto.Core.Investigations;
 /// <para>
 /// Either way Hephaisto owns the tools, records every step and grounds the conclusion; this axis
 /// only says which model reads the results. In-process is the v0.11 loop against
-/// <c>Llm:Provider</c>. Job runs the loop as Claude Code in a Job next to the coder, reaching the
-/// same tools through Hephaisto's investigator endpoint.
+/// <c>Llm:Provider</c>. Job - named for the in-cluster Job it was until rc25 - runs the loop as
+/// Claude Code in a session on the developer machine, reaching the same tools through the runner.
 /// </para>
 /// <para>
 /// <b>Declared in order of increasing reach, and the order is load-bearing:</b> the resolver takes
@@ -25,7 +25,7 @@ public enum InvestigationExecutor
     /// <summary>The model loop runs inside the agent. The default, and what silence means.</summary>
     InProcess = 0,
 
-    /// <summary>The model loop runs in a Job; Hephaisto serves it the tools.</summary>
+    /// <summary>The model loop runs on the developer machine (an in-cluster Job before rc25); Hephaisto serves it the tools.</summary>
     Job = 1,
 }
 
@@ -38,10 +38,10 @@ public static class InvestigationExecutors
     /// <summary>The v0.11 loop in the agent. Also what a null reads as: every row before v0.12.0.</summary>
     public const string InProcess = "InProcess";
 
-    /// <summary>A Job ran the model loop against Hephaisto's tools.</summary>
+    /// <summary>A coder Job ran the model loop against Hephaisto's tools (before rc25; old rows only).</summary>
     public const string Job = "Job";
 
-    /// <summary>A Job was started and gave no answer, and the agent investigated in-process instead.</summary>
+    /// <summary>A Job was started and gave no answer, and the agent investigated in-process instead (before rc25; old rows only).</summary>
     public const string JobFallback = "JobFallback";
 
     /// <summary>
@@ -213,65 +213,12 @@ public static class InvestigationExecutorResolver
         new() { Name = name, Status = ModeArmStatus.Unreadable, Detail = detail };
 }
 
-/// <summary>Why one investigation did or did not go to a Job.</summary>
+/// <summary>Why one investigation did or did not go to the developer machine.</summary>
 public enum ExecutorChoice
 {
-    /// <summary>A Job runs the model loop.</summary>
+    /// <summary>A session on the developer machine runs the model loop.</summary>
     Job = 0,
 
     /// <summary>The resolved executor is in-process.</summary>
     InProcessByMode = 1,
-
-    /// <summary>Every Job slot is taken; this one runs in-process now rather than waiting.</summary>
-    Overflow = 2,
-
-    /// <summary>The hourly Job cap is spent.</summary>
-    HourlyCapReached = 3,
-
-    /// <summary>An incident about another cluster: the Job's tools read only this one.</summary>
-    ForeignCluster = 4,
-}
-
-public sealed record ExecutorCaps
-{
-    public required int MaxConcurrentJobs { get; init; }
-
-    public required int MaxJobsPerHour { get; init; }
-}
-
-/// <summary>
-/// Decides, per investigation, whether it goes to a Job. One pure function, so the whole rule is
-/// one table in a test.
-/// </summary>
-/// <remarks>
-/// <b>Overflow runs in-process, it never queues.</b> A storm - production opened 217 readiness
-/// incidents in a few weeks - must not drain a subscription or wait behind it; the in-process loop
-/// is the path that already copes. Waiting for a slot would also hold one of the worker's two
-/// slots idle, starving the incidents behind it.
-/// </remarks>
-public static class InvestigationExecutorPolicy
-{
-    public static ExecutorChoice Decide(
-        InvestigationExecutor effective,
-        ExecutorCaps caps,
-        int runningJobs,
-        int jobsLastHour,
-        bool foreignCluster)
-    {
-        ArgumentNullException.ThrowIfNull(caps);
-
-        if (effective != InvestigationExecutor.Job)
-            return ExecutorChoice.InProcessByMode;
-
-        if (foreignCluster)
-            return ExecutorChoice.ForeignCluster;
-
-        if (runningJobs >= caps.MaxConcurrentJobs)
-            return ExecutorChoice.Overflow;
-
-        if (jobsLastHour >= caps.MaxJobsPerHour)
-            return ExecutorChoice.HourlyCapReached;
-
-        return ExecutorChoice.Job;
-    }
 }

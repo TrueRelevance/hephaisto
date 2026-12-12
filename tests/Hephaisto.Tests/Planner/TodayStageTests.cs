@@ -35,9 +35,8 @@ public sealed class TodayStageTests
         new("acme/api", "abc1234def", state, [new DeploymentStep("build", Now.AddMinutes(-50), "https://ci/run/1", null)], [Pull(BoardPullState.Merged)], ["acme/api#7"],
             null, rolledOut, startup, settled, problem);
 
-    private static TriageRun Analysis(TriageState state, bool onRunner = true, string? runner = "studio") =>
-        new("acme/api", 7, "https://github.com/acme/api/issues/7", Guid.NewGuid(), string.Empty, "florian", Now.AddMinutes(-3), state, null, null,
-            OnRunner: onRunner, Runner: runner);
+    private static TriageRun Analysis(TriageState state, string? runner = "studio") =>
+        new("acme/api", 7, "https://github.com/acme/api/issues/7", Guid.NewGuid(), "florian", Now.AddMinutes(-3), state, null, null, Runner: runner);
 
     private static TodayCard Of(
         BoardItem? item = null,
@@ -67,7 +66,7 @@ public sealed class TodayStageTests
         card.Detail.Should().Be("in a session on studio");
         card.Group.Should().Be("agents");
 
-        Of(triage: Analysis(TriageState.Running, onRunner: false) with { Limited = true }).Detail.Should().Contain("without code");
+        Of(triage: Analysis(TriageState.Running, runner: null)).Detail.Should().Be("waiting for the developer machine");
     }
 
     [Fact]

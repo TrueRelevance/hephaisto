@@ -209,8 +209,7 @@ public class AgentBoardTests
     {
         var (planner, _, clock, _, scopes, options) = PlannerServiceTests.Parts(true, [], triage: true, presence: new FixedPresence("macstudio"));
         await planner.ReadAsync(false, Ct);
-        var triage = new TriageRunner(scopes, new PlannerServiceTests.StaticOptions<GitHubOptions>(options), new PlannerServiceTests.StaticOptions<CodeFixOptions>(new CodeFixOptions()),
-            new PlannerServiceTests.TriageLauncher(), planner, clock, NullLogger<TriageRunner>.Instance);
+        var triage = new TriageRunner(scopes, new PlannerServiceTests.StaticOptions<GitHubOptions>(options), planner, clock, NullLogger<TriageRunner>.Instance);
         var board = new AgentBoard(new Monitor<GitHubOptions>(options), planner, Reviews(options), clock, null, triage);
 
         var start = await triage.StartAsync("acme/api", 431, "flo", Ct, request: "Why the lag?");
@@ -359,7 +358,7 @@ public class AgentBoardTests
 
     private static PullRequestReviewRunner Reviews(GitHubOptions options) =>
         new(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), new Monitor<GitHubOptions>(options),
-            new Monitor<CodeFixOptions>(new CodeFixOptions()), new RefusingCodeFixJobLauncher(), new TestClock(), NullLogger<PullRequestReviewRunner>.Instance);
+            new Monitor<CodeFixOptions>(new CodeFixOptions()), new TestClock(), NullLogger<PullRequestReviewRunner>.Instance);
 
     private sealed class Monitor<T>(T value) : IOptionsMonitor<T>
     {

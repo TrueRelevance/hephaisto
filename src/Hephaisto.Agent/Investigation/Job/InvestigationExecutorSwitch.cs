@@ -73,8 +73,7 @@ public sealed record InvestigationExecutorView(
     string Effective,
     string Explanation,
     bool Enabled,
-    int MaxConcurrentJobs,
-    int MaxJobsPerHour);
+    int MaxOnRunner);
 
 public static class InvestigationJobEndpoints
 {
@@ -98,8 +97,7 @@ public static class InvestigationJobEndpoints
                     resolution.Effective.ToString(),
                     resolution.Explain(),
                     o.Enabled,
-                    o.MaxConcurrentJobs,
-                    o.MaxJobsPerHour));
+                    o.MaxOnRunner));
             })
             .WithName("InvestigationExecutor");
 

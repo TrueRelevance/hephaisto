@@ -121,7 +121,7 @@ public sealed partial class WorkItemStageTests
         await using var db = pg.CreateContext();
         var attempt = (await db.CodeFixAttempts.Where(a => a.State == CodeFixState.Planning).ToListAsync(Ct)).Should().ContainSingle().Subject;
 
-        world.Launcher.Log = CodeFixResultParser.Frame(PlanJson(attempt.Id, 0.5m, outcome, summary, questions));
+        world.Launcher.Answer(PlanJson(attempt.Id, 0.5m, outcome, summary, questions));
         await world.Coordinator(db).CollectAsync(attempt, Ct);
 
         return attempt.Id;
@@ -493,7 +493,7 @@ public sealed partial class WorkItemStageTests
         // Postgres itself: a second open attempt for the work item is refused, an ended one is not in the way.
         await using var raw = pg.CreateContext();
         var third = new CodeFixAttempt { WorkItemId = workItemId, RepositoryUrl = CloneUrl, CreatedAt = Now };
-        third.Branch = CodeFixJobSpec.BranchName(third.Id);
+        third.Branch = CodeFixCoordinator.BranchName(third.Id);
         raw.CodeFixAttempts.Add(third);
 
         var act = () => raw.SaveChangesAsync(Ct);

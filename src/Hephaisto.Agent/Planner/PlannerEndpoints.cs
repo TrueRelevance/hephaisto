@@ -112,8 +112,8 @@ public sealed record TriageStartResponse(TriageStartOutcome Outcome, string Mess
 /// <param name="OnRunner">Asked of the runner on the developer machine (v0.16.0-rc5).</param>
 /// <param name="Runner">The runner whose session took it, once one did.</param>
 /// <param name="Limited">The coder Job answers it although the runner is the way: no code, no production.</param>
-public sealed record TriageRunView(string Repository, int Number, TriageState State, string RequestedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string? Message, string JobName,
-    bool OnRunner = false, string? Runner = null, bool Limited = false, string? Request = null);
+public sealed record TriageRunView(string Repository, int Number, TriageState State, string RequestedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string? Message,
+    string? Runner = null, string? Request = null);
 
 /// <summary>What <c>GET /api/planner/analysis</c> answers for one issue.</summary>
 /// <param name="Run">The newest time Claude was asked about it, as far as this process knows.</param>
@@ -263,7 +263,7 @@ public static class PlannerEndpoints
     }
 
     public static TriageRunView View(TriageRun run) =>
-        new(run.Repository, run.Number, run.State, run.RequestedBy, run.StartedAt, run.EndedAt, run.Message, run.JobName, run.OnRunner, run.Runner, run.Limited, run.Request);
+        new(run.Repository, run.Number, run.State, run.RequestedBy, run.StartedAt, run.EndedAt, run.Message, run.Runner, run.Request);
 
     public static TriageStartResponse View(TriageStart start) => new(start.Outcome, start.Message, start.Run is { } run ? View(run) : null);
 

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using k8s.Models;
 using Hephaisto.Agent.CodeFix;
 using Hephaisto.Agent.CodeFix.Contract;
 using Hephaisto.Agent.GitHub;
@@ -301,21 +300,25 @@ internal sealed class ReviewGitHub : IGitHubClient
 }
 
 /// <summary>
-/// Review Jobs that answer at once: <see cref="Answer"/> turns the request a Job was given into its
-/// result. Counts how many ran at the same time.
+/// The developer machine, for the weekly review (rc25: runner tasks, coder Jobs before): every
+/// batch opened is taken and answered at once, <see cref="Answer"/> turning its request into the
+/// result. Counts how many batches were open at the same time.
 /// </summary>
-internal sealed class ReviewLauncher : ICodeFixJobLauncher
+internal sealed class ReviewLauncher
 {
-    private readonly ConcurrentDictionary<string, (ReviewRequest Request, int Looks)> jobs = new();
-    private int running;
+    private readonly Lock gate = new();
 
-    public bool IsAvailable => true;
+    public ReviewLauncher()
+    {
+        Tasks = new Hephaisto.Agent.Agents.RunnerTasks(Hephaisto.Tests.TestData.Given.Clock());
+        Tasks.Changed += Pump;
+    }
+
+    public Hephaisto.Agent.Agents.RunnerTasks Tasks { get; }
 
     public Func<ReviewRequest, ReviewResult?> Answer { get; set; } = Everything("bug", "high", "P1");
 
     public List<ReviewRequest> Requests { get; } = [];
-
-    public List<string> Deleted { get; } = [];
 
     public int MostAtOnce { get; private set; }
 
@@ -333,7 +336,7 @@ internal sealed class ReviewLauncher : ICodeFixJobLauncher
         Verdicts = verdicts,
         Clones = [],
         CostUsd = cost,
-        Billing = "fake",
+        Billing = "subscription",
         Turns = 1,
         SessionId = null,
         ContextSha = null,
@@ -341,49 +344,28 @@ internal sealed class ReviewLauncher : ICodeFixJobLauncher
         DeniedToolCalls = [],
     };
 
-    public Task<string> LaunchAsync(CodeFixAttempt attempt, CodeFixPhase phase, string requestJson, CancellationToken ct) => throw new NotSupportedException();
-
-    public Task<string> LaunchAsync(V1Job spec, Func<V1Job, V1ConfigMap> request, CancellationToken ct)
+    private void Pump()
     {
-        var json = request(spec).Data["request.json"];
-        var parsed = JsonSerializer.Deserialize<ReviewRequest>(json, CodeFixContract.Json)!;
-
-        lock (Requests)
+        lock (gate)
         {
-            Requests.Add(parsed);
+            MostAtOnce = Math.Max(MostAtOnce, Tasks.All.Count);
+
+            foreach (var ask in Tasks.ForRunner)
+            {
+                if (Tasks.Take(ask.AttemptId, "macstudio").Outcome != Hephaisto.Agent.Agents.RunnerTaskOutcome.Taken)
+                {
+                    continue;
+                }
+
+                var request = ask.Request.Deserialize<ReviewRequest>(CodeFixContract.Json)!;
+                Requests.Add(request);
+                var result = Answer(request);
+
+                Tasks.Answer(result is null
+                    ? new Hephaisto.Agent.Agents.RunnerTaskAnswer(ask.AttemptId, "macstudio", null, "the session crashed")
+                    : new Hephaisto.Agent.Agents.RunnerTaskAnswer(ask.AttemptId, "macstudio", JsonSerializer.SerializeToElement(result, CodeFixContract.Json), null));
+            }
         }
-
-        jobs[spec.Metadata.Name] = (parsed, 0);
-        MostAtOnce = Math.Max(MostAtOnce, Interlocked.Increment(ref running));
-
-        return Task.FromResult(spec.Metadata.Name);
-    }
-
-    public Task<CodeFixJobObservation> ObserveAsync(string jobName, CancellationToken ct)
-    {
-        var (request, looks) = jobs[jobName];
-        jobs[jobName] = (request, looks + 1);
-
-        // Running on the first look, done on the second: two batches can overlap.
-        return Task.FromResult(new CodeFixJobObservation(looks == 0 ? CodeFixJobPhase.Running : CodeFixJobPhase.Succeeded, null));
-    }
-
-    public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct)
-    {
-        var result = Answer(jobs[jobName].Request);
-
-        return Task.FromResult<string?>(result is null ? "the coder crashed\n" : "progress\n" + CodeFixResultParser.Frame(JsonSerializer.Serialize(result, CodeFixContract.Json)));
-    }
-
-    public Task DeleteAsync(string jobName, CancellationToken ct)
-    {
-        lock (Deleted)
-        {
-            Deleted.Add(jobName);
-        }
-
-        Interlocked.Decrement(ref running);
-        return Task.CompletedTask;
     }
 }
 

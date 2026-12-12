@@ -583,125 +583,37 @@ public sealed class PlannerServiceTests
         (await planner.AnalysisAsync("acme/web", 240, Ct)).Should().BeNull();
     }
 
-    // --- asking Claude ---------------------------------------------------------------------------
+    // --- asking Claude: a session on the developer machine (rc5; rc25: nothing else) -----------
 
     [Fact]
-    public async Task Asking_claude_starts_one_triage_job_with_the_issue_and_the_repositorys_labels()
+    public async Task Asking_is_refused_when_it_is_off_for_a_model_and_without_coding_agents_and_once_per_issue()
     {
-        var (runner, _, github, launcher, audit, _) = BuildTriage();
+        var (off, _, _, _, _) = BuildTriage(triage: false);
+        (await off.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Off);
 
-        var start = await runner.StartAsync("acme/api", 431, "flo", Ct);
+        var (noAgents, _, _, _, _) = BuildTriage(noPresence: true);
+        (await noAgents.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Off, "only the developer machine answers");
 
-        start.Outcome.Should().Be(TriageStartOutcome.Started, start.Message);
-        launcher.Spec!.Metadata.Name.Should().StartWith("triage-");
-        launcher.Spec.Metadata.Labels["hephaisto.dev/phase"].Should().Be("triage");
-        launcher.Spec.Metadata.Labels["app.kubernetes.io/name"].Should().Be(CodeFixJobSpec.AppLabel, "the coder's NetworkPolicy holds for it");
-        launcher.Spec.Metadata.Annotations[TriageJobSpec.IssueAnnotation].Should().Be("acme/api#431");
-        launcher.Spec.Spec.Template.Spec.InitContainers.Should().ContainSingle().Which.Name.Should().Be("prepare");
-        launcher.Spec.Spec.Template.Spec.Containers.Should().ContainSingle().Which.Name.Should().Be("coder");
-
-        var request = launcher.Request!;
-        request.Phase.Should().Be("triage");
-        request.Issue.Should().Be(new TriageIssue("acme/api", 431, "https://github.com/acme/api/issues/431", "Issue 431", "Bug", "reporter", "body of 431"));
-        request.Labels.Select(l => l.Name).Should().Equal("bug", "area:api", "today");
-        request.Context.Should().Be(new CodeFixContextRef("https://github.com/acme/dev-context", "main"));
-        request.Budget.Should().Be(new InvestigateBudget(2m, 900, 40));
-
-        audit.Rows.Should().ContainSingle(r => r.Type == PlannerService.AuditTriage).Which.Actor.Should().Be("flo");
+        var (runner, _, github, _, _) = BuildTriage();
+        (await runner.StartAsync("acme/api", 431, "model", Ct)).Outcome.Should().Be(TriageStartOutcome.Forbidden);
+        (await runner.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Started);
         (await runner.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Busy, "Claude is at it already");
         github.Calls.Should().NotContain(c => c.StartsWith("label ", StringComparison.Ordinal), "nothing is put on before Claude answered");
     }
 
     [Fact]
-    public async Task A_finished_job_is_applied_and_deleted_and_the_run_says_so()
+    public async Task Claude_is_asked_on_the_developer_machine_and_its_answer_is_posted_by_the_agents_account()
     {
-        var (runner, planner, github, launcher, _, _) = BuildTriage();
+        var (runner, planner, github, audit, _) = BuildTriage();
         await planner.ReadAsync(false, Ct);
         TriageRun? ended = null;
         runner.Ended += r => ended = r;
 
-        await runner.StartAsync("acme/api", 431, "flo", Ct);
-        launcher.Log = request => CodeFixResultParser.Frame(JsonSerializer.Serialize(Answer(request.AttemptId, labels: ["bug"]), CodeFixContract.Json));
-
-        await runner.PassAsync(Ct);
-
-        var run = runner.Run("acme/api", 431)!;
-        run.State.Should().Be(TriageState.Done, run.Message);
-        run.Message.Should().Be("labelled bug, and the analysis is on the issue");
-        ended.Should().Be(run);
-        launcher.Deleted.Should().Equal(run.JobName);
-        github.Calls.Should().Contain(["label acme/api#431 bug", "comment acme/api#431"]);
-    }
-
-    [Theory]
-    [InlineData("forged", "the Job's answer could not be read")]
-    [InlineData("failed", "Claude did not finish (failed): the context could not be cloned")]
-    public async Task A_job_without_a_good_answer_puts_nothing_on_the_issue(string how, string message)
-    {
-        var (runner, _, github, launcher, _, _) = BuildTriage();
-
-        await runner.StartAsync("acme/api", 431, "flo", Ct);
-        launcher.Log = request => how == "forged"
-            ? CodeFixResultParser.Frame(JsonSerializer.Serialize(Answer(Guid.NewGuid()), CodeFixContract.Json))
-            : CodeFixResultParser.Frame(JsonSerializer.Serialize(Answer(request.AttemptId) with { Outcome = "failed", Error = "the context could not be cloned" }, CodeFixContract.Json));
-
-        await runner.PassAsync(Ct);
-
-        var run = runner.Run("acme/api", 431)!;
-        run.State.Should().Be(TriageState.Failed);
-        run.Message.Should().StartWith(message);
-        github.Calls.Should().NotContain(c => c.StartsWith("label ", StringComparison.Ordinal) || c.StartsWith("comment ", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task A_job_that_never_ends_is_given_up_after_its_deadline()
-    {
-        var (runner, _, _, launcher, _, clock) = BuildTriage();
-
-        await runner.StartAsync("acme/api", 431, "flo", Ct);
-        launcher.Phase = CodeFixJobPhase.Running;
-
-        await runner.PassAsync(Ct);
-        runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Running);
-
-        clock.UtcNow = clock.UtcNow.Add(TimeSpan.FromMinutes(15) + TriageRunner.Grace).AddSeconds(1);
-        await runner.PassAsync(Ct);
-
-        runner.Run("acme/api", 431)!.Message.Should().Be("the Job did not end within its deadline");
-        launcher.Deleted.Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task Asking_is_refused_when_it_is_off_for_a_model_and_beyond_the_concurrency_cap()
-    {
-        var (off, _, _, _, _, _) = BuildTriage(triage: false);
-        (await off.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Off);
-
-        var (runner, _, _, launcher, _, _) = BuildTriage();
-        (await runner.StartAsync("acme/api", 431, "model", Ct)).Outcome.Should().Be(TriageStartOutcome.Forbidden);
-
-        launcher.Phase = CodeFixJobPhase.Running;
-        (await runner.StartAsync("acme/api", 431, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Started);
-        (await runner.StartAsync("acme/web", 240, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Started);
-        (await runner.StartAsync("acme/scraper", 57, "flo", Ct)).Outcome.Should().Be(TriageStartOutcome.Busy, "two at once is the cap");
-    }
-
-    // --- asking Claude on the developer machine (rc5) ------------------------------------------
-
-    [Fact]
-    public async Task With_a_runner_around_claude_is_asked_on_the_developer_machine_and_its_answer_is_posted_by_the_agents_account()
-    {
-        var presence = new Presence("macstudio");
-        var (runner, planner, github, launcher, audit, _) = BuildTriage(presence: presence);
-        await planner.ReadAsync(false, Ct);
-
         var start = await runner.StartAsync("acme/api", 431, "flo", Ct, request: "Is the 9m lag a problem?");
 
         start.Outcome.Should().Be(TriageStartOutcome.Started, start.Message);
-        start.Run!.OnRunner.Should().BeTrue();
         start.Message.Should().Be("Claude is reading acme/api#431 on the developer machine");
-        launcher.Spec.Should().BeNull("no Job: the runner's session answers");
-        runner.ForRunner.Should().ContainSingle().Which.SessionTitle.Should().Be($"acme/api#431 analysis {start.Run.AttemptId:N}");
+        runner.ForRunner.Should().ContainSingle().Which.SessionTitle.Should().Be($"acme/api#431 analysis {start.Run!.AttemptId:N}");
         audit.Rows.Should().ContainSingle(r => r.Type == PlannerService.AuditTriage).Which.Actor.Should().Be("flo");
 
         runner.PickedUp(start.Run.AttemptId, "macstudio");
@@ -713,6 +625,7 @@ public sealed class PlannerServiceTests
         var run = runner.Run("acme/api", 431)!;
         run.State.Should().Be(TriageState.Done, run.Message);
         run.Runner.Should().Be("macstudio");
+        ended.Should().Be(run);
         runner.ForRunner.Should().BeEmpty();
         github.Calls.Should().Contain(["label acme/api#431 bug", "comment acme/api#431"]);
         github.Calls.Should().NotContain(c => c.Contains("invented", StringComparison.Ordinal));
@@ -724,7 +637,6 @@ public sealed class PlannerServiceTests
         comment.Should().Contain("answered by a session on `macstudio`");
         comment.Should().Contain("#### Implementation plan\n\n1. Cait: `Models/Segment.cs` gets the field.", "the plan a coding agent starts from (rc6)");
         comment.Should().Contain("**Next steps**");
-        comment.Should().NotContain("Limited analysis");
         comment.Should().NotContain("$0.00");
 
         (await runner.AnswerAsync(new RunnerAnalysis(start.Run.AttemptId, "again", null, null, null, null, null), "flo", Ct)).Outcome
@@ -732,72 +644,49 @@ public sealed class PlannerServiceTests
     }
 
     [Fact]
-    public async Task An_ask_no_runner_takes_in_time_goes_to_the_job_which_says_it_is_limited()
+    public async Task An_ask_no_runner_takes_in_time_fails_and_puts_nothing_on_the_issue()
     {
-        var (runner, planner, github, launcher, _, clock) = BuildTriage(presence: new Presence("macstudio"));
+        var (runner, planner, github, _, clock) = BuildTriage();
         await planner.ReadAsync(false, Ct);
 
         var start = await runner.StartAsync("acme/api", 431, "flo", Ct, request: "Why?");
+        clock.UtcNow = clock.UtcNow.AddMinutes(29);
         await runner.PassAsync(Ct);
-        launcher.Spec.Should().BeNull("it waits for the runner a while");
+        runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Running, "it waits for the developer machine half an hour");
 
-        clock.UtcNow = clock.UtcNow.AddMinutes(3).AddSeconds(1);
-        launcher.Phase = CodeFixJobPhase.Running;
+        clock.UtcNow = clock.UtcNow.AddMinutes(1).AddSeconds(1);
         await runner.PassAsync(Ct);
 
-        var moved = runner.Run("acme/api", 431)!;
-        moved.OnRunner.Should().BeFalse();
-        moved.Limited.Should().BeTrue();
-        moved.JobName.Should().StartWith("triage-");
-        launcher.Request!.AttemptId.Should().Be(start.Run!.AttemptId, "the same ask, so a late answer of the session is not taken twice");
-        launcher.Request.Issue.Body.Should().EndWith("Asked in Hephaisto's planner, about this issue: Why?");
+        var run = runner.Run("acme/api", 431)!;
+        run.State.Should().Be(TriageState.Failed);
+        run.Message.Should().Be("no developer machine took it within 30 minutes; ask again");
         runner.ForRunner.Should().BeEmpty();
-
-        (await runner.AnswerAsync(new RunnerAnalysis(start.Run.AttemptId, "late", null, null, null, null, null), "flo", Ct)).Outcome
-            .Should().Be(TriageAnswerOutcome.NotWaiting, "the Job has it now");
-
-        launcher.Phase = CodeFixJobPhase.Succeeded;
-        launcher.Log = request => CodeFixResultParser.Frame(JsonSerializer.Serialize(Answer(request.AttemptId), CodeFixContract.Json));
-        await runner.PassAsync(Ct);
-
-        runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Done);
-        var comment = github.Comments.Single().Comment.Body;
-        comment.Should().Contain("*Limited analysis: no code or production access.");
-        comment.Should().Contain("#### Implementation plan\n\n*None: a limited analysis cannot see the code.", "a Job writes no plan, and says so");
-        comment.Should().Contain("**Asked.** Why?");
+        (await runner.AnswerAsync(new RunnerAnalysis(start.Run!.AttemptId, "late", null, null, null, null, null), "flo", Ct)).Outcome
+            .Should().Be(TriageAnswerOutcome.NotWaiting);
+        github.Calls.Should().NotContain(c => c.StartsWith("label ", StringComparison.Ordinal) || c.StartsWith("comment ", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_session_that_took_the_ask_has_its_deadline_and_no_runner_means_the_job_at_once()
+    public async Task A_session_that_took_the_ask_has_its_deadline()
     {
-        var (runner, planner, _, launcher, _, clock) = BuildTriage(presence: new Presence("macstudio"));
+        var (runner, planner, _, _, clock) = BuildTriage();
         await planner.ReadAsync(false, Ct);
 
         var start = await runner.StartAsync("acme/api", 431, "flo", Ct);
         runner.PickedUp(start.Run!.AttemptId, "macstudio");
-        clock.UtcNow = clock.UtcNow.AddMinutes(10);
+        clock.UtcNow = clock.UtcNow.AddMinutes(29);
         await runner.PassAsync(Ct);
-        launcher.Spec.Should().BeNull("a session took it: the Job does not");
+        runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Running);
 
-        clock.UtcNow = clock.UtcNow.AddMinutes(21);
+        clock.UtcNow = clock.UtcNow.AddMinutes(2);
         await runner.PassAsync(Ct);
         runner.Run("acme/api", 431)!.Message.Should().StartWith("the session on macstudio did not answer within 30 minutes");
-
-        var (away, _, _, awayLauncher, _, _) = BuildTriage(presence: new Presence(null));
-        var job = await away.StartAsync("acme/api", 431, "flo", Ct);
-        job.Run!.OnRunner.Should().BeFalse();
-        job.Run.Limited.Should().BeTrue("the runner is the way here, and it was not there");
-        job.Message.Should().Contain("without code or production");
-        awayLauncher.Spec.Should().NotBeNull();
-
-        var (plain, _, _, _, _, _) = BuildTriage();
-        (await plain.StartAsync("acme/api", 431, "flo", Ct)).Run!.Limited.Should().BeFalse("without coding agents the Job is all there is");
     }
 
     [Fact]
     public async Task A_request_too_long_and_an_answer_without_summary_are_refused()
     {
-        var (runner, planner, _, _, _, _) = BuildTriage(presence: new Presence("macstudio"));
+        var (runner, planner, _, _, _) = BuildTriage();
         await planner.ReadAsync(false, Ct);
 
         (await runner.StartAsync("acme/api", 431, "flo", Ct, request: new string('x', TriageRunner.MaxRequest + 1))).Outcome.Should().Be(TriageStartOutcome.Refused);
@@ -807,7 +696,7 @@ public sealed class PlannerServiceTests
         runner.Run("acme/api", 431)!.State.Should().Be(TriageState.Running, "a bad answer leaves the ask waiting");
     }
 
-    private sealed class Presence(string? runner) : Hephaisto.Agent.Agents.IRunnerPresence
+    internal sealed class Presence(string? runner) : Hephaisto.Agent.Agents.IRunnerPresence
     {
         public string? FreshRunner() => runner;
     }
@@ -960,54 +849,15 @@ public sealed class PlannerServiceTests
         DeniedToolCalls = [],
     };
 
-    private static (TriageRunner Runner, PlannerService Planner, FakeGitHub GitHub, TriageLauncher Launcher, FakeAudit Audit, Given.FixedClock Clock) BuildTriage(
-        bool triage = true, Hephaisto.Agent.Agents.IRunnerPresence? presence = null)
+    private static readonly Hephaisto.Agent.Agents.IRunnerPresence AtTheDesk = new Presence("macstudio");
+
+    private static (TriageRunner Runner, PlannerService Planner, FakeGitHub GitHub, FakeAudit Audit, Given.FixedClock Clock) BuildTriage(
+        bool triage = true, Hephaisto.Agent.Agents.IRunnerPresence? presence = null, bool noPresence = false)
     {
-        var (planner, github, clock, audit, scopes, options) = Parts(enabled: true, repositories: [], triage: triage, presence: presence);
-        var launcher = new TriageLauncher();
-        var codeFix = new CodeFixOptions { Image = "ghcr.io/x/coder:1", ContextRepositoryUrl = "https://github.com/acme/dev-context", Sdk = "fake" };
+        var (planner, github, clock, audit, scopes, options) = Parts(enabled: true, repositories: [], triage: triage, presence: noPresence ? null : presence ?? AtTheDesk);
+        var runner = new TriageRunner(scopes, new StaticOptions<GitHubOptions>(options), planner, clock, NullLogger<TriageRunner>.Instance);
 
-        var runner = new TriageRunner(
-            scopes, new StaticOptions<GitHubOptions>(options), new StaticOptions<CodeFixOptions>(codeFix), launcher, planner, clock, NullLogger<TriageRunner>.Instance);
-
-        return (runner, planner, github, launcher, audit, clock);
-    }
-
-    /// <summary>A launcher whose Job is whatever the test says: its phase, and the log it leaves.</summary>
-    internal sealed class TriageLauncher : ICodeFixJobLauncher
-    {
-        public V1Job? Spec { get; private set; }
-
-        public TriageRequest? Request { get; private set; }
-
-        public CodeFixJobPhase Phase { get; set; } = CodeFixJobPhase.Succeeded;
-
-        public Func<TriageRequest, string?> Log { get; set; } = _ => null;
-
-        public List<string> Deleted { get; } = [];
-
-        public bool IsAvailable => true;
-
-        public Task<string> LaunchAsync(CodeFixAttempt attempt, CodeFixPhase phase, string requestJson, CancellationToken ct) => throw new NotSupportedException();
-
-        public Task<string> LaunchAsync(V1Job spec, Func<V1Job, V1ConfigMap> request, CancellationToken ct)
-        {
-            Spec = spec;
-            spec.Metadata.Uid = Guid.NewGuid().ToString();
-            Request = JsonSerializer.Deserialize<TriageRequest>(request(spec).Data["request.json"], CodeFixContract.Json);
-
-            return Task.FromResult(spec.Metadata.Name);
-        }
-
-        public Task<CodeFixJobObservation> ObserveAsync(string jobName, CancellationToken ct) => Task.FromResult(new CodeFixJobObservation(Phase, null));
-
-        public Task<string?> ReadResultLogAsync(string jobName, CancellationToken ct) => Task.FromResult(Log(Request!));
-
-        public Task DeleteAsync(string jobName, CancellationToken ct)
-        {
-            Deleted.Add(jobName);
-            return Task.CompletedTask;
-        }
+        return (runner, planner, github, audit, clock);
     }
 
     internal static (PlannerService Planner, FakeGitHub GitHub, Given.FixedClock Clock, FakeAudit Audit) Build(bool enabled = true, string[]? repositories = null, string dayField = "Planned for", bool activity = false, bool keepStatus = false)

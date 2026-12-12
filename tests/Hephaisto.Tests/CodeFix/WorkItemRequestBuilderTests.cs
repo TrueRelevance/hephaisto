@@ -41,7 +41,7 @@ public sealed class WorkItemRequestBuilderTests
         WorkItemId = Guid.Parse("0192a6f0-0000-7000-8000-0000000000bb"),
         RepositoryUrl = url,
         DefaultBranch = "main",
-        Branch = CodeFixJobSpec.BranchName(AttemptId),
+        Branch = CodeFixCoordinator.BranchName(AttemptId),
     };
 
     private static WorkItem Item(string body = "Open the cart with nothing in it.\nThe total reads null.") => new()
@@ -133,7 +133,7 @@ public sealed class WorkItemRequestBuilderTests
             Workload = "chaos/Deployment/shop-api",
             RepositoryUrl = "https://github.com/o/r",
             DefaultBranch = "main",
-            Branch = CodeFixJobSpec.BranchName(AttemptId),
+            Branch = CodeFixCoordinator.BranchName(AttemptId),
         };
 
         var json = Json(Builder().Build(attempt, CodeFixPhase.Plan, incident, investigation, "ghcr.io/o/r:0123", "4", null));

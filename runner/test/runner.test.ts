@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  type TaskAsk,
+  decideTasks,
+  imageCommit,
+  implementResult,
+  keepBatch,
+  parseTaskTitle,
+  planResult,
+  prBody,
+  promptTemplate,
+  protectedPath,
+  stillOpen,
+  renderTemplate as renderTaskTemplate,
+  taskLaunchArgs,
+  taskSubject,
+  weeklyReviewResult,
   type Comment,
   type DeckSession,
   type InvestigationAsk,
@@ -642,4 +657,172 @@ test('a review that carries a credential is not posted, and the finding names no
   assert.deepEqual(secretsIn(`token ghp_${'a'.repeat(36)}`), ['a GitHub token']);
   assert.deepEqual(secretsIn('-----BEGIN OPENSSH PRIVATE KEY-----'), ['a private key']);
   assert.deepEqual(secretsIn('the secret is s3cr3t-value-123 here', ['s3cr3t-value-123', '']), ["one of this runner's own secrets"]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Tasks (rc25): what coder Jobs did before
+
+const task = (over: Partial<TaskAsk> = {}): TaskAsk => ({
+  attemptId: '0192a6f0-0000-7000-8000-000000000001',
+  kind: 'plan',
+  title: 'plan issue acme/api#7 0192a6f0000070008000000000000001',
+  repository: 'acme/api',
+  model: '',
+  askedAt: '2026-12-12T10:00:00Z',
+  pickedUpAt: null,
+  runner: null,
+  answerBy: null,
+  request: {},
+  ...over,
+});
+
+test('a task session is known by its title, which ends with the attempt and never starts with owner/repo#n', () => {
+  assert.equal(parseTaskTitle('plan issue acme/api#7 0192a6f0000070008000000000000001'), '0192a6f0000070008000000000000001');
+  assert.equal(parseTaskTitle('weekly review batch 1 of 3 0192a6f0000070008000000000000001'), '0192a6f0000070008000000000000001');
+  assert.equal(parseTaskTitle('implement acme/api incident 1 0192a6f0000070008000000000000001'), '0192a6f0000070008000000000000001');
+  assert.equal(parseTaskTitle('acme/api#7 plan 0192a6f0000070008000000000000001'), null);
+  assert.equal(parseTaskTitle('review acme/api#7 round 1 0192a6f0000070008000000000000001'), null);
+});
+
+test('tasks start oldest first, only untaken ones, and no more than there are free slots', () => {
+  const asks = [
+    task({ attemptId: 'b', askedAt: '2026-12-12T10:02:00Z' }),
+    task({ attemptId: 'a', askedAt: '2026-12-12T10:01:00Z' }),
+    task({ attemptId: 'c', pickedUpAt: '2026-12-12T10:03:00Z' }),
+    task({ attemptId: 'd', askedAt: '2026-12-12T10:00:00Z' }),
+  ];
+  assert.deepEqual(decideTasks(asks, new Set(['d']), 2).map((a) => a.attemptId), ['a']);
+  assert.deepEqual(decideTasks(asks, new Set(), 2).map((a) => a.attemptId), ['d', 'a']);
+  assert.deepEqual(decideTasks(asks, new Set(['x', 'y']), 2), []);
+});
+
+test('protected paths are refused wherever they sit', () => {
+  for (const p of ['.github/workflows/ci.yml', '.claude/rules/x.md', 'src/NuGet.Config', 'Dockerfile', 'svc/Dockerfile.dev', 'src/appsettings.Production.json', 'a/b.sync-conflict-1.cs', 'openapi/x.json']) {
+    assert.equal(protectedPath(p), true, p);
+  }
+  for (const p of ['src/Api/Program.cs', 'docs/github.md', 'src/appsettings.Development.json']) assert.equal(protectedPath(p), false, p);
+});
+
+test('an image tagged with a commit names the commit; any other tag names none', () => {
+  assert.equal(imageCommit('ghcr.io/acme/api:0123456789abcdef0123456789abcdef01234567'), '0123456789abcdef0123456789abcdef01234567');
+  assert.equal(imageCommit('registry:5000/acme/api:abc1234@sha256:ffff'), 'abc1234');
+  assert.equal(imageCommit('ghcr.io/acme/api:latest'), null);
+  assert.equal(imageCommit(undefined), null);
+});
+
+test("a task's subject is the issue, linked by Part of, or the incident", () => {
+  assert.deepEqual(taskSubject({ work_item: { repository: 'acme/api', number: 7 } }), { about: 'issue acme/api#7', trailer: 'Hephaisto-Issue: acme/api#7', partOf: 'acme/api#7' });
+  assert.deepEqual(taskSubject({ incident_id: 'i-1', work_item: null }), { about: 'incident i-1', trailer: 'Hephaisto-Incident: i-1', partOf: null });
+});
+
+test("a plan answer becomes the contract result: the session's fields kept, the bookkeeping added, nothing else", () => {
+  const r = planResult(
+    { outcome: 'planned', summary: 's', root_cause: 'rc', confidence: 1.4, files: ['src/a.cs'], steps: ['x'], verification: { level: 'tests', not_verifiable: [] }, needs_cait: false, notes: [], questions: ['q?'], extra: 1 },
+    'id',
+    'abc',
+    'ctx',
+  ) as Record<string, unknown>;
+  assert.equal(r.contract_version, '1');
+  assert.equal(r.phase, 'plan');
+  assert.equal(r.confidence, 1);
+  assert.equal(r.analysed_ref, 'abc');
+  assert.equal(r.context_sha, 'ctx');
+  assert.equal(r.cost_usd, 0);
+  assert.deepEqual(r.questions, ['q?']);
+  assert.equal('extra' in r, false);
+  assert.equal(typeof planResult({ outcome: 'maybe' }, 'id', null, null), 'string');
+  assert.match(planResult({ outcome: 'planned', files: ['.github/workflows/ci.yml'] }, 'id', null, null) as string, /protected/);
+});
+
+test('a weekly review batch has exactly one verdict per issue, in order, and the rules of the owner applied', () => {
+  const issues = [
+    { repository: 'acme/api', number: 1 },
+    { repository: 'acme/api', number: 2 },
+    { repository: 'acme/web', number: 3 },
+  ];
+  const { verdicts, dropped, missing } = keepBatch(
+    [
+      { issue: 'acme/api#2', group: 'bug', close_reason: 'done', priority: 'P1', confidence: 'high', summary: 's', reason: 'r', evidence: ['e'] },
+      { issue: 'ACME/api#1', group: 'close', close_reason: null, confidence: 'high', summary: 's', reason: 'r', evidence: [] },
+      { issue: 'acme/other#9', group: 'feature' },
+      { issue: 'acme/api#2', group: 'close', close_reason: 'done' },
+    ],
+    issues,
+  );
+  assert.deepEqual(verdicts.map((v) => [v.issue, v.group, v.close_reason, v.priority, v.confidence]), [
+    ['acme/api#1', 'unsure', null, null, 'low'],
+    ['acme/api#2', 'bug', null, 'P1', 'high'],
+    ['acme/web#3', 'unsure', null, null, 'low'],
+  ]);
+  assert.equal(dropped, 2);
+  assert.equal(missing, 1);
+  const r = weeklyReviewResult({ outcome: 'reviewed', verdicts: [] }, 'id', issues, null) as Record<string, unknown>;
+  assert.equal(r.phase, 'review');
+  assert.equal(r.billing, 'subscription');
+  assert.equal((r.verdicts as unknown[]).length, 3);
+});
+
+test("an implementation's result is what the runner did with the commits; the pull request links the issue by Part of", () => {
+  const r = implementResult({ outcome: 'pr_opened', build_passed: true, tests_passed: 'yes', log_tail: 'ok', deviations: [], pr_title: 't', pr_body: 'b' }, 'id', {
+    outcome: 'pr_opened', branch: 'hephaisto/codefix-abc', prUrl: 'https://github.com/acme/api/pull/3', prNumber: 3, baseCommit: 'base', files: ['src/a.cs'], error: null,
+  });
+  assert.equal(r.build_passed, true);
+  assert.equal(r.tests_passed, false);
+  assert.equal(r.pr_number, 3);
+  assert.equal('pr_body' in r, false);
+  const body = prBody({ pr_body: 'What changed.' }, { partOf: 'acme/api#7', about: 'issue acme/api#7' }, 'id');
+  assert.match(body, /^What changed\./);
+  assert.match(body, /Part of acme\/api#7/);
+  assert.doesNotMatch(body, /Closes|Fixes/i);
+});
+
+test('a task session is launched with Claude in the tasks group, never asking for a model id that is none', () => {
+  const args = taskLaunchArgs({ taskGroup: 'hephaisto-agents/tasks', autoMode: true }, { model: 'claude-opus-5-5', title: 't' }, '/d', '/m');
+  assert.deepEqual(args.slice(0, 4), ['launch', '-t', 't', '-g']);
+  assert.ok(args.includes('-auto-mode'));
+  assert.deepEqual(args.slice(args.indexOf('-model'), args.indexOf('-model') + 2), ['-model', 'claude-opus-5-5']);
+  assert.throws(() => taskLaunchArgs({ taskGroup: 'g', autoMode: false }, { model: 'x; rm -rf', title: 't' }, '/d', '/m'));
+});
+
+test('the three task prompts exist and name every place their session needs', () => {
+  for (const name of ['plan.md', 'implement.md', 'weekly-review.md', 'pr-review.md']) {
+    const text = renderTaskTemplate(promptTemplate(name, null), { answer_file: '/out/answer.json', request_file: '/out/request.json' });
+    assert.ok(text.length > 500, name);
+    assert.doesNotMatch(text, /\{\{/, name);
+    if (name !== 'pr-review.md') {
+      assert.match(text, /\/out\/answer\.json/, name);
+      assert.match(text, /\/out\/request\.json/, name);
+    }
+  }
+});
+
+test('an implementation is pushed only while Hephaisto still has its task open', async () => {
+  const { createServer } = await import('node:http');
+  const open = new Set(['01a26aa47880725db91c1dc8aa20dbf4']);
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+    const id = (req.url ?? '').split('/').pop()!;
+    res.writeHead(open.has(id) ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(open.has(id) ? '{"state":"taken"}' : '{"message":"no task with that attempt is open"}');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const before = process.env.HEPHAISTO_RUNNER_TOKEN;
+  process.env.HEPHAISTO_RUNNER_TOKEN = 'runner-token-for-the-test-000';
+  try {
+    const { port } = server.address() as { port: number };
+    const cfg = { hephaistoUrl: `http://127.0.0.1:${port}` } as Parameters<typeof stillOpen>[0];
+    assert.equal(await stillOpen(cfg, '01a26aa47880725db91c1dc8aa20dbf4'), true);
+    assert.equal(await stillOpen(cfg, '01a26aa47880725db91c1dc8aa20dbf5'), false, 'closed while the session ran: nothing is pushed');
+    assert.deepEqual(asked, [
+      'GET /api/runner/tasks/01a26aa47880725db91c1dc8aa20dbf4 Bearer runner-token-for-the-test-000',
+      'GET /api/runner/tasks/01a26aa47880725db91c1dc8aa20dbf5 Bearer runner-token-for-the-test-000',
+    ]);
+    server.close();
+    assert.equal(await stillOpen(cfg, '01a26aa47880725db91c1dc8aa20dbf4'), false, 'a doubt pushes nothing');
+  } finally {
+    if (before === undefined) delete process.env.HEPHAISTO_RUNNER_TOKEN;
+    else process.env.HEPHAISTO_RUNNER_TOKEN = before;
+    server.close();
+  }
 });

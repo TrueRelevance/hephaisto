@@ -4,23 +4,18 @@ using Hephaisto.Core.Investigations;
 
 namespace Hephaisto.Agent.Investigations.Jobs;
 
-/// <summary>Whether one investigation's model loop goes to a Job, and why.</summary>
+/// <summary>Whether one investigation's model loop goes to the developer machine, and why.</summary>
 public sealed record JobLoopDecision(ExecutorChoice Choice, string Explanation)
 {
     public bool UseJob => Choice == ExecutorChoice.Job;
 
-    /// <summary>
-    /// The runner on the developer machine that reported lately, when the run goes to it first
-    /// (v0.17.0) rather than straight to a Job. Null: a Job, as before.
-    /// </summary>
+    /// <summary>The runner on the developer machine that reported lately; null while none did.</summary>
     public string? Runner { get; init; }
-
-    public bool OnRunner => UseJob && Runner is not null;
 
     public static JobLoopDecision InProcess(string why) => new(ExecutorChoice.InProcessByMode, why);
 }
 
-/// <summary>What the runner hands a Job-backed model loop: exactly what its own loop would use.</summary>
+/// <summary>What the investigation hands the developer machine's model loop: exactly what its own loop would use.</summary>
 public sealed record JobLoopContext
 {
     public required Incident Incident { get; init; }
@@ -45,28 +40,20 @@ public sealed record JobLoopContext
     /// </summary>
     public InvestigationRunner.JobPlanning? Planning { get; init; }
 
-    /// <summary>What <see cref="IInvestigationJobLoop.DecideAsync"/> said; says whether the runner goes first.</summary>
+    /// <summary>What <see cref="IInvestigationJobLoop.DecideAsync"/> said.</summary>
     public JobLoopDecision? Decision { get; init; }
 }
 
-/// <summary>How a Job-backed model loop ended.</summary>
+/// <summary>How the developer machine's model loop ended.</summary>
 public sealed record JobLoopOutcome
 {
-    /// <summary>
-    /// True when the Job could give no answer - refused, failed, vanished, rate-limited or past its
-    /// deadline - and the runner should investigate in-process instead.
-    /// </summary>
-    public bool FellBack { get; init; }
-
-    public string? FallbackReason { get; init; }
-
-    /// <summary>How the loop ended when it did not fall back.</summary>
+    /// <summary>How the loop ended.</summary>
     public TerminationReason Termination { get; init; } = TerminationReason.Faulted;
 
-    /// <summary>The model the Job reported, when it reported one.</summary>
+    /// <summary>The model the session reported, when it reported one.</summary>
     public string? ModelId { get; init; }
 
-    /// <summary>Model turns the Job reported, for <see cref="Investigation.StepsUsed"/>.</summary>
+    /// <summary>Model turns the session reported, for <see cref="Investigation.StepsUsed"/>.</summary>
     public int Turns { get; init; }
 
     public string? Error { get; init; }
@@ -83,17 +70,13 @@ public sealed record JobLoopOutcome
     /// <summary>The commit it read.</summary>
     public string? AnalysedRef { get; init; }
 
-    /// <summary>
-    /// Who ran the loop, as <see cref="Investigation.Executor"/> records it. Null is a Job;
-    /// <see cref="InvestigationExecutors.Runner"/> a session on the developer machine (v0.17.0).
-    /// </summary>
-    public string? Executor { get; init; }
-
-    public static JobLoopOutcome Fallback(string reason) => new() { FellBack = true, FallbackReason = reason };
+    /// <summary>Who ran the loop, as <see cref="Investigation.Executor"/> records it.</summary>
+    public string Executor { get; init; } = InvestigationExecutors.Runner;
 }
 
 /// <summary>
-/// The investigation's model loop, run somewhere other than this process (v0.12.0 F5).
+/// The investigation's model loop, run somewhere other than this process (v0.12.0 F5): since
+/// rc25, a session on the developer machine.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -109,18 +92,16 @@ public sealed record JobLoopOutcome
 /// </remarks>
 public interface IInvestigationJobLoop
 {
-    /// <summary>Whether this investigation goes to a Job. Cheap, and never throws.</summary>
+    /// <summary>Whether this investigation goes to the developer machine. Waits for a place there; never throws.</summary>
     Task<JobLoopDecision> DecideAsync(Incident incident, CancellationToken ct);
 
     /// <summary>
-    /// The budget the Job's tool calls are held to, derived from the in-process one. Its wall clock
-    /// is the Job's deadline; its tool calls may be more, because a model on a subscription is not
-    /// the one the in-process defaults were sized for. A run that goes to the runner first
-    /// (<paramref name="decision"/>) gets the runner's pick-up window and deadline on top, so a
-    /// Job it falls back to still has its own.
+    /// The budget the session's tool calls are held to, derived from the in-process one. Its wall
+    /// clock is the pick-up window and the session's deadline; its tool calls may be more, because a
+    /// model on a subscription is not the one the in-process defaults were sized for.
     /// </summary>
     Llm.InvestigationBudgetOptions BudgetFor(Llm.InvestigationBudgetOptions inProcess, JobLoopDecision? decision = null);
 
-    /// <summary>Runs the model loop in a Job. Never throws for a Job that failed: that is a fallback.</summary>
+    /// <summary>Runs the model loop on the developer machine. A session that did not answer is an outcome with an error, not a throw.</summary>
     Task<JobLoopOutcome> RunAsync(JobLoopContext context, CancellationToken ct);
 }

@@ -67,7 +67,7 @@ public static class IssueTimeline
 
         if (x.Triage is { } run)
         {
-            events.Add(new IssueEvent(run.StartedAt, $"Claude asked for an analysis by {run.RequestedBy}{(run.OnRunner ? " (on the developer machine)" : string.Empty)}", TodayTurn.You));
+            events.Add(new IssueEvent(run.StartedAt, $"Claude asked for an analysis by {run.RequestedBy} (on the developer machine)", TodayTurn.You));
 
             if (run.EndedAt is { } ended)
             {

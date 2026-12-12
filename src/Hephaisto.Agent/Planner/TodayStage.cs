@@ -281,7 +281,7 @@ public static class TodayStages
         if (f.Triage is { State: TriageState.Running } run)
         {
             return new(TodayStage.Analysing, "Claude analyses it",
-                run.OnRunner ? run.Runner is { } on ? $"in a session on {on}" : "waiting for the developer machine" : run.Limited ? "in a Job, without code or production" : "in a Job",
+                run.Runner is { } on ? $"in a session on {on}" : "waiting for the developer machine",
                 null, null, run.StartedAt);
         }
 

@@ -60,7 +60,7 @@ public sealed class CodeFixRequestBuilderTests
             RepositoryUrl = "https://github.com/o/r",
             DefaultBranch = "main",
         };
-        attempt.Branch = CodeFixJobSpec.BranchName(attempt.Id);
+        attempt.Branch = CodeFixCoordinator.BranchName(attempt.Id);
 
         return (attempt, incident, investigation);
     }

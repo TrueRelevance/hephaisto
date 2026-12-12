@@ -85,6 +85,10 @@ export interface Config {
   reviewConcurrency: number;
   /** How long one review may take before it is given up, in minutes: within Hephaisto's deadline for it (30). */
   reviewMinutes: number;
+  /** The agent-deck group of the task sessions (rc25): plans, implementations, weekly review batches. */
+  taskGroup: string;
+  /** Tasks that run here at once: as many task slots as this. */
+  taskConcurrency: number;
 }
 
 export interface WorkItem {
@@ -199,6 +203,27 @@ export interface Work {
   open?: OpenAsk[] | null;
   /** Pull request reviews by an OpenAI model on this machine (#343). Older Hephaistos send none. */
   reviews?: ReviewAsk[] | null;
+  /** Code-fix plans and implementations and weekly review batches (rc25; coder Jobs before). Older Hephaistos send none. */
+  tasks?: TaskAsk[] | null;
+}
+
+/** A task for this machine (AgentTaskAsk in src/Hephaisto.Agent/Agents/RunnerTasks.cs). */
+export interface TaskAsk {
+  attemptId: string;
+  kind: 'plan' | 'implement' | 'weekly-review';
+  /** The session's title: the kind, what it is about, the attempt. */
+  title: string;
+  /** owner/repo the session works in; null for the weekly review. */
+  repository: string | null;
+  /** The model the session is started with; empty: Claude's default on this machine. */
+  model: string;
+  askedAt: string;
+  pickedUpAt: string | null;
+  runner: string | null;
+  answerBy: string | null;
+  /** The contract request a coder Job was handed (snake_case: codefix-request(-v2) or review-request), read field by field. */
+  // deno-lint-ignore no-explicit-any
+  request: any;
 }
 
 /** A pull request review for this machine (AgentReviewAsk in src/Hephaisto.Agent/Reviews/RunnerReviews.cs). */
@@ -364,7 +389,7 @@ export interface State {
   messages?: Record<string, number[]>;
 }
 
-const CONFIG_DIR = join(homedir(), '.config', 'hephaisto-runner');
+const CONFIG_DIR = process.env.HEPHAISTO_RUNNER_DIR ?? join(homedir(), '.config', 'hephaisto-runner');
 
 /** Where an analysis session writes its answer: <attempt id>.json. */
 export const ANALYSIS_DIR = join(CONFIG_DIR, 'analysis');
@@ -1002,6 +1027,8 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     reviewGroup: raw.reviewGroup ?? `${raw.group ?? 'hephaisto-agents'}/reviews`,
     reviewConcurrency: raw.reviewConcurrency ?? 2,
     reviewMinutes: raw.reviewMinutes ?? 25,
+    taskGroup: raw.taskGroup ?? `${raw.group ?? 'hephaisto-agents'}/tasks`,
+    taskConcurrency: raw.taskConcurrency ?? 2,
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -1258,10 +1285,15 @@ export function renderTemplate(template: string, vars: Record<string, string>): 
   return template.replace(/<!--[\s\S]*?-->\s*/g, '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k: string) => vars[k] ?? '');
 }
 
-/** The Job's prompt (coder/prompts/pr-review.md), or dev-context's own when it has one. */
+/** A prompt of runner/prompts (`pr-review.md`, `plan.md`, ...), or dev-context's own of that name when it has one. */
+export function promptTemplate(name: string, contextDir: string | null): string {
+  const own = contextDir ? join(contextDir, 'prompts', name) : null;
+  return readFileSync(own && existsSync(own) ? own : fileURLToPath(new URL(`./prompts/${name}`, import.meta.url)), 'utf8');
+}
+
+/** The review prompt (runner/prompts/pr-review.md), or dev-context's own when it has one. */
 export function reviewTemplate(contextDir: string | null): string {
-  const own = contextDir ? join(contextDir, 'prompts', 'pr-review.md') : null;
-  return readFileSync(own && existsSync(own) ? own : fileURLToPath(new URL('../coder/prompts/pr-review.md', import.meta.url)), 'utf8');
+  return promptTemplate('pr-review.md', contextDir);
 }
 
 /** Claude Code reviews with Claude's models and the coder's default (no model id); Codex with any other (#346). */
@@ -1534,6 +1566,445 @@ async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Prom
     );
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tasks (rc25): what coder Jobs did before - a code fix's plan and implementation, and the weekly
+// review's batches. Hephaisto hands the contract request; a session answers its fields into a
+// file; the runner adds the bookkeeping a Job printed and hands the contract result back.
+
+export const TASK_DIR = join(CONFIG_DIR, 'tasks');
+
+/** Paths a change may never touch: the plan is refused for them, and an implementation is not pushed. */
+const PROTECTED = [/^\.github\//, /^\.claude\//, /(^|\/)nuget\.config$/i, /(^|\/)Dockerfile[^/]*$/, /(^|\/)appsettings\.Production[^/]*\.json$/i, /\.sync-conflict-/, /^openapi\//];
+
+export function protectedPath(path: string): boolean {
+  const p = path.replace(/^\.?\//, '');
+  return PROTECTED.some((re) => re.test(p));
+}
+
+/** `<kind words> <about> <32 hex>` -> the attempt; null for any other title (RunnerTaskTitles in RunnerTasks.cs). */
+export function parseTaskTitle(title: string): string | null {
+  const m = /^(?:plan|implement|weekly review) .+ ([0-9a-f]{32})$/.exec(title.trim());
+  return m ? m[1]! : null;
+}
+
+/** The tasks to start now: not taken by anybody, not running here, as many as there are free slots, oldest first. */
+export function decideTasks(asks: TaskAsk[], running: Set<string>, concurrency: number): TaskAsk[] {
+  const free = Math.max(0, concurrency - running.size);
+  return asks
+    .filter((a) => !a.pickedUpAt && !running.has(a.attemptId) && (a.kind === 'plan' || a.kind === 'implement' || a.kind === 'weekly-review'))
+    .sort((a, b) => a.askedAt.localeCompare(b.askedAt))
+    .slice(0, free);
+}
+
+/** What a task is about, for its prompt and its commits: the issue, or the incident. */
+export function taskSubject(req: { incident_id?: string; work_item?: { repository: string; number: number } | null }): { about: string; trailer: string; partOf: string | null } {
+  const item = req.work_item;
+  if (item && item.repository && item.number) {
+    const ref = `${item.repository}#${item.number}`;
+    return { about: `issue ${ref}`, trailer: `Hephaisto-Issue: ${ref}`, partOf: ref };
+  }
+  return { about: `incident ${req.incident_id ?? '(unknown)'}`, trailer: `Hephaisto-Incident: ${req.incident_id ?? '(unknown)'}`, partOf: null };
+}
+
+type Json = Record<string, unknown>;
+
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
+const strs = (v: unknown, items: number, max: number): string[] =>
+  Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, items).map((x) => (x as string).slice(0, max)) : [];
+
+/** The plan's contract result: the session's fields, checked, and the bookkeeping. A string: why there is none. */
+export function planResult(answer: Json, attemptId: string, analysedRef: string | null, contextSha: string | null): Json | string {
+  const outcomes = ['planned', 'not_a_code_problem', 'insufficient_context', 'failed'];
+  if (!outcomes.includes(answer.outcome as string)) return `the session answered no outcome of ${outcomes.join(', ')}`;
+  const v = (answer.verification ?? {}) as Json;
+  const levels = ['tests', 'build-only', 'typecheck-only', 'none'];
+  const files = strs(answer.files, 100, 500);
+  const touched = files.filter(protectedPath);
+  if (answer.outcome === 'planned' && touched.length) return `the plan touches protected paths: ${touched.join(', ')}`;
+  return {
+    contract_version: '1',
+    attempt_id: attemptId,
+    phase: 'plan',
+    outcome: answer.outcome,
+    summary: str(answer.summary, 4000) || '(no summary)',
+    root_cause: str(answer.root_cause, 4000),
+    confidence: typeof answer.confidence === 'number' ? Math.min(1, Math.max(0, answer.confidence)) : 0,
+    files,
+    steps: strs(answer.steps, 30, 2000),
+    verification: { level: levels.includes(v.level as string) ? v.level : 'none', not_verifiable: strs(v.not_verifiable, 20, 1000) },
+    needs_cait: answer.needs_cait === true,
+    notes: strs(answer.notes, 30, 2000),
+    questions: strs(answer.questions, 10, 1000),
+    analysed_ref: analysedRef,
+    context_sha: contextSha,
+    cost_usd: 0,
+    session_id: null,
+    error: typeof answer.error === 'string' && answer.error.trim() ? answer.error.slice(0, 4000) : null,
+    denied_tool_calls: [],
+  };
+}
+
+/** The verdict of an issue the session left out: a person decides. */
+function missingVerdict(issue: string): Json {
+  return { issue, group: 'unsure', close_reason: null, related: null, confidence: 'low', summary: 'Claude gave no verdict for this issue.', reason: 'The answer did not name this issue, so a person decides.', evidence: [], priority: null };
+}
+
+/**
+ * Exactly one verdict per batch issue, in the batch's order (as the coder's keepBatch did): one
+ * outside the batch or a second one is dropped, an issue without one is unsure and low, a close
+ * without a reason is unsure and low, a priority on a close and a reason on a bug or feature drop.
+ */
+export function keepBatch(answered: unknown, issues: { repository: string; number: number }[]): { verdicts: Json[]; dropped: number; missing: number } {
+  const refOf = (i: { repository: string; number: number }) => `${i.repository}#${i.number}`;
+  const batch = new Map(issues.map((i) => [refOf(i).toLowerCase(), refOf(i)]));
+  const byIssue = new Map<string, Json>();
+  const reasons = ['done', 'superseded', 'obsolete', 'duplicate', 'answered', 'stale'];
+  let dropped = 0;
+  for (const v of Array.isArray(answered) ? (answered as Json[]) : []) {
+    const issue = v && typeof v.issue === 'string' ? batch.get(v.issue.trim().toLowerCase()) : undefined;
+    const group = v?.group;
+    if (!issue || byIssue.has(issue) || (group !== 'close' && group !== 'bug' && group !== 'feature')) {
+      dropped++;
+      continue;
+    }
+    const related = typeof v.related === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]*$/.test(v.related.trim()) ? v.related.trim() : null;
+    const confidence = ['high', 'medium', 'low'].includes(v.confidence as string) ? v.confidence : 'low';
+    const priority = ['P0', 'P1', 'P2'].includes(v.priority as string) ? v.priority : null;
+    const base = { issue, related, confidence, summary: str(v.summary, 500) || '(no summary)', reason: str(v.reason, 2000) || '(no reason)', evidence: strs(v.evidence, 10, 300) };
+    if (group === 'close' && !reasons.includes(v.close_reason as string)) byIssue.set(issue, { ...base, group: 'unsure', close_reason: null, confidence: 'low', priority: null });
+    else if (group === 'close') byIssue.set(issue, { ...base, group, close_reason: v.close_reason, priority: null });
+    else byIssue.set(issue, { ...base, group, close_reason: null, priority });
+  }
+  let missing = 0;
+  const verdicts = issues.map((i) => {
+    const found = byIssue.get(refOf(i));
+    if (found) return found;
+    missing++;
+    return missingVerdict(refOf(i));
+  });
+  return { verdicts, dropped, missing };
+}
+
+/** A weekly review batch's contract result. */
+export function weeklyReviewResult(answer: Json, attemptId: string, issues: { repository: string; number: number }[], contextSha: string | null): Json | string {
+  if (answer.outcome !== 'reviewed' && answer.outcome !== 'failed') return 'the session answered no outcome of reviewed, failed';
+  const kept = answer.outcome === 'reviewed' ? keepBatch(answer.verdicts, issues) : { verdicts: [], dropped: 0, missing: 0 };
+  if (kept.dropped || kept.missing) log(`weekly review ${attemptId}: ${kept.dropped} verdict(s) dropped, ${kept.missing} issue(s) without one are unsure`);
+  return {
+    contract_version: '1',
+    attempt_id: attemptId,
+    phase: 'review',
+    outcome: answer.outcome,
+    verdicts: kept.verdicts,
+    clones: [],
+    cost_usd: 0,
+    billing: 'subscription',
+    turns: 0,
+    session_id: null,
+    context_sha: contextSha,
+    error: answer.outcome === 'failed' ? str(answer.error, 4000) || 'the session could not review the batch' : null,
+    denied_tool_calls: [],
+  };
+}
+
+/** An implementation's contract result, from the session's fields and what the runner did with its commits. */
+export function implementResult(
+  answer: Json,
+  attemptId: string,
+  done: { outcome: string; branch: string; prUrl: string | null; prNumber: number | null; baseCommit: string | null; files: string[]; error: string | null },
+): Json {
+  return {
+    contract_version: '1',
+    attempt_id: attemptId,
+    phase: 'implement',
+    outcome: done.outcome,
+    branch: done.branch,
+    pr_url: done.prUrl,
+    pr_number: done.prNumber,
+    base_commit: done.baseCommit,
+    files: done.files.slice(0, 200),
+    build_passed: answer.build_passed === true,
+    tests_passed: answer.tests_passed === true,
+    log_tail: str(answer.log_tail, 8192),
+    deviations: strs(answer.deviations, 20, 2000),
+    cost_usd: 0,
+    session_id: null,
+    error: done.error ?? (typeof answer.error === 'string' && answer.error.trim() ? answer.error.slice(0, 4000) : null),
+    denied_tool_calls: [],
+  };
+}
+
+/** The pull request's description: the session's, then what links it to the issue or the incident. */
+export function prBody(answer: Json, subject: { partOf: string | null; about: string }, attemptId: string): string {
+  const own = str(answer.pr_body, 50_000).trim() || '(the session wrote no description)';
+  const link = subject.partOf ? `Part of ${subject.partOf}` : `Hephaisto ${subject.about}`;
+  return `${own}\n\n---\n${link}\n\nOpened by Hephaisto's runner for code-fix attempt \`${attemptId}\`: a session on the developer machine implemented the approved plan.`;
+}
+
+/** The message a task session starts with: where its prompt is. */
+export function taskStartMessage(promptFile: string): string {
+  return `Hephaisto asks you for a task. Your instructions are in ${promptFile}: read the whole file first, then do what it says.`;
+}
+
+/** `agent-deck launch` for one task, in its directory, in the tasks group. */
+export function taskLaunchArgs(cfg: Pick<Config, 'taskGroup' | 'autoMode'>, ask: Pick<TaskAsk, 'model' | 'title'>, dir: string, messageFile: string): string[] {
+  const model = ask.model.trim();
+  if (model && !/^[A-Za-z0-9._:-]+$/.test(model)) throw new Error(`the model id ${JSON.stringify(model.slice(0, 40))} is not one`);
+  return [
+    'launch', '-t', ask.title, '-g', cfg.taskGroup, '-no-parent', '-no-assert-done', '-trust-folder',
+    '-c', 'claude', ...(model ? ['-model', model] : []), ...(cfg.autoMode ? ['-auto-mode'] : []),
+    '-message-file', messageFile, '-q', dir,
+  ];
+}
+
+/** The tasks that run here now, by attempt id. A restart forgets them; Hephaisto fails them at their deadline. */
+const tasking = new Map<string, Promise<void>>();
+const taskSlots = new Map<string, number>();
+
+/** dev-context for a session: a fresh shallow clone of the ref the request names, else this machine's checkout. */
+async function contextFor(cfg: Config, ctx: { repository_url?: string; ref?: string } | undefined, dir: string): Promise<string | null> {
+  if (ctx?.repository_url) {
+    try {
+      await git(['clone', '--quiet', '--depth', '1', '--branch', ctx.ref || 'main', ctx.repository_url, dir], undefined, 300_000);
+      return dir;
+    } catch {
+      // the local checkout below
+    }
+  }
+  const local = expand(join(cfg.checkoutRoot, 'dev-context'));
+  return checkoutOf(cfg, 'TrueRelevance/dev-context') ?? (existsSync(local) ? local : null);
+}
+
+const headOf = async (dir: string | null): Promise<string | null> =>
+  dir ? (await git(['rev-parse', 'HEAD'], dir).then((r) => r.stdout.trim(), () => '')) || null : null;
+
+/** The commit an incident's image was built from, when its tag is one; CI tags images with the commit sha. */
+export function imageCommit(image: unknown): string | null {
+  const tag = typeof image === 'string' ? (/:([^:/@]+)(?:@.*)?$/.exec(image)?.[1] ?? '') : '';
+  return /^[0-9a-f]{7,40}$/.test(tag) ? tag : null;
+}
+
+/**
+ * One task: a directory in its slot with the request, dev-context and - for a code fix - a clone
+ * of the repository; an agent-deck session in it until it wrote its answer or Hephaisto's
+ * deadline is near; then the contract result to Hephaisto. An implementation's commits are
+ * checked, pushed and opened as a pull request here, not by the session. Never throws.
+ */
+export async function runTask(cfg: Config, ask: TaskAsk, slot: number, answerBy: Date): Promise<void> {
+  const req = ask.request ?? {};
+  const dir = join(TASK_DIR, `slot-${slot}`);
+  const out = join(dir, 'out');
+  const repoDir = join(dir, 'repo');
+  const file = join(out, 'answer.json');
+  const requestFile = join(out, 'request.json');
+  const subject = taskSubject(req);
+  let result: Json | null = null;
+  let error: string | null = null;
+  let body: string | null = null;
+  const started = Date.now();
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    writeFileSync(requestFile, JSON.stringify(req, null, 2));
+    const context = await contextFor(cfg, req.context, join(dir, 'context'));
+    const contextSha = await headOf(context);
+    const vars: Record<string, string> = {
+      attempt_id: ask.attemptId,
+      about: subject.about,
+      request_file: requestFile,
+      answer_file: file,
+      context_dir: context ?? '(no dev-context on this machine)',
+      memory_dir: context ? join(context, 'memory') : '(none)',
+      checkout_root: expand(cfg.checkoutRoot),
+      today: new Date().toISOString().slice(0, 10),
+      trailer: `${subject.trailer}\nHephaisto-Attempt: ${ask.attemptId}`,
+    };
+
+    let cwd = context ?? out;
+    let analysedRef: string | null = null;
+    let baseCommit: string | null = null;
+    const repo = req.repository as { url: string; default_branch: string; branch: string } | undefined;
+    if (ask.kind !== 'weekly-review') {
+      if (!repo?.url || !repo.default_branch || !repo.branch) throw new Error('the request names no repository, default branch or branch');
+      const local = ask.repository ? checkoutOf(cfg, ask.repository) : null;
+      await git(['clone', '--quiet', ...(local ? ['--reference-if-able', local] : []), '--branch', repo.default_branch, repo.url, repoDir], undefined, 900_000);
+      baseCommit = await headOf(repoDir);
+      if (ask.kind === 'plan') {
+        const built = imageCommit(req.incident?.image);
+        if (built) await git(['checkout', '--quiet', '--detach', built], repoDir).catch(() => log(`${ask.title}: the image's commit ${built} is not in the repository; planning at ${repo.default_branch}`));
+        analysedRef = await headOf(repoDir);
+      } else {
+        await git(['checkout', '--quiet', '-b', repo.branch], repoDir);
+        analysedRef = typeof req.plan?.analysed_ref === 'string' ? req.plan.analysed_ref : baseCommit;
+      }
+      cwd = repoDir;
+      Object.assign(vars, { repo_dir: repoDir, analysed_ref: analysedRef ?? '(unknown)', default_branch: repo.default_branch, branch: repo.branch });
+    } else {
+      vars.issue_count = String(Array.isArray(req.issues) ? req.issues.length : 0);
+    }
+
+    const promptFile = join(out, 'prompt.md');
+    writeFileSync(promptFile, renderTemplate(promptTemplate(`${ask.kind}.md`, context), vars));
+    log(`${ask.title}: a session in ${cfg.taskGroup} until ${answerBy.toISOString().slice(11, 16)} UTC`);
+    await withMessageFile(taskStartMessage(promptFile), (msg) => run('agent-deck', taskLaunchArgs(cfg, ask, cwd, msg), { timeout: 180_000 }));
+
+    // A minute before Hephaisto's own deadline: the answer still has to reach it.
+    const deadline = Math.min(answerBy.getTime() - 60_000, started + 4 * 3600_000);
+    while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10_000));
+    if (!existsSync(file)) throw new Error('the session wrote no answer in time');
+    let answer: Json;
+    try {
+      answer = JSON.parse(readFileSync(file, 'utf8')) as Json;
+    } catch {
+      throw new Error('the session did not answer JSON');
+    }
+    if (!answer || typeof answer !== 'object') throw new Error('the session did not answer an object');
+
+    if (ask.kind === 'plan') {
+      const r = planResult(answer, ask.attemptId, analysedRef, contextSha);
+      if (typeof r === 'string') throw new Error(r);
+      result = r;
+    } else if (ask.kind === 'weekly-review') {
+      const r = weeklyReviewResult(answer, ask.attemptId, Array.isArray(req.issues) ? req.issues : [], contextSha);
+      if (typeof r === 'string') throw new Error(r);
+      result = r;
+    } else {
+      const r = await publish(cfg, ask, answer, repoDir, repo!, baseCommit, subject);
+      result = implementResult(answer, ask.attemptId, r.done);
+      body = r.body;
+    }
+
+    const leaked = secretsIn(JSON.stringify(result) + (body ?? ''), [cfg.cloudflareAccess?.clientSecret ?? '', await ghToken().catch(() => '')]);
+    if (leaked.length) throw new Error(`the answer was not handed over: it carries ${leaked.join(' and ')}`);
+    log(`${ask.title}: ${String(result.outcome)} after ${Math.round((Date.now() - started) / 1000)}s`);
+  } catch (e) {
+    error = (e as Error).message.split('\n')[0]!.slice(0, 500);
+    result = null;
+    log(`${ask.title} failed: ${error}`);
+  } finally {
+    await archiveSession(ask.title, cfg.taskGroup);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  try {
+    const said = await hephaisto<{ message?: string }>(cfg, await ghToken(), 'POST', `/api/runner/tasks/${ask.attemptId}`, {
+      attemptId: ask.attemptId,
+      runner: cfg.runner,
+      result,
+      error,
+      prBody: body,
+    });
+    log(`handed ${ask.title} to Hephaisto: ${said?.message ?? 'taken'}`);
+  } catch (e) {
+    log(`${ask.title} could not be handed to Hephaisto: ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+
+/** Whether Hephaisto still has the task open for this runner; false on a 404 or any error, so that a doubt pushes nothing. */
+export async function stillOpen(cfg: Config, attemptId: string): Promise<boolean> {
+  try {
+    await hephaisto(cfg, await ghToken(), 'GET', `/api/runner/tasks/${attemptId}`);
+    return true;
+  } catch (e) {
+    log(`task ${attemptId} is not open in Hephaisto any more: ${(e as Error).message.split('\n')[0]}`);
+    return false;
+  }
+}
+
+/**
+ * An implementation's commits, checked and published: on the assigned branch, at least one commit
+ * beyond the base, a clean tree, no protected path - then pushed (never forced) and opened as a
+ * ready pull request. A pull request that is open for the branch already is `already_exists`.
+ */
+async function publish(
+  cfg: Config,
+  ask: TaskAsk,
+  answer: Json,
+  repoDir: string,
+  repo: { url: string; default_branch: string; branch: string },
+  baseCommit: string | null,
+  subject: { partOf: string | null; about: string },
+): Promise<{ done: Parameters<typeof implementResult>[2]; body: string | null }> {
+  const done = { outcome: 'failed', branch: repo.branch, prUrl: null as string | null, prNumber: null as number | null, baseCommit, files: [] as string[], error: null as string | null };
+  const said = answer.outcome;
+  if (said === 'no_changes' || said === 'failed') return { done: { ...done, outcome: said as string }, body: null };
+  if (said !== 'pr_opened') return { done: { ...done, error: `the session answered no outcome of pr_opened, no_changes, failed` }, body: null };
+
+  const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], repoDir)).stdout.trim();
+  if (branch !== repo.branch) return { done: { ...done, error: `the session left the branch ${repo.branch} for ${branch}` }, body: null };
+  if ((await git(['status', '--porcelain'], repoDir)).stdout.trim()) return { done: { ...done, error: 'the session left uncommitted changes' }, body: null };
+  const commits = Number((await git(['rev-list', '--count', `${baseCommit}..HEAD`], repoDir)).stdout.trim());
+  done.files = (await git(['diff', '--name-only', `${baseCommit}..HEAD`], repoDir)).stdout.split('\n').map((f) => f.trim()).filter(Boolean);
+  if (!commits || !done.files.length) return { done: { ...done, outcome: 'no_changes', error: 'the session committed nothing' }, body: null };
+  const touched = done.files.filter(protectedPath);
+  if (touched.length) return { done: { ...done, outcome: 'policy_diff', error: `the change touches protected paths: ${touched.join(', ')}` }, body: null };
+
+  // Still Hephaisto's to publish? A task closed while the session ran - the issue taken back, the
+  // kill switch, a restart - is pushed nowhere: a coder Job was deleted in that case.
+  if (!(await stillOpen(cfg, ask.attemptId))) {
+    return { done: { ...done, error: 'Hephaisto closed the task while the session ran (taken back, stopped or restarted): nothing was pushed' }, body: null };
+  }
+
+  const owner = ask.repository!;
+  const view = async () =>
+    JSON.parse((await run('gh', ['pr', 'list', '--repo', owner, '--head', repo.branch, '--state', 'open', '--json', 'url,number,body', '--limit', '1'], { timeout: 60_000 })).stdout || '[]') as { url: string; number: number; body: string }[];
+  const before = await view();
+  await git(['push', '--quiet', 'origin', `HEAD:refs/heads/${repo.branch}`], repoDir, 300_000);
+  if (before[0]) return { done: { ...done, outcome: 'already_exists', prUrl: before[0].url, prNumber: before[0].number }, body: before[0].body };
+
+  const title = str(answer.pr_title, 200).trim() || `fix: ${subject.about}`;
+  const body = prBody(answer, subject, ask.attemptId);
+  const bodyFile = join(repoDir, '..', 'out', 'pr-body.md');
+  writeFileSync(bodyFile, body);
+  await run('gh', ['pr', 'create', '--repo', owner, '--base', repo.default_branch, '--head', repo.branch, '--title', title, '--body-file', bodyFile], { timeout: 120_000 });
+  const opened = (await view())[0];
+  if (!opened) return { done: { ...done, error: 'the pull request was opened, but GitHub does not list it' }, body: null };
+  log(`${ask.title}: opened ${opened.url}`);
+  return { done: { ...done, outcome: 'pr_opened', prUrl: opened.url, prNumber: opened.number }, body: opened.body };
+}
+
+/** A task's or review's session, archived: its run is over. A session that is gone already is fine. */
+async function archiveSession(title: string, group: string): Promise<void> {
+  try {
+    const s = (await allDeckSessions()).find((x) => x.group === group && x.title === title && !x.archived);
+    if (s) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+  } catch (e) {
+    log(`the session "${title}" could not be archived: ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+
+/** Takes the tasks there is room for and starts each in the background; sessions a restart left are archived. */
+async function startTasks(cfg: Config, token: string, asks: TaskAsk[]): Promise<void> {
+  const running = new Set([...tasking.keys()].map(attemptKey));
+  for (const s of await allDeckSessions()) {
+    const attempt = s.group === cfg.taskGroup && !s.archived ? parseTaskTitle(s.title) : null;
+    if (!attempt || running.has(attempt)) continue;
+    log(`archiving ${s.title}: no task runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (!cfg.dryRun) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 }).catch((e) => log(`it could not be archived: ${(e as Error).message.split('\n')[0]}`));
+  }
+  for (const ask of decideTasks(asks, new Set(tasking.keys()), cfg.taskConcurrency)) {
+    log(`taking ${ask.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    let answerBy: Date;
+    try {
+      const taken = await hephaisto<{ answerBy?: string | null }>(cfg, token, 'POST', `/api/runner/tasks/${ask.attemptId}/start?runner=${encodeURIComponent(cfg.runner)}`);
+      answerBy = taken?.answerBy ? new Date(taken.answerBy) : new Date(Date.now() + 30 * 60_000);
+    } catch (e) {
+      log(`${ask.title} is not ours to take: ${(e as Error).message.split('\n')[0]}`);
+      continue;
+    }
+    const slot = freeSlot(taskSlots.values());
+    taskSlots.set(ask.attemptId, slot);
+    tasking.set(
+      ask.attemptId,
+      runTask(cfg, ask, slot, answerBy).finally(() => {
+        tasking.delete(ask.attemptId);
+        taskSlots.delete(ask.attemptId);
+      }),
+    );
+  }
+}
+
 
 // ---------------------------------------------------------------------------------------------
 // One pass
@@ -1811,6 +2282,14 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     await startReviews(cfg, token, work.reviews ?? []);
   } catch (e) {
     problems.push(`the reviews could not be looked after: ${(e as Error).message.split('\n')[0]}`);
+  }
+
+  // --- 2d. tasks (rc25): code-fix plans and implementations and weekly review batches, each an
+  // agent-deck session in the tasks group, run in the background like the reviews
+  try {
+    await startTasks(cfg, token, work.tasks ?? []);
+  } catch (e) {
+    problems.push(`the tasks could not be looked after: ${(e as Error).message.split('\n')[0]}`);
   }
 
   // --- 3. each session's pull request, and the reviews it has not been handed

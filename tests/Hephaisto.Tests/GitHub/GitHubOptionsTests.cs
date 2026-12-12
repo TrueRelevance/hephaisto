@@ -56,7 +56,6 @@ public sealed class GitHubOptionsTests
             ("GitHub:Repositories:0", "Flou21/hephaisto-fixture-dotnet"),
             ("GitHub:Repositories:1", "TrueRelevance/dev-context"),
             ("GitHub:PollInterval", "00:00:05"),
-            ("GitHub:ProxyUrl", "http://hephaisto-coder-egress.hephaisto-coder.svc:3128"),
             ("GitHub:Approvers:0", "1001"),
             ("GitHub:Approvers:1", "2002")).GetRequiredService<IOptions<GitHubOptions>>().Value;
 
@@ -65,7 +64,6 @@ public sealed class GitHubOptionsTests
         options.BotLogin.Should().Be("hephaisto-bot");
         options.Repositories.Should().Equal("Flou21/hephaisto-fixture-dotnet", "TrueRelevance/dev-context");
         options.PollInterval.Should().Be(TimeSpan.FromSeconds(5));
-        options.ProxyUrl.Should().Be("http://hephaisto-coder-egress.hephaisto-coder.svc:3128");
         options.ApproverIds().Should().BeEquivalentTo([1001L, 2002L]);
         options.Problems().Should().BeEmpty();
     }
@@ -128,7 +126,6 @@ public sealed class GitHubOptionsTests
     [InlineData("GitHub:Approvers:0", "-5", "is not an account number")]
     [InlineData("GitHub:PollInterval", "00:00:01", "GitHub:PollInterval must be at least 5 seconds")]
     [InlineData("GitHub:ApiBaseUrl", "api.github.com", "is not an absolute http(s) URL")]
-    [InlineData("GitHub:ProxyUrl", "coder-egress:3128", "is not an absolute http(s) URL")]
     public void Enabled_and_unable_to_work_is_refused_at_startup_with_one_sentence(string key, string value, string sentence)
     {
         using var services = Services(With((key, value)));

@@ -55,7 +55,7 @@ public sealed class ReviewRunnerTests
         h.Launcher.Requests.SelectMany(r => r.Issues).Should().NotContain(i => i.Repository == "acme/legacy-ttd");
         h.Launcher.Requests.SelectMany(r => r.Issues).Single(i => i.Number == 431).Board!.Status.Should().Be("In review");
         h.Launcher.Requests.SelectMany(r => r.Issues).Single(i => i.Number == 160).Board.Should().BeNull();
-        h.Launcher.Deleted.Should().HaveCount(2, "every Job is removed once it answered");
+        h.Launcher.Tasks.All.Should().BeEmpty("every batch is closed once it answered");
     }
 
     [Fact]
@@ -195,7 +195,7 @@ public sealed class ReviewRunnerTests
         var run = await h.RunAsync();
 
         run.State.Should().Be(PlannerReviewRunState.Failed);
-        run.Problem.Should().Contain("could not be read");
+        run.Problem.Should().Contain("the session crashed");
         h.Store.Rows.Should().BeEmpty();
     }
 
@@ -494,6 +494,7 @@ public sealed class ReviewRunnerTests
             var options = new GitHubOptions
             {
                 Enabled = true,
+                Agents = new GitHubAgentOptions { Enabled = true },
                 ApiBaseUrl = "http://github-stand-in/github/api",
                 Token = "t",
                 Repositories = ["acme/api"],
@@ -520,7 +521,7 @@ public sealed class ReviewRunnerTests
                 Routes = [new NotificationRoute { Channel = NotificationChannelNames.TeamsBot, Events = [NotificationEvent.PlannerReviewFinished] }],
             };
 
-            var codeFix = new CodeFixOptions { Image = "hephaisto/coder:dev", ContextRepositoryUrl = "http://coder-git/dev-context.git", Namespace = "hephaisto-coder", Sdk = "fake" };
+            var codeFix = new CodeFixOptions { ContextRepositoryUrl = "http://coder-git/dev-context.git" };
             var store = new InMemoryReviewStore();
             var launcher = new ReviewLauncher();
             var clock = Given.Clock();
@@ -531,7 +532,7 @@ public sealed class ReviewRunnerTests
                 new PlannerServiceTests.StaticOptions<GitHubOptions>(options),
                 new PlannerServiceTests.StaticOptions<CodeFixOptions>(codeFix),
                 new PlannerServiceTests.StaticOptions<NotificationOptions>(notifications),
-                launcher,
+                launcher.Tasks,
                 store,
                 board,
                 clock,

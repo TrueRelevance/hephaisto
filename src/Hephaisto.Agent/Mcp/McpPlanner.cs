@@ -38,7 +38,7 @@ namespace Hephaisto.Agent.Mcp;
 /// </para>
 /// <para>
 /// <b>Asking Claude is the planner's button</b> (<see cref="TriageRunner.StartAsync"/>), with the
-/// approver role the console asks for it: a coder Job that spends the model budget and answers
+/// approver role the console asks for it: a session on the developer machine that answers
 /// with labels and one comment on the issue. It is how a failed analysis is asked for again.
 /// </para>
 /// </remarks>
@@ -530,9 +530,7 @@ public sealed partial class McpPlanner(
             throw new McpException($"Claude was not asked ({start.Outcome}): {start.Message}.");
         }
 
-        var where = start.Run!.OnRunner ? "on the developer machine" : $"in Job {start.Run.JobName}{(start.Run.Limited ? ", limited: without code or production" : string.Empty)}";
-
-        return Answer([$"Claude is reading {item.Reference} {where}"], null, actor, origin, item.ItemId,
+        return Answer([$"Claude is reading {item.Reference} on the developer machine"], null, actor, origin, item.ItemId,
             "This spends the model budget. The analysis takes a few minutes; it is a comment on the issue by Hephaisto's GitHub account, "
             + "and get_planner_issue shows it as analysis. One that fails leaves nothing on the issue: ask again.");
     }

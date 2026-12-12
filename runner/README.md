@@ -41,15 +41,33 @@ Every `intervalSeconds` it
    `reviewGroup` (`hephaisto-agents/reviews`), titled `review owner/repo#n round r <attempt>` or
    `second opinion ...`: Claude Code for Claude's models and the coder's default, Codex (sandboxed
    to the checkout and the answer directory, never asking) for OpenAI's. The session reads
-   Hephaisto's review prompt (`coder/prompts/pr-review.md`, or dev-context's own) from
+   Hephaisto's review prompt (`runner/prompts/pr-review.md`, or dev-context's own) from
    `slot-<n>/out/prompt.md` and writes its answer to `slot-<n>/out/answer.json`; the runner holds
    each comment to a line of the diff and hands the answer back (`POST /api/runner/review`), then
    archives the session and empties the slot. Hephaisto posts it. `reviewConcurrency` reviews run at
    a time, a pass does not wait for them, and a restart archives the sessions it left. A review that
-   carries a credential is not handed on. Not answered in time, it goes to Claude in a Job.
+   carries a credential is not handed on. There is no other place it runs (rc25): one nobody
+   takes in time is asked again, one that failed here fails its head until it is retried.
    A slot's path never changes, so each is trusted once: agent-deck does it for Claude; Codex asks
    "Trust this folder?" the first time it reviews in a slot - answer it in the session once;
-8. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
+8. runs Hephaisto's tasks (rc25, `tasks` in the work): what in-cluster coder Jobs did before - a
+   code fix's **plan** and **implement** phases and the **weekly review**'s batches (#312). It takes
+   each (`POST /api/runner/tasks/<attempt>/start`, which answers the deadline) and starts a Claude
+   session in group `taskGroup` (`hephaisto-agents/tasks`), titled by Hephaisto
+   (`plan owner/repo#n <attempt>`, `implement ...`, `weekly review batch i of n <attempt>`), in
+   `~/.config/hephaisto-runner/tasks/slot-<n>`: the request in `out/request.json`, dev-context in
+   `context/`, and for a plan or an implementation a clone of the repository in `repo/` (borrowing
+   the local checkout's objects) - a plan at the commit the incident's image was built from when
+   its tag names one, an implementation on its assigned branch `hephaisto/codefix-<id12>`. The
+   prompt (`runner/prompts/<kind>.md`, or dev-context's `prompts/`) tells the session to write
+   `out/answer.json`; the runner adds the contract's bookkeeping and answers
+   (`POST /api/runner/tasks/<attempt>`). For an implementation the session only commits: the
+   runner checks the branch, a clean tree, at least one commit and no protected path
+   (`.github/**`, `.claude/**`, `Dockerfile*`, ...), then pushes that one branch and opens the pull
+   request, ready for review, with the session's description and `Part of owner/repo#n`.
+   `taskConcurrency` tasks run at once. A task waits in Hephaisto until a runner takes it; a
+   Hephaisto restart forgets it, and the attempt or batch fails;
+9. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
    owner's group as `owned`.
 
 An investigation session calls the investigation's own tools through the runner:
@@ -62,15 +80,15 @@ node runner/hephaisto-runner.ts call <attempt> <tool> -      # the arguments on 
 It prints the tool's answer (`[step <id>] <tool>` first) and fails on a refusal. It reads the same
 `config.json`, so put `cloudflareAccess` there rather than only in the environment.
 
-It never merges, never pushes and never closes anything. Each agent is told the same: a person
-merges.
+It never merges and never closes anything, and it pushes only an implementation task's own
+branch. Each agent is told the same: a person merges.
 
 ## Setup
 
 Needs Node 22.6+ (it runs `hephaisto-runner.ts` as it is, with no dependencies), `gh` signed in
 as an account in `github.agents.logins`, `agent-deck`, and `tmux` - and for reviews by an OpenAI
 model the Codex CLI signed in (`codex login`; `codex exec` reads `~/.codex/auth.json`). It runs from
-its place in the repository: the review prompt is read from `../coder/prompts`.
+its place in the repository: the review and task prompts are read from `prompts/` beside it.
 
 ```sh
 mkdir -p ~/.config/hephaisto-runner
@@ -93,6 +111,8 @@ runner/start.sh                            # in tmux, for good
 | `reviewGroup` | the agent-deck group of the review sessions (default `<group>/reviews`); none of the agents' rules reaches it |
 | `reviewConcurrency` | reviews that run here at once, and so the number of review slots (default 2) |
 | `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
+| `taskGroup` | the agent-deck group of the task sessions (default `<group>/tasks`); none of the agents' rules reaches it |
+| `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2) |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
 Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub

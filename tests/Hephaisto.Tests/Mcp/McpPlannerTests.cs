@@ -271,16 +271,16 @@ public sealed class McpPlannerTests
     // --- asking Claude -------------------------------------------------------------------------
 
     [Fact]
-    public async Task Asking_claude_starts_the_planners_triage_job_audited_as_the_token_through_mcp()
+    public async Task Asking_claude_asks_the_developer_machine_audited_as_the_token_through_mcp()
     {
-        var (mcp, _, _, audit, launcher) = BuildWithTriage(triage: true);
+        var (mcp, _, _, audit, triage) = BuildWithTriage(triage: true);
 
         var result = await mcp.AnalyseAsync(Gateway, "acme/api#431", "Florian", Ct);
 
-        result.Done.Should().ContainSingle().Which.Should().StartWith("Claude is reading acme/api#431 in Job triage-");
+        result.Done.Should().ContainSingle().Which.Should().Be("Claude is reading acme/api#431 on the developer machine");
         result.RecordedAs.Value.Should().Be("mcp/litellm");
         result.Note.Should().Contain("model budget");
-        launcher.Request!.Issue.Number.Should().Be(431);
+        triage.ForRunner.Should().ContainSingle().Which.Number.Should().Be(431);
 
         var row = audit.Rows.Should().ContainSingle(r => r.Type == PlannerService.AuditTriage).Which;
         row.Actor.Should().Be("mcp/litellm");
@@ -297,12 +297,12 @@ public sealed class McpPlannerTests
     public async Task Asking_claude_needs_the_approver_role_and_an_install_that_asks()
     {
         var writer = new McpCaller("mcp/writer", "writer", McpTokenOptions.Shared, McpTokenOptions.Reader, MayWrite: true);
-        var (mcp, _, _, _, launcher) = BuildWithTriage(triage: true);
+        var (mcp, _, _, _, triage) = BuildWithTriage(triage: true);
 
         var reader = () => mcp.AnalyseAsync(writer, "acme/api#431", null, Ct);
 
         await reader.Should().ThrowAsync<McpException>().WithMessage("*needs the approver role*");
-        launcher.Spec.Should().BeNull("nothing was started");
+        triage.ForRunner.Should().BeEmpty("nothing was started");
 
         var (off, _, _, _, _) = BuildWithTriage(triage: false);
         var refused = () => off.AnalyseAsync(Gateway, "acme/api#431", null, Ct);
@@ -372,24 +372,22 @@ public sealed class McpPlannerTests
         return (mcp, planner, github, audit);
     }
 
-    private static (McpPlanner Mcp, PlannerService Planner, PlannerServiceTests.FakeGitHub GitHub, PlannerServiceTests.FakeAudit Audit, PlannerServiceTests.TriageLauncher Launcher) BuildWithTriage(bool triage) =>
+    private static (McpPlanner Mcp, PlannerService Planner, PlannerServiceTests.FakeGitHub GitHub, PlannerServiceTests.FakeAudit Audit, TriageRunner Triage) BuildWithTriage(bool triage) =>
         BuildWithReview(triage, new InMemoryReviewStore());
 
-    private static (McpPlanner Mcp, PlannerService Planner, PlannerServiceTests.FakeGitHub GitHub, PlannerServiceTests.FakeAudit Audit, PlannerServiceTests.TriageLauncher Launcher) BuildWithReview(
+    private static (McpPlanner Mcp, PlannerService Planner, PlannerServiceTests.FakeGitHub GitHub, PlannerServiceTests.FakeAudit Audit, TriageRunner Triage) BuildWithReview(
         bool triage, InMemoryReviewStore reviews)
     {
-        var (planner, github, clock, audit, scopes, options) = PlannerServiceTests.Parts(enabled: true, repositories: [], triage: triage);
-        var launcher = new PlannerServiceTests.TriageLauncher();
-        var codeFix = new CodeFixOptions { Image = "ghcr.io/x/coder:1", ContextRepositoryUrl = "https://github.com/acme/dev-context", Sdk = "fake" };
-        var runner = new TriageRunner(
-            scopes, new PlannerServiceTests.StaticOptions<GitHubOptions>(options), new PlannerServiceTests.StaticOptions<CodeFixOptions>(codeFix),
-            launcher, planner, clock, NullLogger<TriageRunner>.Instance);
+        var (planner, github, clock, audit, scopes, options) = PlannerServiceTests.Parts(
+            enabled: true, repositories: [], triage: triage, presence: new PlannerServiceTests.Presence("macstudio"));
+        var codeFix = new CodeFixOptions { ContextRepositoryUrl = "https://github.com/acme/dev-context" };
+        var runner = new TriageRunner(scopes, new PlannerServiceTests.StaticOptions<GitHubOptions>(options), planner, clock, NullLogger<TriageRunner>.Instance);
 
         var githubOptions = new PlannerServiceTests.StaticOptions<GitHubOptions>(options);
         var reviewRunner = new ReviewRunner(
             scopes, githubOptions, new PlannerServiceTests.StaticOptions<CodeFixOptions>(codeFix),
             new PlannerServiceTests.StaticOptions<NotificationOptions>(new NotificationOptions()),
-            new ReviewLauncher(), reviews, new ReviewBoardStub(null), clock, NullLogger<ReviewRunner>.Instance);
+            new ReviewLauncher().Tasks, reviews, new ReviewBoardStub(null), clock, NullLogger<ReviewRunner>.Instance);
 
         var mcp = new McpPlanner(
             planner,
@@ -399,6 +397,6 @@ public sealed class McpPlannerTests
             new PlannerServiceTests.StaticOptions<NotificationOptions>(new NotificationOptions { BaseUrl = "https://hephaisto.example" }),
             new HttpContextAccessor());
 
-        return (mcp, planner, github, audit, launcher);
+        return (mcp, planner, github, audit, runner);
     }
 }

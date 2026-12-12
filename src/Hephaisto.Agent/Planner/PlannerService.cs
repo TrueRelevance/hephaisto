@@ -863,7 +863,7 @@ public sealed class PlannerService(
         await AuditAsync(AuditTriaged, requestedBy,
             $"Claude analysed {issue.Repository}#{issue.Number}{(labels.Count > 0 ? $" and labelled it {string.Join(", ", labels)}" : string.Empty)}",
             issue.Repository, issue.Number, issue.Url, null,
-            new { attempt = result.AttemptId, labels, cost = result.CostUsd, billing = result.Billing, runner = note?.Runner, limited = note?.Limited ?? false }, ct).ConfigureAwait(false);
+            new { attempt = result.AttemptId, labels, cost = result.CostUsd, billing = result.Billing, runner = note?.Runner }, ct).ConfigureAwait(false);
 
         var refused = new List<string>();
 
