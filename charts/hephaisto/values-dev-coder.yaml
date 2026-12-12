@@ -32,8 +32,10 @@ codeFix:
     - application
     - config
 
-  # Haiku for the dev loop: the cheapest Claude model that can read a stack trace and fix a null.
-  model: claude-haiku-4-5-20251001
+  # Claude Code's own default on the developer machine (rc25): a session runs on the subscription,
+  # so a cheaper model saves nothing - and Haiku has no auto mode, so its session stops at its
+  # first permission prompt and answers nothing.
+  model: ""
   # Tight caps for the dev loop: the runner aborts a phase that reaches its cap and reports it,
   # and Hephaisto starts nothing once a day's spend is reached. attemptsPerRepositoryPerDay stays
   # generous because the e2e starts several attempts on one fixture repository per run.

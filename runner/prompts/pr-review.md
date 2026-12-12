@@ -1,6 +1,5 @@
 <!-- The pull request review prompt (v0.16.0; two verdicts and findings to fix, rc24): an open pull request in a listed repository, reviewed
-     independently of whoever wrote it. A file of this name in dev-context/prompts replaces this
-     one. Placeholders: attempt_id, pr_ref, pull_request_element, previous_reviews, repo_dir,
+     independently of whoever wrote it. Placeholders: attempt_id, pr_ref, pull_request_element, previous_reviews, repo_dir,
      diff_file, diff_size, files_changed, base_sha, head_sha, context_dir, memory_dir,
      result_schema. -->
 # Review pull request {{pr_ref}}, attempt {{attempt_id}}

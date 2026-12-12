@@ -786,7 +786,7 @@ test('a task session is launched with Claude in the tasks group, never asking fo
 
 test('the three task prompts exist and name every place their session needs', () => {
   for (const name of ['plan.md', 'implement.md', 'weekly-review.md', 'pr-review.md']) {
-    const text = renderTaskTemplate(promptTemplate(name, null), { answer_file: '/out/answer.json', request_file: '/out/request.json' });
+    const text = renderTaskTemplate(promptTemplate(name), { answer_file: '/out/answer.json', request_file: '/out/request.json' });
     assert.ok(text.length > 500, name);
     assert.doesNotMatch(text, /\{\{/, name);
     if (name !== 'pr-review.md') {

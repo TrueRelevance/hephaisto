@@ -132,7 +132,7 @@ implementation once a person approved the plan (`implement`), and a batch of the
 1. The runner takes one with `POST /api/runner/tasks/<attempt>/start` and starts a session in the
    group `<group>/tasks`, at most `taskConcurrency` (2) at once, titled by the kind, what it is
    about and the attempt: `plan acme/api#12 <attempt>`, `weekly review batch 1 of 3 <attempt>`.
-   The prompt is `runner/prompts/<kind>.md`, or a file of that name in dev-context's `prompts/`.
+   The prompt is `runner/prompts/<kind>.md`.
 2. A plan and a review batch are read-only. A plan and an implementation work in a fresh clone of
    the repository in the task's slot (`~/.config/hephaisto-runner/tasks/slot-<n>`), borrowing the
    local checkout's objects; an implementation commits on the attempt's branch,

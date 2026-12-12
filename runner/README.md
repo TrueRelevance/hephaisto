@@ -41,7 +41,7 @@ Every `intervalSeconds` it
    `reviewGroup` (`hephaisto-agents/reviews`), titled `review owner/repo#n round r <attempt>` or
    `second opinion ...`: Claude Code for Claude's models and the coder's default, Codex (sandboxed
    to the checkout and the answer directory, never asking) for OpenAI's. The session reads
-   Hephaisto's review prompt (`runner/prompts/pr-review.md`, or dev-context's own) from
+   Hephaisto's review prompt (`runner/prompts/pr-review.md`) from
    `slot-<n>/out/prompt.md` and writes its answer to `slot-<n>/out/answer.json`; the runner holds
    each comment to a line of the diff and hands the answer back (`POST /api/runner/review`), then
    archives the session and empties the slot. Hephaisto posts it. `reviewConcurrency` reviews run at
@@ -59,7 +59,7 @@ Every `intervalSeconds` it
    `context/`, and for a plan or an implementation a clone of the repository in `repo/` (borrowing
    the local checkout's objects) - a plan at the commit the incident's image was built from when
    its tag names one, an implementation on its assigned branch `hephaisto/codefix-<id12>`. The
-   prompt (`runner/prompts/<kind>.md`, or dev-context's `prompts/`) tells the session to write
+   prompt (`runner/prompts/<kind>.md`) tells the session to write
    `out/answer.json`; the runner adds the contract's bookkeeping and answers
    (`POST /api/runner/tasks/<attempt>`). For an implementation the session only commits: the
    runner checks the branch, a clean tree, at least one commit and no protected path
@@ -112,7 +112,7 @@ runner/start.sh                            # in tmux, for good
 | `reviewConcurrency` | reviews that run here at once, and so the number of review slots (default 2) |
 | `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
 | `taskGroup` | the agent-deck group of the task sessions (default `<group>/tasks`); none of the agents' rules reaches it |
-| `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2) |
+| `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
 Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub

@@ -1,5 +1,5 @@
 <!-- An approved plan, carried out (rc25: a runner task, the coder Job's implement phase before).
-     A file of this name in dev-context/prompts replaces this one. Placeholders: attempt_id,
+     Placeholders: attempt_id,
      about, request_file, repo_dir, branch, default_branch, analysed_ref, trailer, context_dir,
      memory_dir, answer_file. -->
 # Implement the approved plan: {{about}}, attempt {{attempt_id}}

@@ -1,5 +1,4 @@
-<!-- A batch of the weekly issue review (#312; rc25: a runner task, a coder Job before). A file
-     of this name in dev-context/prompts replaces this one. Placeholders: attempt_id, issue_count,
+<!-- A batch of the weekly issue review (#312; rc25: a runner task, a coder Job before). Placeholders: attempt_id, issue_count,
      request_file, today, context_dir, memory_dir, checkout_root, answer_file. -->
 # Review {{issue_count}} open issues, attempt {{attempt_id}}
 

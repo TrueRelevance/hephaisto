@@ -1285,15 +1285,17 @@ export function renderTemplate(template: string, vars: Record<string, string>): 
   return template.replace(/<!--[\s\S]*?-->\s*/g, '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k: string) => vars[k] ?? '');
 }
 
-/** A prompt of runner/prompts (`pr-review.md`, `plan.md`, ...), or dev-context's own of that name when it has one. */
-export function promptTemplate(name: string, contextDir: string | null): string {
-  const own = contextDir ? join(contextDir, 'prompts', name) : null;
-  return readFileSync(own && existsSync(own) ? own : fileURLToPath(new URL(`./prompts/${name}`, import.meta.url)), 'utf8');
+/**
+ * A prompt of runner/prompts (`pr-review.md`, `plan.md`, ...). Only there (rc25): dev-context's
+ * prompts/ held the coder Job's templates, with other placeholders and another answer.
+ */
+export function promptTemplate(name: string): string {
+  return readFileSync(fileURLToPath(new URL(`./prompts/${name}`, import.meta.url)), 'utf8');
 }
 
-/** The review prompt (runner/prompts/pr-review.md), or dev-context's own when it has one. */
-export function reviewTemplate(contextDir: string | null): string {
-  return promptTemplate('pr-review.md', contextDir);
+/** The review prompt, runner/prompts/pr-review.md. */
+export function reviewTemplate(): string {
+  return promptTemplate('pr-review.md');
 }
 
 /** Claude Code reviews with Claude's models and the coder's default (no model id); Codex with any other (#346). */
@@ -1477,7 +1479,7 @@ export async function runReview(cfg: Config, ask: ReviewAsk, slot: number): Prom
 
     const lines = commentableLines(diff);
     const size = Buffer.byteLength(diff);
-    const prompt = renderTemplate(reviewTemplate(context), {
+    const prompt = renderTemplate(reviewTemplate(), {
       attempt_id: ask.attemptId,
       pr_ref: ref,
       pull_request_element: pullRequestElement(req),
@@ -1845,7 +1847,7 @@ export async function runTask(cfg: Config, ask: TaskAsk, slot: number, answerBy:
     }
 
     const promptFile = join(out, 'prompt.md');
-    writeFileSync(promptFile, renderTemplate(promptTemplate(`${ask.kind}.md`, context), vars));
+    writeFileSync(promptFile, renderTemplate(promptTemplate(`${ask.kind}.md`), vars));
     log(`${ask.title}: a session in ${cfg.taskGroup} until ${answerBy.toISOString().slice(11, 16)} UTC`);
     await withMessageFile(taskStartMessage(promptFile), (msg) => run('agent-deck', taskLaunchArgs(cfg, ask, cwd, msg), { timeout: 180_000 }));
 

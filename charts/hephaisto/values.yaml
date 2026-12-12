@@ -721,7 +721,8 @@ codeFix:
   allowUnauthenticatedApproval: false
 
   # The Claude model a task's session is started with: a model id such as claude-opus-5-5, or a
-  # Claude Code alias (haiku, sonnet, opus). Empty lets Claude Code on the developer machine pick.
+  # Claude Code alias (sonnet, opus). Empty lets Claude Code on the developer machine pick. The
+  # session runs in auto mode: a model without it (Haiku) stops at its first permission prompt.
   model: ""
 
 # -----------------------------------------------------------------------------------------

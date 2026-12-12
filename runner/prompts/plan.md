@@ -1,5 +1,4 @@
-<!-- A code fix's plan (rc25: a runner task, the coder Job's plan phase before). A file of this
-     name in dev-context/prompts replaces this one. Placeholders: attempt_id, about, request_file,
+<!-- A code fix's plan (rc25: a runner task, the coder Job's plan phase before). Placeholders: attempt_id, about, request_file,
      repo_dir, analysed_ref, default_branch, branch, context_dir, memory_dir, answer_file. -->
 # Plan a change: {{about}}, attempt {{attempt_id}}
 
