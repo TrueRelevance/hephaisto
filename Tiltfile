@@ -68,16 +68,10 @@ config.define_bool('observability', args = False, usage = 'Prometheus, Grafana, 
 config.define_bool('tracing',       args = False, usage = 'Tempo + the Aspire dashboard')
 config.define_bool('agent',         args = False, usage = 'Postgres and the Hephaisto pod')
 config.define_bool('chaos',         args = False, usage = 'Register the chaos fixtures (still manual-trigger)')
-# The code-fix stage (v0.9.0). Off by default: it builds a ~1.3 GB image, and with coder-sdk=real
-# every eligible incident spends subscription quota.
-config.define_bool('coder',         args = False, usage = 'Code fixes: coder image, coder-git server, codeFix.enabled')
+# The code-fix stage (v0.9.0). Since rc25 its plans and implementations are runner tasks: a
+# runner on the developer machine (runner/) pointed at this agent takes them; nothing runs here.
+config.define_bool('coder',         args = False, usage = 'Code fixes: codeFix.enabled (runner tasks)')
 config.define_string('coder-mode',  args = False, usage = 'codeFix.mode: off | plan | pr (default plan)')
-config.define_string('coder-sdk',   args = False, usage = 'codeFix.sdk: fake ($0 scripted plumbing, default) | real')
-# Investigation in a Job (v0.12.0 F5). Needs `coder`: the investigator Job borrows its image,
-# namespace and Secret. investigator-sdk=fake is a $0 scripted investigator that still calls the
-# agent's real investigator endpoint; real spends subscription quota on every investigation.
-config.define_bool('investigator',     args = False, usage = 'investigation.job.enabled with executor job (needs coder)')
-config.define_string('investigator-sdk', args = False, usage = 'investigation.job.sdk: fake ($0 scripted, default) | real')
 # The agent's own model. Defaults to whatever `coder` is, because a code-fix run is an
 # investigation first, and this project's dev cluster does not investigate with Gemini.
 config.define_bool('local-llm',     args = False, usage = 'Investigate with the local Ollama (gpt-oss:120b) at host-ip:11434')
@@ -99,12 +93,10 @@ config.define_bool('mcp',           args = False, usage = 'The MCP endpoint on 8
 # planned, and approved in a comment.
 #   off       (default)
 #   stand-in  against infra/e2e/teams-stand-in.yaml, whose pod is GitHub too (GitHubStandIn.cs,
-#             Service github-stand-in) - no account, nothing leaves the cluster. It is what
-#             scripts/e2e/issues-local.sh runs against.
-#   live      against github.com: the real bot account, its two tokens, the real `gh`
-#             (charts/hephaisto/values-dev-github-live.yaml). For scripts/e2e/github-live.sh and
-#             nothing else: it lists ONE repository, the sandbox, and needs `coder`. The Secrets
-#             are made by hand; see that file's header.
+#             Service github-stand-in) - no account, nothing leaves the cluster.
+#   live      against github.com: the real bot account and its token
+#             (charts/hephaisto/values-dev-github-live.yaml). It lists ONE repository, the
+#             sandbox, and needs `coder`. The Secret is made by hand; see that file's header.
 config.define_string('github',      args = False, usage = 'GitHub issues as work: off | stand-in | live (default off)')
 # The planner (v0.15.0, #300) against a real project on github.com, for scripts/e2e/planner-live.sh.
 # Needs "github": "live" and a Secret made by hand; charts/hephaisto/values-dev-planner-live.yaml
@@ -121,10 +113,7 @@ agent         = cfg.get('agent', True)
 chaos         = cfg.get('chaos', False)
 coder         = cfg.get('coder', False)
 coder_mode    = cfg.get('coder-mode', 'plan')
-coder_sdk     = cfg.get('coder-sdk', 'fake')
 local_llm     = cfg.get('local-llm', coder)
-investigator  = cfg.get('investigator', False)
-investigator_sdk = cfg.get('investigator-sdk', 'fake')
 teams_bot     = cfg.get('teams-bot', 'off')
 pager_e2e     = cfg.get('pager-e2e', False)
 mcp           = cfg.get('mcp', False) or pager_e2e
@@ -143,15 +132,9 @@ if github not in ['off', 'stand-in', 'live']:
 if planner_live and github != 'live':
     fail('planner-live needs github=live: it layers a real project over the live tier. With github=stand-in the planner already runs, against the stand-in\'s board.')
 if github == 'live' and not coder:
-    fail('github=live needs coder: an issue is planned and implemented by a coder Job, and the live tier is about its real `gh`.')
+    fail('github=live needs coder: the live tier maps the sandbox repository for code fixes.')
 if github == 'live' and pager_e2e:
     fail('github=live and pager-e2e do not go together: the pager suite replaces the model and every window under a run against github.com.')
-if coder_sdk not in ['fake', 'real']:
-    fail("coder-sdk must be fake or real - got '%s'" % coder_sdk)
-if investigator_sdk not in ['fake', 'real']:
-    fail("investigator-sdk must be fake or real - got '%s'" % investigator_sdk)
-if investigator and not coder:
-    fail('investigator needs coder: the investigator Job borrows the coder image, namespace and Secret.')
 
 # --- namespaces ---------------------------------------------------------------------------
 
@@ -379,70 +362,11 @@ if agent:
                 chart_set.append('extraEnv[%d].value=http://%s:11434/v1' % (i, HOST_IP))
 
     # --- the code-fix stage -----------------------------------------------------------------
-    #
-    # Two images, built two different ways, and the difference is the point:
-    #
-    #   hephaisto/coder      is NOT a workload anything here deploys - the AGENT creates Jobs from
-    #                        it, naming it in an env var (CodeFix__Image). custom_build could be
-    #                        made to follow it there (match_in_env_vars=True), but then every
-    #                        coder rebuild rewrites the agent Deployment's env and restarts the
-    #                        agent, and a broken coder Dockerfile blocks every agent deploy. So a
-    #                        plain local_resource builds a FIXED tag,
-    #                        hephaisto/coder:dev, straight into this node's docker daemon (Rancher
-    #                        Desktop's k3s runs on the same moby daemon, which is also why the
-    #                        agent's disable_push build works), and values-dev-coder.yaml asks for
-    #                        exactly that tag with pullPolicy Never. The next Job after a rebuild
-    #                        picks it up; the agent does not restart. Nothing is pushed anywhere.
-    #
-    #   hephaisto/coder-git  IS a workload, so it is a normal custom_build with disable_push.
+    # Plans and implementations are runner tasks on the developer machine (rc25): nothing to
+    # build or deploy here beyond the agent's own settings.
     if coder:
         chart_values.append('charts/hephaisto/values-dev-coder.yaml')
         chart_set.append('codeFix.mode=%s' % coder_mode)
-        chart_set.append('codeFix.sdk=%s' % coder_sdk)
-        # The shim follows where the repositories live, not which SDK runs: every dev mapping points
-        # at the in-cluster git server, which real gh refuses, so a real-model run would push its
-        # branch and then fail at `gh pr create`. With github=live the one repository is on
-        # github.com, and running the real gh against it is what that mode is for.
-        if github != 'live':
-            chart_set.append('codeFix.gh=shim')
-        if investigator:
-            chart_values.append('charts/hephaisto/values-dev-investigator.yaml')
-            chart_set.append('investigation.job.sdk=%s' % investigator_sdk)
-
-        local_resource(
-            'coder-image',
-            cmd = 'docker build -q -t hephaisto/coder:dev coder',
-            deps = ['coder'],
-            ignore = ['coder/node_modules', 'coder/dist', 'coder/coverage'],
-            labels = ['coder'],
-        )
-
-        # Seeded at build time from local checkouts (FIXTURE_REPO, DEV_CONTEXT_REPO - see the
-        # script). The seed/ output is deliberately NOT a dep: the build writes it, and a dep on
-        # it would rebuild forever. Re-seed after committing to the fixture repo or dev-context
-        # with `tilt trigger coder-git`; that also resets every pushed branch.
-        custom_build(
-            'hephaisto/coder-git',
-            'scripts/coder-git-seed.sh && docker build -t $EXPECTED_REF infra/coder/git-server',
-            deps = [
-                'scripts/coder-git-seed.sh',
-                'infra/coder/git-server/Dockerfile',
-                'infra/coder/git-server/lighttpd.conf',
-                'infra/coder/git-server/entrypoint.sh',
-                'infra/coder/git-server/index.cgi',
-            ],
-            disable_push = True,
-        )
-        k8s_yaml('infra/coder/git-server/git-server.yaml')
-        k8s_resource(
-            'coder-git',
-            objects = [
-                'coder-git-ingress:networkpolicy',
-                'coder-git-dev-egress:networkpolicy',
-                'coder-git-dev-proxy-egress:networkpolicy',
-            ],
-            labels = ['coder'],
-        )
 
     # --- the Teams bot -----------------------------------------------------------------------
     #
@@ -508,24 +432,17 @@ if agent:
     # its token the stand-in's GITHUB_STANDIN_TOKEN - by the chart's own secretKeyRef, from the
     # Secret hephaisto-github-stand-in that is applied with the stand-in below - and the account
     # it polls for the stand-in's GITHUB_STANDIN_BOT_LOGIN (infra/e2e/teams-stand-in.yaml).
-    # scripts/e2e/issues-local.sh reads GitHub__ApiBaseUrl off the Deployment to tell which
-    # GitHub an agent talks to; if the variable gets another name, change it there too.
     if github == 'stand-in':
         chart_values.append('charts/hephaisto/values-dev-github.yaml')
-        # Asking Claude about an issue runs as a coder Job, so only with the coder on - and with
-        # coder-sdk=fake it is the scripted answer of coder/fake-scripts/default.triage.json, $0.
-        # So is the weekly review (#312), whose verdicts are then coder/fake-scripts/default.review.json;
-        # scripts/e2e/ui/tests/planner-review.spec.ts is how it is accepted.
-        if coder:
-            chart_set.append('github.planner.triage.enabled=true')
-            chart_set.append('github.planner.review.enabled=true')
+        # Asking Claude about an issue and the weekly review (#312) run on the developer machine:
+        # values-dev-github.yaml turns coding agents on, so a runner pointed at this agent takes
+        # them; without one an ask waits and then fails.
+        chart_set.append('github.planner.triage.enabled=true')
+        chart_set.append('github.planner.review.enabled=true')
 
-    # Live: github.com itself, through the coder's egress proxy, with the token of the Secret
-    # hephaisto-github - made by hand and applied by nobody here. Layered after
-    # values-dev-coder.yaml, whose context ref and workload mappings it replaces. The stand-in
-    # pod is not applied for it (Teams' still is, when teams-bot says so).
-    # scripts/e2e/github-live.sh reads GitHub__ApiBaseUrl, GitHub__Repositories__*,
-    # GitHub__Approvers__* and CodeFix__Sdk off the Deployment and refuses anything but this.
+    # Live: github.com itself, with the token of the Secret hephaisto-github - made by hand and
+    # applied by nobody here. Layered after values-dev-coder.yaml, whose workload mappings it
+    # replaces. The stand-in pod is not applied for it (Teams' still is, when teams-bot says so).
     if github == 'live':
         chart_values.append('charts/hephaisto/values-dev-github-live.yaml')
 
@@ -601,26 +518,6 @@ if agent:
         new_name = 'hephaisto-rbac',
         labels = ['agent'],
     )
-
-    if coder:
-        # The chart's code-fix objects in the coder namespace. The squid Deployment is its own
-        # resource (hephaisto-coder-egress) because it is a workload; the rest - the one Role
-        # that grants `create jobs`, the coder's unbound ServiceAccount, the policies, the NuGet
-        # cache - are grouped here so the UI shows them as one thing.
-        k8s_resource(
-            objects = [
-                'hephaisto-codefix:role:hephaisto-coder',
-                'hephaisto-codefix:rolebinding:hephaisto-coder',
-                'hephaisto-coder:serviceaccount:hephaisto-coder',
-                'hephaisto-coder:networkpolicy:hephaisto-coder',
-                'hephaisto-coder-egress:networkpolicy:hephaisto-coder',
-                'hephaisto-coder-egress:configmap:hephaisto-coder',
-                'hephaisto-coder-nuget:persistentvolumeclaim:hephaisto-coder',
-            ],
-            new_name = 'coder-rbac',
-            labels = ['coder'],
-        )
-        k8s_resource('hephaisto-coder-egress', labels = ['coder'])
 
     if observability:
         # These need the Prometheus Operator's CRDs to exist before they can be applied at

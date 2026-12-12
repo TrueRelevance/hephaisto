@@ -124,7 +124,7 @@
       "name": "list_code_fixes",
       "needs": "reader",
       "readOnly": true,
-      "description": "List code fixes across incidents and GitHub issues, newest first: the attempts of the coder to plan and implement a fix in a repository, filtered by state (planning, plan ready, implementing, pull request opened, failed, denied), repository, workload, incident and time range. Returns state, repository, branch, summary, the incident or the issue it is for, pull request URL and cost. Paged. Answers which pull requests (PR) were opened and which plans wait for a person."
+      "description": "List code fixes across incidents and GitHub issues, newest first: the attempts to plan and implement a fix in a repository, each phase a session on the developer machine, filtered by state (planning, plan ready, implementing, pull request opened, failed, denied), repository, workload, incident and time range. Returns state, repository, branch, summary, the incident or the issue it is for, pull request URL and cost. Paged. Answers which pull requests (PR) were opened and which plans wait for a person."
     },
     {
       "name": "get_code_fix",
@@ -190,7 +190,7 @@
       "name": "analyse_planner_issue",
       "needs": "approver",
       "readOnly": false,
-      "description": "Analyse and plan a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Analyse and plan button. A session on the developer machine reads the issue with its comments, the code and production's metrics and logs, answers what is asked and writes an implementation plan, and Hephaisto posts the repository's labels and one analysis comment with the plan on the issue; a coding agent the issue is handed to starts from that plan. When no developer machine takes it, a coder Job answers from the issue and dev-context only, marked as limited and without a plan. get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token."
+      "description": "Analyse and plan a GitHub issue of the planning board with Claude (retry, re-run, ask again): the planner's Analyse and plan button. A session on the developer machine reads the issue with its comments, the code and production's metrics and logs, answers what is asked and writes an implementation plan, and Hephaisto posts the repository's labels and one analysis comment with the plan on the issue; a coding agent the issue is handed to starts from that plan. When no developer machine takes it within 30 minutes, the ask fails and can be made again. get_planner_issue shows it. This spends the model budget (tokens and cost). Needs the approver role. Refused while Claude is already at the issue or at as many issues as may run at once. Written to the audit trail as this token."
     },
     {
       "name": "message_planner_agent",

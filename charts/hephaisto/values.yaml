@@ -225,7 +225,7 @@ mcp:
   #    subject: flo
   #    role: approver
   # Who may reach the port, when networkPolicy.enabled. Nobody by default: list the gateway's
-  # namespace. Never the coder's - the chart refuses it, the coder gets no route to the agent.
+  # namespace.
   networkPolicy:
     fromNamespaces: []
     fromCIDRs: []
@@ -288,57 +288,27 @@ investigation:
   # than naming a namespace that exists on one development machine.
   inScopeNamespaces: []
 
-  # Investigation in a Job (v0.12.0 F5). The investigation's model loop runs as Claude Code in a
-  # Job next to the coder - on the subscription token in secrets.codeFix - while Hephaisto serves
-  # it the same read-only tools over an internal port and grounds its conclusion as it always has.
-  # Off renders nothing: every investigation runs in-process, as in v0.11.
+  # Investigation on the developer machine (v0.12.0 F5 as an in-cluster Job; since rc25 only
+  # the runner). The investigation's model loop runs as Claude Code in a read-only session on the
+  # developer machine (github.agents) - with the code, the memory, Grafana and the MCP endpoints -
+  # while Hephaisto serves it the investigation's own tools through the runner and grounds its
+  # conclusion as it always has. Off renders nothing: every investigation runs in-process.
   #
-  # Needs codeFix.enabled: the Job borrows the coder's namespace, image, ServiceAccount, Secret
-  # and egress proxy. It needs no mode of the code-fix stage - codeFix.mode off is fine.
+  # An investigation that no runner takes within pickUpWithin, or whose session misses
+  # runnerDeadline, ends without a conclusion and escalates; there is no fallback.
   job:
     enabled: false
-    # inprocess | job - the env arm. The switch ConfigMap's investigationExecutor key is the other,
-    # most restrictive winning, so enabling the infrastructure and switching investigations over
-    # are two separate acts, and either arm takes it back to inprocess.
+    # inprocess | job (job = the developer machine) - the env arm. The switch ConfigMap's
+    # investigationExecutor key is the other, most restrictive winning, so either arm takes it
+    # back to inprocess. With github.agents off it is in-process whatever this says.
     executor: inprocess
-    # The investigator port: /investigate and nothing else, admitted only from investigator pods.
-    port: 8084
-    # The Claude model the investigator runs (an id, or a CLI alias such as opus). Independent of
-    # codeFix.model. Empty lets the CLI choose the account default.
-    model: ""
-    # real | fake. fake runs scripted, $0 - dev and CI only.
-    sdk: real
-    # Per run. On a subscription the cost is notional, but it still caps what one run may use.
-    maxCostUsd: 2
+    # The cap on the session's calls of the investigation's tools.
     maxTurns: 60
-    deadline: "00:15:00"
-    # Storm control. What a run that cannot have a slot does is overflow, below.
-    concurrentJobs: 1
-    jobsPerHour: 20
-    # With every slot taken or the hourly cap reached: "inprocess" investigates with the in-process
-    # model, "wait" holds the investigation until a Job slot frees, so the in-process model is
-    # never called (set fallbackToInProcess: false too). "wait" also sends incidents about another
-    # cluster to a Job.
-    overflow: inprocess
-    # A refused, failed, vanished or rate-limited Job falls back to the in-process investigation.
-    fallbackToInProcess: true
-    # A read-only clone of the running revision, when the workload maps through
-    # codeFix.repositories. Adds GitHub egress and a clone to every such investigation.
-    source:
-      enabled: false
-    # With github.agents on (v0.17.0), an investigation that would start a Job goes to the runner
-    # on the developer machine first: a read-only session there investigates with the code, the
-    # memory, Grafana and the MCP endpoints, cites this investigation's own tools (called through
-    # the runner, each a recorded step), and the runner hands its conclusion to Hephaisto, which
-    # grounds it as it grounds a Job's. The Job above is the fallback when no runner reported
-    # lately, none started a session within pickUpWithin, or the session missed runnerDeadline.
-    # Only where the executor resolves to job: inprocess, the emergency stop and the latch keep it
-    # in-process as before.
-    onRunner: true
-    pickUpWithin: "00:03:00"
+    # How long an investigation waits for a runner to take it, hh:mm:ss, up to 12 hours.
+    pickUpWithin: "01:00:00"
     # How long the session has for its answer once it took the investigation.
     runnerDeadline: "00:30:00"
-    # At most this many investigations with the runner at once; more go to the Job path.
+    # At most this many investigations with the runner at once; one beyond it waits for a place.
     maxOnRunner: 2
 
 # -----------------------------------------------------------------------------------------
@@ -430,28 +400,8 @@ secrets:
   # notifications.teamsBot.enabled is true. It expires - an app registration's secret lasts two
   # years at most - so whoever creates it owns a date in a calendar.
   notificationTeamsBot: hephaisto-notification-teams-bot
-  # The code-fix coder's credentials. Only referenced when codeFix.enabled is true, and never
-  # read by Hephaisto at all: the Secret lives in codeFix.namespace - NOT in this release's
-  # namespace - and each coder Job receives it by secretKeyRef. Hephaisto can name it and holds
-  # no RBAC that could read it. Every key is optional; which ones a coder needs depends on you:
-  #
-  #   CLAUDE_CODE_OAUTH_TOKEN  the Claude subscription token, from `claude setup-token`
-  #   ANTHROPIC_API_KEY        the API-key alternative to the OAuth token
-  #   GITHUB_TOKEN             a FINE-GRAINED PAT: contents:write + pull_requests:write on the
-  #                            mapped repositories ONLY. Never a classic token - a classic
-  #                            `repo` scope is every repository the account can see.
-  #   NUGET_GITHUB_TOKEN       read:packages, for a private GitHub Packages NuGet feed
-  #
-  # One Secret, but no container of a Job is handed all of it (v0.13.0). The two model keys go to
-  # the `coder` container, where the model runs, and to no other; GITHUB_TOKEN and
-  # NUGET_GITHUB_TOKEN go to `prepare`, which has ended before the model starts; GITHUB_TOKEN
-  # alone goes to `publish`, which starts after it has ended. The containers share no process
-  # namespace, so the model's shell cannot read a token out of another one's environment.
-  codeFix: hephaisto-codefix
   # The AGENT's GitHub token: key `GITHUB_TOKEN`. Only referenced when github.enabled is true.
-  # A Secret in THIS release's namespace, and deliberately not the one above: that one lives in
-  # codeFix.namespace, holds a token that may push, and the agent has no way to read it. This
-  # one reads issues and writes comments:
+  # A Secret in THIS release's namespace. It reads issues and writes comments:
   #
   #   repositories owned by an organisation  a FINE-GRAINED token of the bot account, limited to
   #                                          the listed repositories: Issues read and write,
@@ -459,9 +409,6 @@ secrets:
   #   repositories owned by a user           a fine-grained token only reaches repositories its
   #                                          own account or organisation owns, so a bot that is a
   #                                          collaborator there needs a classic token (`repo`)
-  #
-  # The chart refuses the same name as secrets.codeFix: one token for both is the coder's write
-  # access held by the process that reads every issue.
   github: ""
   # GitHub's webhook secret (#250), key GITHUB_WEBHOOK_SECRET: the same value as the hook's
   # "Secret" on GitHub, at least 20 characters (`openssl rand -hex 32`). Needed with
@@ -662,41 +609,24 @@ notifications:
   maxPerChannelPerHour: 60
 
 # -----------------------------------------------------------------------------------------
-# Code fixes - a SECOND, separately gated stage. Off, and not even rendered, by default.
+# Code fixes - a SECOND, separately gated stage. Off by default.
 # -----------------------------------------------------------------------------------------
 # When an investigation's grounded primary finding is a bug in application code, nothing in the
 # cluster can fix it: the planner says "a human must fix this" and the incident escalates. This
-# stage hands that finding to a coder - Claude Code, in a Kubernetes Job of its own - which
-# clones the repository the workload is mapped to and writes a fix PLAN (automatically,
-# read-only). After a human approves the plan, a second Job implements it on a branch, runs the
-# build and tests, and opens a pull request - a DRAFT, unless the context repository's
-# repos.yaml says `defaults.pr.draft: unless-ready`; then it is a draft only when the runner had
-# no check to run or a deviation from the approved plan was reported. A human reviews, merges
-# and deploys. Nothing here merges, deploys or touches the workload.
+# stage hands that finding - or a GitHub issue handed over as work - to a session of Claude Code
+# on the developer machine (a runner task; github.agents and the runner in runner/), which works
+# in a clone of the repository the workload is mapped to and writes a fix PLAN (read-only).
+# After a human approves the plan, a second task implements it on a branch, runs the build and
+# tests, and opens a pull request. A human reviews, merges and deploys. Nothing here merges,
+# deploys or touches the workload, and nothing of it runs in the cluster (rc25: the coder Jobs
+# are gone). A task no runner took waits until one does.
 #
-# WHAT THE CODER CAN REACH, which is the security argument in full:
-#
-#   - NO cluster identity. Its ServiceAccount is bound to nothing and its token is never
-#     mounted. It cannot read a Secret, a log, a pod or anything else in the cluster.
-#   - NO Hephaisto credential and NO inbound surface. It answers by printing a framed block to
-#     its own log; Hephaisto pulls it with the `get pods/log` it already holds. A callback
-#     endpoint would be a second write surface reachable by a shell that just read
-#     attacker-influenceable logs.
-#   - Egress ONLY through the allowlist proxy below (when networkPolicy and egressProxy are on,
-#     which is the default): DNS, and the proxy's port. Every request it makes is on the proxy's
-#     stdout - that log is the per-attempt outbound audit.
-#   - Its write target is a git BRANCH and a pull request, with a token scoped to the mapped
-#     repositories. Branch protection on each default branch is YOUR prerequisite - the chart
-#     cannot check it, NOTES.txt reminds you.
-#
-# WHAT HEPHAISTO GAINS: `create jobs` - in exactly ONE namespace, this one, which is refused at
-# render time if it is also a namespace Hephaisto may act in, its own, the observability one,
-# `default` or kube-*. The agent's RbacSelfCheck refuses to boot if it holds `create jobs`
-# anywhere else. See templates/rbac-codefix.yaml.
+# Branch protection on each mapped repository's default branch is YOUR prerequisite - the chart
+# cannot check it, NOTES.txt reminds you.
 #
 # TWO SWITCHES, deliberately:
-#   enabled  renders the infrastructure (namespace objects, RBAC, proxy, policies). Off renders
-#            NOTHING code-fix related, except `codeFixMode: "off"` in the switch ConfigMap.
+#   enabled  renders the stage's settings. Off renders NOTHING code-fix related, except
+#            `codeFixMode: "off"` in the switch ConfigMap.
 #   mode     off | plan | pr - what the stage may DO. Its own axis, independent of the agent's
 #            `mode`: an Observe-only agent may still plan code fixes, because planning writes
 #            nothing anywhere. The agent's kill switch (mode Off, the emergency stop, the
@@ -711,38 +641,21 @@ codeFix:
 
   # off | plan | pr. QUOTE IT: YAML 1.1 reads a bare `off` as the boolean false, which the
   # schema then refuses with a type error that does not mention quoting.
-  #   off   evaluate every escalation and record "would have started a code fix" - no Job, $0.
-  #   plan  start a read-only plan Job for each eligible incident.
-  #   pr    additionally allow an approved plan to be implemented and opened as a Draft PR.
+  #   off   evaluate every escalation and record "would have started a code fix" - nothing runs, $0.
+  #   plan  hand a read-only plan to the developer machine for each eligible incident.
+  #   pr    additionally allow an approved plan to be implemented and opened as a pull request.
   mode: "off"
 
-  # Where coder Jobs run. Must exist (or set createNamespace), and must never be a namespace
-  # Hephaisto may act in - see the header. The Secret named by secrets.codeFix lives HERE.
-  namespace: hephaisto-coder
-  # Render the Namespace object. Off by default because most GitOps setups own namespaces
-  # elsewhere, and a chart that deletes a namespace on uninstall takes the Secret with it.
-  createNamespace: false
-
-  # The coder image: Claude Code + the Agent SDK, git, gh, the .NET SDK, bun, python. Pinned by
-  # the chart's appVersion like the agent image, so chart, agent and coder speak one contract.
-  image:
-    repository: ghcr.io/truerelevance/hephaisto-coder
-    # Empty means .Chart.AppVersion.
-    tag: ""
-    pullPolicy: IfNotPresent
-
-  # The dev-context repository: the coder's CLAUDE.md, rules, skills, curated memory and
-  # repos.yaml. Cloned at `ref` at the start of EVERY Job, so a merged change is in effect for the
-  # next attempt with no restart. Pin a tag instead of a branch if you want a review gate between
-  # "merged" and "used". Needs to be readable with GITHUB_TOKEN.
+  # The dev-context repository: CLAUDE.md, rules, skills, curated memory and repos.yaml, named
+  # in every task's request at `ref`. Pin a tag instead of a branch if you want a review gate
+  # between "merged" and "used".
   contextRepository:
     url: ""
     ref: main
 
   # THE AUTHORIZATION LIST: which workload maps to which repository. Empty maps nothing, so no
-  # Job can start however eligible an incident is. This is the operator's half of a double
-  # opt-in; the other half is dev-context's repos.yaml (coderEnabled: true), which the coder
-  # itself enforces. Same posture as policy.actionableNamespaces.
+  # task can start however eligible an incident is. Same posture as
+  # policy.actionableNamespaces.
   #
   #   workload       namespace/Kind/name of the CONTROLLER, e.g. shop/Deployment/shop-api
   #   url            the repository to clone and open the PR against
@@ -757,12 +670,12 @@ codeFix:
   repositories: []
 
   # Every mapped repository's host must be in here, which the chart checks at render time.
-  # Hephaisto re-checks the PR URL the coder reports against it before recording a PR. Only
-  # GitHub is supported in this release: the coder opens PRs with `gh`.
+  # Hephaisto re-checks the PR URL a session reports against it before recording a PR. Only
+  # GitHub is supported: the session opens PRs with `gh`.
   allowedRepositoryHosts:
     - github.com
 
-  # Which primary-finding categories may start a coder. `application` is the whole point;
+  # Which primary-finding categories may start a code fix. `application` is the whole point;
   # `config` is an opt-in (a wrong key in code vs a wrong value in a manifest is often a judgment
   # call). `image` is deliberately NEVER a default - a bad image is a build or deploy problem.
   # Also never, regardless of this list: Unschedulable, ImagePullBackOff, NodePressure and
@@ -777,44 +690,28 @@ codeFix:
   confidenceFloor: 0.7
 
   # Money and rate. cost is NOMINAL on a subscription (OAuth) token - it is what the same run
-  # would have cost on the API - so these bound behaviour rather than a bill. A crashed runner is
-  # charged its phase cap. Coder spend also enters the agent's global LLM budget windows.
+  # would have cost on the API - so these bound behaviour rather than a bill.
   budgets:
     perPlanUsd: 5
     perImplementUsd: 15
     perDayUsd: 50
     # Per mapped repository per day, so one flapping service cannot open a PR an hour.
     attemptsPerRepositoryPerDay: 3
-    # Coder Jobs in flight at once. 1 is right for a subscription token, which shares a
-    # rolling usage window with its owner's interactive use - and the NuGet cache below is RWO.
+    # Plans and implementations open at once. 1 is right for a subscription, which shares a
+    # rolling usage window with its owner's interactive use.
     concurrentJobs: 1
 
   # .NET TimeSpan - "hh:mm:ss" or "d.hh:mm:ss" - NOT Go durations: "30m" does not parse and the
-  # agent would fail to start. Plan and implement deadlines must exceed four minutes; the runner
-  # reserves three to report. They become the Job's activeDeadlineSeconds.
+  # agent would fail to start. Plan and implement deadlines must exceed four minutes; they count
+  # from the moment a runner takes the task.
   deadlines:
     plan: "00:30:00"
     implement: "01:00:00"
     # A plan nobody decided on expires. Stale advice is not advice.
     approvalTimeout: "3.00:00:00"
-    # Finished Jobs and their logs are garbage-collected after this - the result is in Postgres.
-    jobTtl: "01:00:00"
     pollInterval: "00:00:15"
 
-  # The coder's scratch space (an emptyDir): the clones, the build output, the NuGet packages
-  # when nugetCache is off.
-  workspaceSize: 8Gi
-
-  # Per container of a coder pod, and so per pod: its containers run one after the other, never
-  # side by side. A .NET restore + build + test of a mid-sized service wants the memory.
-  resources:
-    cpuRequest: "1"
-    memoryRequest: 2Gi
-    cpuLimit: "4"
-    memoryLimit: 6Gi
-
-  # A PR is accepted only when the runner's OWN build and tests were green. The runner pushes
-  # nothing red either way; off stops the agent from refusing a result that reports no green
+  # A PR is accepted only when the session's OWN build and tests were green; off stops the agent from refusing a result that reports no green
   # build - a repository with no build or test command at all.
   requireGreenBuild: true
 
@@ -823,79 +720,9 @@ codeFix:
   # start while this is on.
   allowUnauthenticatedApproval: false
 
-  # real | fake. fake runs scripted, $0 plumbing (dev and CI): no model is called, and the coder
-  # refuses to start if a real token is present.
-  sdk: real
-  # The Claude model the coder runs (CODEFIX_MODEL): a model id such as claude-haiku-4-5-20251001,
-  # or a Claude Code alias (haiku, sonnet, opus). Empty lets the CLI pick its default for the
-  # account - on a subscription usually the most capable and most expensive one. Pin it to bound
-  # cost; the per-phase budgets below still cap every run whichever model it is.
+  # The Claude model a task's session is started with: a model id such as claude-opus-5-5, or a
+  # Claude Code alias (haiku, sonnet, opus). Empty lets Claude Code on the developer machine pick.
   model: ""
-  # "" | shim. shim answers `gh` locally instead of calling GitHub - dev and CI only.
-  gh: ""
-
-  # The allowlist egress proxy (squid), in codeFix.namespace. Calico OSS and most CNIs have no
-  # FQDN NetworkPolicy, so a domain allowlist has to be a proxy: the NetworkPolicy lets coder pods
-  # reach DNS and this proxy and nothing else, and the proxy lets them reach these domains and
-  # nothing else. CONNECT only to 443; plain HTTP only to 80. Every request is logged to its
-  # stdout - the per-attempt outbound audit.
-  #
-  # Domain syntax is squid `dstdomain`: `.example.com` matches example.com AND every subdomain;
-  # `example.com` matches exactly. Squid REFUSES TO START on an entry covered by another one
-  # (api.nuget.org beside .nuget.org), so the chart drops covered entries when it renders.
-  egressProxy:
-    enabled: true
-    image:
-      repository: ubuntu/squid
-      # Ubuntu 24.04 LTS base, squid 6.x. Pinned: a proxy that is the only way out of the pod
-      # is not something to let float.
-      tag: 6.6-24.04_edge
-      pullPolicy: IfNotPresent
-    allowlist:
-      # The model (api.anthropic.com) and the OAuth token's endpoints.
-      - .anthropic.com
-      - .claude.ai
-      - platform.claude.com
-      # git clone/push, gh, release assets.
-      - github.com
-      - api.github.com
-      - codeload.github.com
-      - objects.githubusercontent.com
-      - .githubusercontent.com
-      # NuGet: GitHub Packages and nuget.org.
-      - nuget.pkg.github.com
-      - api.nuget.org
-      - .nuget.org
-      # npm, PyPI, and GHCR for container base-image lookups a build may make.
-      - registry.npmjs.org
-      - pypi.org
-      - files.pythonhosted.org
-      - ghcr.io
-    # Added to `allowlist` rather than replacing it, so admitting one internal package mirror
-    # does not mean restating the whole list.
-    extraAllowlist: []
-
-  # A PVC for NuGet packages shared across coder Jobs, so every attempt does not start with a
-  # cold 2-4 minute restore. ReadWriteOnce, which is why concurrentJobs defaults to 1: two Jobs
-  # scheduled on different nodes cannot both mount it.
-  #
-  # Only the `prepare` container writes to it - the restore of the untouched default branch. The
-  # `coder` container, where the model and its build run, mounts it READ-ONLY (v0.13.0). So with
-  # the cache on, a fix that adds a package cannot be built in the Job, not even one from
-  # nuget.org, and the attempt says so; with it off, packages live in the pod's own workspace
-  # and a public one can still be fetched.
-  nugetCache:
-    enabled: false
-    size: 10Gi
-    # Empty means the cluster's default StorageClass.
-    storageClass: ""
-
-  # The coder NetworkPolicies. INDEPENDENT of the top-level networkPolicy.enabled, on purpose:
-  # an install that runs the agent without a policy (the webhook protected some other way) must
-  # still not run a shell-holding model with open egress. Turning this off is a deliberate act:
-  # without it the coder can reach anything the cluster can, and the proxy is advisory.
-  networkPolicy:
-    enabled: true
 
 # -----------------------------------------------------------------------------------------
 # GitHub issues as work (v0.14.0) - OFF by default
@@ -908,9 +735,9 @@ codeFix:
 # be an assignee. Make it a collaborator on each listed repository, create its token signed in
 # as it, and put the token in the Secret secrets.github names.
 #
-# A taken issue is planned by a coder Job (codeFix has to be enabled; see issues.repositories
-# below), the plan is posted on the issue, an approver answers it there, and the pull request the
-# implementing Job opens is followed until it is merged or closed. GET /api/workitems shows them,
+# A taken issue is planned on the developer machine (codeFix has to be enabled; see
+# issues.repositories below), the plan is posted on the issue, an approver answers it there, and
+# the pull request the implementing session opens is followed until it is merged or closed. GET /api/workitems shows them,
 # and `github` is among the connections of GET /api/status. Unassigning the account, or closing
 # the issue, takes it back at any point. With the agent's mode Off nothing is asked and nothing
 # is taken.
@@ -932,13 +759,12 @@ github:
     # THE AUTHORIZATION LIST: owner/repo. An issue anywhere else is never asked about, however
     # it is assigned. Required when enabled - an empty list would poll nothing and look fine.
     #
-    # An issue taken from one of these is planned by a coder Job, under codeFix.mode and every
+    # An issue taken from one of these is planned on the developer machine, under codeFix.mode and every
     # codeFix cap and switch (with the mode off, the issue is told so and nothing starts). Where
     # the code is cloned from: the FIRST codeFix.repositories entry whose url names the
     # repository - it ends in /owner/repo or /owner/repo.git - with that entry's defaultBranch
     # and path; with no such entry, https://github.com/owner/repo on the default branch GitHub
-    # reports. Either way the host has to be in codeFix.allowedRepositoryHosts, and the
-    # repository has to be enabled in the context repository's repos.yaml.
+    # reports. Either way the host has to be in codeFix.allowedRepositoryHosts.
     #
     # repositories:
     #   - example/shop
@@ -954,8 +780,8 @@ github:
   # codeFix.mode: pr - at plan or off it is refused, and the issue is told which.
   #
   # `/replan` has the issue planned again, and then what an approver - and the issue's author -
-  # wrote on the issue since it was handed over is given to the planning Job, as untrusted text.
-  # Nobody else's comment reaches a Job.
+  # wrote on the issue since it was handed over is given to the planning session, as untrusted
+  # text. Nobody else's comment reaches a session.
   #
   # Empty: nobody can answer by comment, no comment is read, and the plan says that it is
   # answered in the console. The API is there either way, for whoever the console's approver
@@ -968,20 +794,12 @@ github:
   #   - 1234567
   approvers: []
 
-  # Send the agent's GitHub calls through codeFix.egressProxy when that proxy is rendered
-  # (codeFix.enabled and codeFix.egressProxy.enabled): its allowlist already holds
-  # api.github.com, its log then shows the agent's requests beside the coder's, and with
-  # networkPolicy.egress.enabled it is the agent's only way out to GitHub - the chart adds the
-  # rule that lets the agent reach the proxy, and the one that lets the proxy accept it.
-  #
-  # Without the proxy and with networkPolicy.egress.enabled, GitHub has to be reachable through
-  # networkPolicy.egress.extraEgressCIDRs on 443. A GitHub Enterprise host has to be added to
-  # codeFix.egressProxy.extraAllowlist, and the proxy tunnels to port 443 only.
-  useEgressProxy: true
+  # With networkPolicy.egress.enabled, GitHub has to be reachable through
+  # networkPolicy.egress.extraEgressCIDRs on 443.
 
   # ---------------------------------------------------------------------------------------
   # Pull request reviews (v0.16.0). Every open pull request of `repositories` is reviewed by
-  # Claude in a read-only coder Job (codeFix's image, dev-context and model credential),
+  # Claude in a read-only session on the developer machine (github.agents and the runner),
   # independently of whoever wrote it, and the answer is posted as ONE GitHub review from the
   # agent's account: a verdict, a summary and comments on lines of the diff. A new push is
   # reviewed again, with the earlier reviews in the request, up to maxReviewsPerPullRequest;
@@ -1204,31 +1022,20 @@ github:
     activityComment: true
 
     # Claude labels an issue and writes an analysis and a plan of it, when a person asks - a
-    # button on the planner, or a tick when an issue is opened there. It runs as a coder Job
-    # (needs codeFix.enabled): the coder's image, namespace, Secret, egress proxy, model and
-    # dev-context. Labels are only ever added, and only the repository's own; the analysis is
+    # button on the planner, or a tick when an issue is opened there. A session on the developer
+    # machine (needs github.agents) reads the issue with its comments, the code, the memory and
+    # production's metrics and logs, and answers what was asked. Labels are only ever added, and only the repository's own; the analysis is
     # posted as a comment on the issue.
     triage:
       enabled: false
-      maxCostUsd: 2
-      maxTurns: 40
-      # hh:mm:ss, between 2 minutes and 2 hours.
-      deadline: "00:15:00"
-      maxConcurrentJobs: 2
-      # With github.agents on (0.16.0-rc5), a click goes to the runner on the developer machine
-      # first: a session there reads the issue with its comments, the code, the memory and
-      # production's metrics and logs (Grafana and the other MCP endpoints), answers what was
-      # asked, and the runner hands the answer to Hephaisto, which posts it as the analysis.
-      # The coder Job above is the fallback when no runner reported lately or none started a
-      # session within pickUpWithin; its comment then says it is a limited analysis.
-      onRunner: true
-      pickUpWithin: "00:03:00"
+      # An ask no runner took within this fails, and the button asks again. hh:mm:ss, up to 4 hours.
+      pickUpWithin: "00:30:00"
       # How long the session has for its answer once started.
       runnerDeadline: "00:30:00"
 
     # The weekly review (#312) - OFF by default. Every open issue of the owner organisation -
-    # on the board or not, in an archived repository or not - is sorted by a read-only coder Job
-    # of phase `review` into can be closed (and why), a real bug, still to build, or unsure, with
+    # on the board or not, in an archived repository or not - is sorted by read-only sessions on
+    # the developer machine (runner tasks) into can be closed (and why), a real bug, still to build, or unsure, with
     # the evidence, a confidence and a suggested priority. /planner/review in the console shows
     # the verdicts; the MCP tool get_weekly_review reads them.
     #
@@ -1237,8 +1044,8 @@ github:
     # clicks of the approver role on the review page, under the person's name in the audit trail.
     # An issue in an archived repository can be agreed and is never closed.
     #
-    # Needs github.planner.enabled (the board it reads is the planner's) and codeFix.enabled, like
-    # triage: the coder's image, namespace, Secret, egress proxy, model and dev-context.
+    # Needs github.planner.enabled (the board it reads is the planner's) and github.agents.enabled;
+    # it uses codeFix's model and dev-context.
     #
     # WHAT THE TOKEN OF secrets.github NEEDS, on top of the planner's: the organisation-wide issue
     # search (GET /search/issues?q=org:<owner> is:issue is:open - a token sees only what it can
@@ -1246,8 +1053,7 @@ github:
     # (cross-references, commits), sub-issues, and the repository itself (archived). A
     # fine-grained token: "Issues: read" and "Metadata: read" on all repositories of the
     # organisation (write where the planner's clicks close). A classic token: `repo`. A
-    # repository it cannot read is simply not in the review. The coder's GITHUB_TOKEN needs read
-    # on the repositories a Job may clone (codeFix.repositories).
+    # repository it cannot read is simply not in the review.
     #
     # A run asks only about what is new, changed since its verdict, or reviewed more than
     # recheckAfterDays ago, in batches of issuesPerJob; maxCostUsd bounds the whole run. A slot
@@ -1270,13 +1076,13 @@ github:
       # Five cron fields - minute hour day-of-month month day-of-week - read in timeZone.
       schedule: "0 6 * * 1"
       timeZone: Europe/Berlin
-      # Issues per Job, 1 to 40.
+      # Issues per batch (one session each), 1 to 40.
       issuesPerJob: 25
       recheckAfterDays: 28
-      # The whole run, across all its Jobs.
+      # The whole run, across all its batches.
       maxCostUsd: 10
       maxConcurrentJobs: 2
-      # One Job's, hh:mm:ss, between 2 minutes and 4 hours.
+      # One batch's, hh:mm:ss, between 2 minutes and 4 hours.
       deadline: "00:30:00"
       maxTurns: 60
 

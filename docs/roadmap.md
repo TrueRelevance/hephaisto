@@ -19,6 +19,11 @@ Its companions:
 
 ## Where it stands
 
+**rc25 (2026-12): no in-cluster Jobs.** Code-fix plans and implementations, the weekly review,
+pull request reviews, triage and investigations off the process are runner tasks on a developer
+machine; the coder image, its namespace, egress proxy and RBAC are gone. Below, "Job" describes
+how things worked before rc25.
+
 `v0.14.0` shipped on 2026-10-12. **A GitHub issue is work Hephaisto can be handed**: an issue
 assigned to its account is planned by the Job that plans an incident's code fix, the plan is
 posted and answered on the issue, and the pull request that follows closes it. Nothing of it is

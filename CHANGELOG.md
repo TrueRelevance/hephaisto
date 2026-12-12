@@ -142,6 +142,14 @@ everything happening now.
   desktop renders exactly what it did.
 
 ### Upgrading
+- **rc25: the in-cluster Jobs are gone; the chart and the runner change together.** Pin the chart
+  and drop the values it now refuses: `codeFix.namespace`, `codeFix.createNamespace`,
+  `codeFix.image`, `codeFix.sdk`, `secrets.codeFix`, the egress proxy, `github.planner.triage.maxCostUsd`
+  and `investigation.job`'s `model`, `maxCostUsd`, `deadline`, `concurrentJobs`, `jobsPerHour`,
+  `overflow`, `fallbackToInProcess` and `source`. Restart the runner (`runner/start.sh
+  --restart`): an older runner does not take tasks, so code fixes and weekly reviews wait. Delete
+  by hand what the chart no longer owns: the `hephaisto-coder` namespace and its Secret, and the
+  `hephaisto-coder` image package.
 - **rc3: restart the runner** (`runner/start.sh --restart`) for human titles and *open in Claude
   Code*. A runner of before rc3 ignores the asks; an rc3 runner against an older Hephaisto titles
   as before. `ownerGroup` defaults to `hephaisto-owner`.
@@ -260,6 +268,26 @@ everything happening now.
   the agent's turn. The answers are now read for the issue of every followed commit.
 
 ### Removed
+- **Every in-cluster Job** (rc25). The owner, 2026-12-12: "It has high complexity and is not used
+  anymore". What ran in a Job runs on the developer machine, through the runner, and waits for it:
+  - a code fix's **plan** and **implement** phases and the **weekly review**'s batches are runner
+    tasks (`tasks` in `GET /api/runner/work`). A task waits until a runner takes it, then has its
+    phase's deadline; the session commits, and the runner checks the commits for protected paths,
+    pushes the one branch and opens the pull request;
+  - **Analyse and plan** runs only on the runner. An ask no runner takes within
+    `github.planner.triage.pickUpWithin` (30 minutes) fails and can be asked again; there is no
+    limited answer from a Job any more;
+  - a **pull request review** waits for a runner instead of going to Claude in a Job. One nobody
+    takes in time is asked again; one that failed on the machine fails its head;
+  - an **investigation** that goes to the developer machine waits up to
+    `investigation.job.pickUpWithin` (1 hour), then ends without a conclusion and escalates.
+    There is no in-process fallback once that path is chosen;
+  - gone with them: the coder image and `coder/`, the investigator endpoint and its port, the
+    `hephaisto-coder` namespace, its RBAC, Secret, NuGet cache, network policy and egress proxy,
+    `GitHub:ProxyUrl`, the in-cluster git server, the investigator Job's fallback metric and panel,
+    and the e2e suites that drove a scripted coder (`codefix`, `investigate`, `issues`, `live`,
+    the weekly review's UI suite). A session on the runner runs on the subscription, so it is
+    charged nothing in the model ledger.
 - **The code-fix pages and the work items** (`/codefixes`, `/codefixes/{id}`, `/workitems`) are no
   longer in the console. The coder Job, an incident's code fix (on the incident page), a work
   item's plan on its issue and every MCP tool and API stay. The old addresses redirect: an

@@ -40,16 +40,16 @@ data:
   # above - it can only hold the stage further back than CodeFix__Mode, never push it forward -
   # but the opposite default for silence: a deleted or unrecognised key reads as OFF, because on
   # this axis off costs nothing and hides nothing (every escalation is still evaluated and the
-  # verdict recorded). Setting it to off cancels running coder Jobs on the watcher's next poll.
+  # verdict recorded). Setting it to off cancels running plans and implementations on the
+  # watcher's next poll.
   #
   # Always present, "off" when codeFix.enabled is false, so the fast way down exists before the
   # feature is ever turned on.
   codeFixMode: {{ if .Values.codeFix.enabled }}{{ .Values.codeFix.mode | toString | quote }}{{ else }}"off"{{ end }}
   {{- if .Values.investigation.job.enabled }}
 
-  # Investigation in a Job (v0.12.0 F5): inprocess | job, most restrictive winning against
-  # Investigation__Job__Executor. A deleted or unrecognised key reads as inprocess, which works
-  # without any of the Job's infrastructure. Rendered only when investigation.job.enabled, so an
-  # install that never turns it on renders exactly what it did before.
+  # Investigation on the developer machine (v0.12.0 F5; an in-cluster Job before rc25):
+  # inprocess | job, most restrictive winning against Investigation__Job__Executor. A deleted or
+  # unrecognised key reads as inprocess. Rendered only when investigation.job.enabled.
   investigationExecutor: {{ .Values.investigation.job.executor | toString | quote }}
   {{- end }}

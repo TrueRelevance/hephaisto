@@ -56,8 +56,7 @@ spec:
             # GitHub (GitHubStandIn.cs). The token is not a credential - it opens nothing but
             # this pod's /github/api - and the bot is the account an issue is assigned to. Whoever
             # points an agent at this names the same three: the token in its Secret, the login it
-            # polls for, and - for an approver - a number the issues suite comments as
-            # (scripts/e2e/lib/issues.sh).
+            # polls for, and - for an approver - the number `maintainer` comments as (1001).
             - name: GITHUB_STANDIN_TOKEN
               value: "stand-in-github-token"
             - name: GITHUB_STANDIN_BOT_LOGIN
@@ -154,8 +153,7 @@ stringData:
 ---
 # Not a credential either: the stand-in's GITHUB_STANDIN_TOKEN above, under the key the chart's
 # secrets.github reads (charts/hephaisto/values-dev-github.yaml). It opens nothing but this
-# pod's /github/api. In the agent's namespace, where the agent's own GitHub token lives - never
-# in hephaisto-coder, whose Secret the agent cannot read.
+# pod's /github/api. In the agent's namespace, where the agent's own GitHub token lives.
 apiVersion: v1
 kind: Secret
 metadata:

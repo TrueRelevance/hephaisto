@@ -18,6 +18,14 @@ cluster:
 
 investigation:
   inScopeNamespaces: [app]
+  # On the developer machine (rc25): every key it still takes.
+  job:
+    enabled: true
+    executor: job
+    maxTurns: 60
+    pickUpWithin: "01:00:00"
+    runnerDeadline: "00:30:00"
+    maxOnRunner: 2
 
 llm:
   pricing:
@@ -158,18 +166,11 @@ notifications:
       events: [IncidentEscalated, ApprovalRequired, VerificationFailed, CodeFixPlanReady]
       minSeverity: Warning
 
-# Every code-fix template at once: its own namespace object, the Role, the unbound
-# ServiceAccount, both NetworkPolicies, the proxy with an extra allowlist entry, and the NuGet
-# cache. mode pr, because that is the widest thing the chart can be asked to render.
+# Every code-fix key at once. mode pr, because that is the widest thing the chart can be asked
+# to render. The plan and the implementation run on the developer machine (rc25).
 codeFix:
   enabled: true
   mode: pr
-  namespace: hephaisto-coder
-  createNamespace: true
-  image:
-    repository: ghcr.io/truerelevance/hephaisto-coder
-    tag: "0.0.1"
-    pullPolicy: IfNotPresent
   contextRepository:
     url: https://github.com/example/dev-context
     ref: main
@@ -195,28 +196,10 @@ codeFix:
     plan: "00:25:00"
     implement: "00:50:00"
     approvalTimeout: "2.00:00:00"
-    jobTtl: "02:00:00"
     pollInterval: "00:00:20"
-  workspaceSize: 10Gi
-  resources:
-    cpuRequest: 500m
-    memoryRequest: 2Gi
-    cpuLimit: "4"
-    memoryLimit: 6Gi
   requireGreenBuild: true
   allowUnauthenticatedApproval: false
-  sdk: real
-  gh: ""
-  egressProxy:
-    enabled: true
-    extraAllowlist:
-      - nuget.example.com
-  nugetCache:
-    enabled: true
-    size: 20Gi
-    storageClass: standard
-  networkPolicy:
-    enabled: true
+  model: claude-opus-5-5
 
 # The MCP endpoint (#157), with one token of each kind and a gateway's namespace admitted.
 mcp:
@@ -234,8 +217,7 @@ mcp:
   networkPolicy:
     fromNamespaces: [gateway]
 
-# GitHub issues as work (v0.14.0): two repositories, an approver whose number has eight digits,
-# and - because the proxy above is on - the agent's GitHub calls through it.
+# GitHub issues as work (v0.14.0): two repositories and an approver whose number has eight digits.
 github:
   enabled: true
   apiBaseUrl: https://api.github.com
@@ -280,7 +262,6 @@ github:
   approvers:
     - 1001
     - 12345678
-  useEgressProxy: true
 
 health:
   datasourceUid: prometheus

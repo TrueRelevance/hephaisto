@@ -3,8 +3,7 @@
 #
 # The stand-in (infra/e2e/notification-receiver/GitHubStandIn.cs, Service github-stand-in in
 # hephaisto-obs) answers GitHub's REST calls with GitHub's field names and holds no account:
-# nothing here leaves the cluster. scripts/e2e/issues-local.sh reads GitHub__ApiBaseUrl off the
-# Deployment and refuses to run against anything but this.
+# nothing here leaves the cluster.
 github:
   enabled: true
   apiBaseUrl: http://github-stand-in.hephaisto-obs:8080/github/api
@@ -14,15 +13,11 @@ github:
   pollInterval: "00:00:05"
   issues:
     repositories:
-      # The one the in-cluster git server holds (infra/coder/git-server), because a plan clones
-      # it. The suite's second repository, Flou21/not-listed, is not here on purpose.
+      # The fixture repository codeFix.repositories maps (values-dev-coder.yaml).
       - Flou21/hephaisto-fixture-dotnet
-  # `maintainer` in scripts/e2e/lib/issues.sh (ISSUES_APPROVER_ID). `passerby`, 2002, is not.
+  # `maintainer` of the stand-in. `passerby`, 2002, is not.
   approvers:
     - 1001
-  # The stand-in is in the cluster, on plain http and port 8080. The coder's proxy tunnels to
-  # 443 and forwards to 80, to names on its allowlist: it would refuse this, rightly.
-  useEgressProxy: false
 
   # GitHub's webhook (#250), on :8086 (the Tilt port-forward is 8186). scripts/e2e/github-webhook-local.sh
   # signs deliveries with the stand-in's secret and checks a reader looks at once. A short gap, so
@@ -60,33 +55,27 @@ github:
       # The repository issues as work are taken from: the planner's work-item buttons are
       # tried on an issue opened here and handed to Hephaisto.
       - Flou21/hephaisto-fixture-dotnet
-    # Asking Claude (triage) and the weekly review are switched on by the Tiltfile when the coder
-    # is on: the chart refuses both without codeFix.enabled.
+    # Asking Claude (triage) and the weekly review are switched on by the Tiltfile when coding
+    # agents are: the chart refuses both without github.agents.enabled.
     #
     # The weekly review (#312) of the stand-in's organisation acme: two dozen open issues, so ten
-    # to a Job makes a run three batches, two at a time - the batching and its bound are part of
-    # what planner-review.spec.ts runs. The stand-in's repositories are not git repositories and
-    # no CodeFix:Repositories entry names them, so no Job clones any: the issues are reviewed
-    # from their facts.
+    # to a batch makes a run three batches, two at a time, on the developer machine.
     review:
       issuesPerJob: 10
       maxConcurrentJobs: 2
       maxCostUsd: 5
       deadline: "00:10:00"
 
-# The issues suite (scripts/e2e/issues-local.sh) hands the agent a dozen issues a run, all in the
-# one repository the in-cluster git server holds, and every one of them is an attempt on it.
-# values-dev-coder.yaml allows 20 a day, which the incident suites alone come close to; with the
-# stand-in on, a day of running both would be refused from the second run on - by the cap, and
-# reported as "no plan for the issue". Raised here and nowhere else: this file is layered only
+# Issues handed over against the stand-in are attempts on the one fixture repository;
+# values-dev-coder.yaml allows 20 a day. Raised here and nowhere else: this file is layered only
 # for the stand-in, after values-dev-coder.yaml, so a dev cluster without it keeps 20.
 codeFix:
   budgets:
     attemptsPerRepositoryPerDay: 500
 
 # Since #248 a work item's code fix is announced like an incident's - a plan, a pull request, an
-# end without one - and the dev route sends all three to the Teams stand-in. A run of the issues
-# suite is about thirty such messages on the one channel, where the chart allows sixty an hour:
+# end without one - and the dev route sends all three to the Teams stand-in. A busy run is
+# dozens of such messages on the one channel, where the chart allows sixty an hour:
 # the second run within the hour would be suppressed, and with it every incident's message of
 # whatever suite ran beside it. Raised here for the reason the budget above is - and to the
 # pager suite's own number: this file is layered after scripts/e2e/values-pager.yaml when both

@@ -8,6 +8,12 @@ them and cannot reach that machine. A small **runner** there (`runner/` in this 
 it asks Hephaisto which issues are for an agent, starts the sessions, hands each agent the reviews
 of its pull request, and reports what runs. `/agents` in the console shows it.
 
+Since rc25 the runner is the only place Claude works for Hephaisto. There are no in-cluster Jobs:
+the code-fix stage's plans and implementations, the weekly review's batches, the planner's
+*analyse and plan*, pull request reviews and investigations with the executor `job` all wait for
+a runner. A session runs on the machine's subscription and spends no API money; nothing of it is
+charged to Hephaisto's model budget.
+
 ```
 planner: "hand to an agent"  ->  label `agent` + Status In progress  (GitHub)
 runner:  GET /api/runner/work  ->  agent-deck launch  ->  agent opens a pull request
@@ -80,8 +86,10 @@ with an agent, highest priority first. The runner reports the start, and Hephais
 5. **Investigates incidents** (v0.17.0, below). For each investigation Hephaisto hands out
    (`investigations` in the work) it starts a read-only session titled
    `<namespace>/<workload> investigation <attempt>`, and hands its answer on.
-6. **Opens the owner's empty sessions** (v0.17.0-rc3, below): one for each *open in Claude Code*.
-7. **Reports** every session of its group - status, pull request, reviews, what it waits for - and
+6. **Runs tasks** (rc25, [below](#tasks-rc25)): a code fix's plan or implementation and the
+   weekly review's batches (`tasks` in the work).
+7. **Opens the owner's empty sessions** (v0.17.0-rc3, below): one for each *open in Claude Code*.
+8. **Reports** every session of its group - status, pull request, reviews, what it waits for - and
    the owner's group as `owned`.
 
 ## Session titles (v0.17.0-rc3)
@@ -114,49 +122,81 @@ shows that one instead of the button: its title, when it was created, and the li
 or stopped one of the owner's is brought back rather than doubled. The ask waits for a runner's
 pass in memory (ten minutes at most); without a runner reported lately the button says so.
 
+## Tasks (rc25)
+
+What a coder Job did before rc25 is a **task** for the runner: a code fix's plan (`plan`), its
+implementation once a person approved the plan (`implement`), and a batch of the
+[weekly review](./planner#the-weekly-review) (`weekly-review`). Hephaisto lists the open ones in
+`GET /api/runner/work` as `tasks`, with the contract request a Job was handed.
+
+1. The runner takes one with `POST /api/runner/tasks/<attempt>/start` and starts a session in the
+   group `<group>/tasks`, at most `taskConcurrency` (2) at once, titled by the kind, what it is
+   about and the attempt: `plan acme/api#12 <attempt>`, `weekly review batch 1 of 3 <attempt>`.
+   The prompt is `runner/prompts/<kind>.md`, or a file of that name in dev-context's `prompts/`.
+2. A plan and a review batch are read-only. A plan and an implementation work in a fresh clone of
+   the repository in the task's slot (`~/.config/hephaisto-runner/tasks/slot-<n>`), borrowing the
+   local checkout's objects; an implementation commits on the attempt's branch,
+   `hephaisto/codefix-<id12>`, and never pushes.
+3. The session writes its answer to `answer.json`. The runner adds the bookkeeping and answers
+   with `POST /api/runner/tasks/<attempt>`. For an implementation it first checks the branch: a
+   clean tree, at least one commit and no protected path (`.github/**`, `.claude/**`,
+   `nuget.config`, `Dockerfile*`, production appsettings, sync-conflict files, `openapi/**`).
+   Then it asks Hephaisto whether the task is still open (`GET /api/runner/tasks/<attempt>`) -
+   one closed while the session ran, because the issue was taken back, is published nowhere - and
+   pushes the branch and opens the pull request, ready for review, with `gh pr create`.
+
+A task waits for a runner for as long as it takes; there is nowhere else for it to go. Once a
+runner took it, the phase has its deadline (`codeFix.deadlines.plan`,
+`codeFix.deadlines.implement`, the review's `github.planner.review.deadline`); a session
+that has not answered by then fails the attempt or the batch. Open tasks live in Hephaisto's
+memory: a restart forgets them, a late answer is refused, and the attempt or batch fails.
+
 ## Investigating incidents on the developer machine (v0.17.0)
 
-An [investigator Job](../internals/architecture) has the investigation's tools and nothing else:
-no checkout, no memory, no Grafana of its own. With coding agents on and
-`investigation.job.onRunner` (the default), an investigation that would start a Job goes to the
-runner first, when one reported in the last few minutes:
+With coding agents on and the executor `job` (`investigation.job.enabled`,
+`investigation.job.executor: job`, and the switch ConfigMap's `investigationExecutor` not
+`inprocess`), every investigation goes to the runner. There is no in-process fallback on this
+path, and no Job since rc25.
 
-1. Hephaisto keeps the investigation waiting - its worker slot held, as for a Job - and lists it
-   in `GET /api/runner/work` as `investigations`, with the workload, the incident and the
+1. Hephaisto keeps the investigation waiting - its worker slot held - and lists it in
+   `GET /api/runner/work` as `investigations`, with the workload, the incident and the
    repository `codeFix.repositories` maps the workload to.
-2. The runner reads the brief (`GET /api/runner/investigations/<attempt>`: the prompt a Job gets,
-   the investigation's tools, the shape of the answer), writes it to
+2. The runner reads the brief (`GET /api/runner/investigations/<attempt>`: the prompt, the
+   investigation's tools, the shape of the answer), writes it to
    `~/.config/hephaisto-runner/investigation/<attempt>.brief.md`, and starts the session in the
    workload's checkout - or, with no repository or no checkout, in `checkoutRoot` (`~/dev`). It is
    not held to one agent per repository.
 3. The session investigates with everything the machine has - the code, the memory, Grafana and
    the other MCP endpoints - and cites only Hephaisto's own tools, which it calls through the
    runner: `hephaisto-runner.ts call <attempt> <tool> '<json>'` (`POST /api/runner/investigations/<attempt>/call`).
-   Every call is a recorded step of the investigation, exactly like a Job's call on the
-   investigator port; `conclude` and `propose_plan` are not served there.
-4. It writes the arguments of a Job's last two calls to `~/.config/hephaisto-runner/investigation/<attempt>.json`:
+   Every call is a recorded step of the investigation; `conclude` and `propose_plan` are not
+   served there.
+4. It writes the arguments of its last two calls to `~/.config/hephaisto-runner/investigation/<attempt>.json`:
    `conclude` (findings citing step ids with verbatim excerpts, summary, confidence, code
    references) and `plan` (an action cites findings by their index). The next pass hands that to
    `POST /api/runner/investigation` and archives the session.
 5. Hephaisto applies it through the investigation's own `conclude` and `propose_plan`: grounding,
-   the plan and the policy engine are the Job's, and a citation of anything but a step is
-   discarded. The investigation's executor is `Runner` - *on the developer machine* on the
-   incident page and the Teams card - and a step names the runner and that the session was read-only.
+   the plan and the policy engine are the in-process loop's, and a citation of anything but a
+   step is discarded. The investigation's executor is `Runner` - *on the developer machine* on
+   the incident page and the Teams card - and a step names the runner and that the session was
+   read-only.
 
 The session changes nothing: no code, no commit, no pull request or issue, no comment on GitHub,
 and no kubectl, write, restart or scale in any cluster.
 
 | value | default | |
 |---|---|---|
-| `investigation.job.onRunner` | `true` | investigate on the developer machine first when coding agents are on and the executor is `job` |
-| `investigation.job.pickUpWithin` | `00:03:00` | no session for it by then: the Job investigates |
-| `investigation.job.runnerDeadline` | `00:30:00` | a session that took it and has not answered by then: the Job investigates, and a late answer is refused |
-| `investigation.job.maxOnRunner` | `2` | at most this many with the runner at once; one more goes to the Job |
+| `investigation.job.pickUpWithin` | `01:00:00` | no session took it by then: the investigation ends without a conclusion and escalates |
+| `investigation.job.runnerDeadline` | `00:30:00` | a session that took it and has not answered by then: the same, and a late answer is refused |
+| `investigation.job.maxOnRunner` | `2` | at most this many with the runner at once; one more waits for a place |
+| `investigation.job.maxTurns` | `60` | the cap on the session's calls of the investigation's tools |
 
-Without a runner that reported lately the Job starts at once, as before. The runner goes only
-where a Job would: `investigationExecutor: inprocess`, the emergency stop and the runaway latch
-keep investigations in-process. A session needs `cloudflareAccess` in the runner's
-`config.json` (not only the environment) when the console is behind Access: `call` reads the config.
+The wait for a runner counts: an investigation nobody takes within `pickUpWithin` ends
+`WallClockExhausted` and a person is paged, as for any investigation without a conclusion.
+`investigationExecutor: inprocess` in the switch ConfigMap, the emergency stop and the runaway
+latch keep investigations in-process, and so do coding agents being off. A session needs
+`cloudflareAccess` in the runner's `config.json` (not only the environment) when the console is
+behind Access: `call` reads the config.
 
 ## Configuration
 

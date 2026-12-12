@@ -3,7 +3,8 @@
 *New in v0.16.0. Off by default.*
 
 Every open pull request of the listed repositories is reviewed by a model - Claude, or since #343
-an OpenAI model on the developer machine - **independently of whoever wrote it** - a person, a coding agent, a bot - and the review is posted on GitHub from
+an OpenAI model - in a read-only session on the developer machine, **independently of whoever
+wrote it** - a person, a coding agent, a bot - and the review is posted on GitHub from
 Hephaisto's account. The author answers it there: fixes and pushes, or replies. A new push is
 reviewed again, with the earlier reviews in hand, until a limit; after that a person takes over.
 
@@ -16,8 +17,8 @@ means it was reviewed already.
 
 **Review now.** When the author is done and you want the review before the five minutes are over,
 a waiting pull request on the agents & PRs page has *review now* for an approver. It skips only the
-wait: a head or a change that has its review is not reviewed twice, and the rounds and the Job slots
-still count. *Review again* is the one for a head that has its review.
+wait: a head or a change that has its review is not reviewed twice, and the rounds and the places
+on the developer machine still count. *Review again* is the one for a head that has its review.
 
 ## Who reviews
 
@@ -26,26 +27,28 @@ an approver and kept in the database. They apply from the next head on: a head t
 not reviewed again because the choice changed (*review again* is for that).
 
 - **The reviewer** writes the review that counts - its verdict decides whether the pull request is
-  ready. A Claude model (`claude-…`) reviews in the read-only Job below. An OpenAI model
-  (`gpt-…`) reviews on the developer machine: the runner there takes the review, checks the pull
-  request out in a directory of its own and runs the **Codex CLI signed in on that machine**
-  (`codex exec`, read-only sandbox, no user config, no MCP servers) with the same prompt and the
-  same rules. Nothing is billed per review; the machine's ChatGPT sign-in pays.
+  ready. The runner takes the review, checks the pull request out in a directory of its own and
+  starts a session there: **Claude Code** for a Claude model (`claude-…`, or none for Claude's
+  default on that machine), the **Codex CLI signed in on that machine** for an OpenAI model
+  (`gpt-…`), with the same prompt and the same rules. Nothing is billed per review; the machine's
+  Claude subscription or ChatGPT sign-in pays.
 - **The second opinion** is another model that reviews the same head, in the same round, and posts
   its own review beside the first - headed *second opinion by …*, always as a comment, so it never
   blocks on its own. It is there to compare models: the page shows both verdicts on each pull
   request and how often the two agreed. A second opinion that asks for changes keeps the pull
   request from *ready for you*; the author's agent is handed both reviews together.
 
-**No pull request goes unreviewed because the machine is away.** When no runner reported lately,
-or none takes the review within `runnerPickUpWithin` (ten minutes), or Codex fails there, or the
-answer does not come within `runnerDeadline`, the reviewer's review is Claude's in a Job, and it says
-which model it stands in for and why. A second opinion is left out for that head instead.
+**Without the machine, reviews wait.** There is no other place a review is written since rc25.
+With no runner reported lately, a review is not asked at all and the pull request shows
+*waiting for the developer machine: no runner reported lately*. One no runner takes within
+`runnerPickUpWithin` (ten minutes) is asked again on the next pass, as a new attempt. One that
+fails there, or whose answer does not come within `runnerDeadline`, fails for that head: the
+reviewer's is asked again after an hour, a second opinion is left out for that head.
 
-Before a review from the developer machine is handed on, the runner looks for credentials in it - a
-GitHub token, an API key, a private key, its own secrets - and does not hand on one that carries
-any: Codex reads the whole machine, and a pull request is somebody else's text that could ask it
-to quote a file. That review then goes to Claude in a Job.
+Before a review is handed on, the runner looks for credentials in it - a GitHub token, an API key,
+a private key, its own secrets - and does not hand on one that carries any: the session reads the
+whole machine, and a pull request is somebody else's text that could ask it to quote a file. That
+review fails for its head.
 
 Each review carries a second marker, `<!-- hephaisto:pr-review-by model=… second=… -->`, before
 the review's own, which an older Hephaisto or runner skips.
@@ -59,12 +62,13 @@ the review's own, which an older Hephaisto or runner skips.
    repository - with a hundred repositories, a list each on every poll would be more than the
    token's 5,000 requests an hour. A pull request nothing happened on for `quietFor` is skipped -
    no review, no read, its labels left alone - until it moves again.
-2. A head without a review of Hephaisto's gets a **read-only coder Job** (phase `pr-review`): the
-   `prepare` container clones the repository, fetches the pull request's head and base by commit,
-   checks the head out and writes the diff against the merge base; the `coder` container runs
-   Claude in that checkout with dev-context beside it. It holds the model's credential and no
-   GitHub token, and nothing it does is written anywhere.
-3. Claude answers a verdict - *approve*, *comment* or *request changes* - a summary, and comments
+2. A head without a review of Hephaisto's is asked of the developer machine, at most
+   `maxConcurrentJobs` at once (the longest-waiting first, a pull request's first review before a
+   second opinion). The runner takes it, fetches the pull request's head and base by commit into a
+   directory of its own, and starts a read-only session in the review group with the prompt
+   `runner/prompts/pr-review.md` (or dev-context's `prompts/pr-review.md`). Nothing it does is
+   written anywhere; the runner posts nothing itself.
+3. The model answers a verdict - *approve*, *comment* or *request changes* - a summary, and comments
    on lines of the diff. The runner keeps a comment only on a line GitHub accepts one on (an added
    or context line of a hunk); every other one moves into the summary with its path and line.
 4. Hephaisto posts ONE review on the head that was reviewed. If GitHub refuses a comment's line
@@ -109,10 +113,7 @@ github:
     repositories:
       - TrueRelevance/*        # every repository that is not archived; or owner/repo, one by one
     pollInterval: "00:02:00"
-    maxCostUsd: 3            # one review
-    maxTurns: 60
-    deadline: "00:20:00"
-    maxConcurrentJobs: 2
+    maxConcurrentJobs: 2     # reviews with the developer machine at once
     maxReviewsPerPullRequest: 5
     settleFor: "00:05:00"     # quiet this long before a head is reviewed
     quietFor: "14.00:00:00"   # skipped when nothing happened for this long; "00:00:00" (default): off
@@ -123,24 +124,23 @@ github:
 ```
 
 Who reviews is not a value here but the page's choice (#343). The models it offers are Opus 5.5,
-Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol - a `claude-…` id reviews in the Job, any other through
-Codex on the runner. Codex reasons at `high`; a runner has ten minutes to take a review and thirty
+Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol - a `claude-…` id reviews in Claude Code, any other
+through Codex. A session reasons at `high`; a runner has ten minutes to take a review and thirty
 to answer it. These have no chart value; `GitHub__PullRequestReview__Models__<n>__Id` / `__Label`,
 `__RunnerReasoningEffort`, `__RunnerPickUpWithin` and `__RunnerDeadline` in the agent's environment
-change them. An OpenAI model needs coding agents on (`github.agents.enabled`, a runner that
-reports) and, on the runner's machine, `codex` signed in (`codex login`).
+change them. An OpenAI model needs `codex` signed in on the runner's machine (`codex login`).
 
-It needs the code-fix stage's Job machinery (`codeFix`: the coder image, dev-context and the
-`hephaisto-codefix` Secret with the model credential and a `GITHUB_TOKEN` that can read each
-repository) and the agent's own token (`secrets.github`) with **Pull requests: read and write** on
-each repository (classic: `repo`).
+It needs [coding agents](./agents) on (`github.agents.enabled`, and a runner that reports), the
+runner's machine able to fetch each repository with its own `git` sign-in, and the agent's own
+token (`secrets.github`) with **Pull requests: read and write** on each repository (classic:
+`repo`).
 
 The agents & PRs page in the console lists every open pull request with where it stands - waiting,
 reviewing, reviewed, a person's turn, skipped or failed - and links to its newest review.
 `GET /api/reviews` answers the same; `POST /api/reviews/pass` (approver) looks at once.
 `GET /api/reviews/reviewer` names the reviewer, the second opinion and the models offered;
 `PUT /api/reviews/reviewer` (approver) sets them: `{"model": "gpt-6.2-astra", "secondModel": "claude-opus-5-5"}`,
-`null` for the coder's own Claude and for no second opinion.
+`null` for Claude's default on the developer machine and for no second opinion.
 
-A Job that fails is not asked again for the same head for an hour, so a pull request that cannot
-be cloned costs one attempt an hour, not one a pass.
+A review that fails is not asked again for the same head for an hour, so a pull request that
+cannot be fetched costs one attempt an hour, not one a pass.

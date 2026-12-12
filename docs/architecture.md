@@ -50,9 +50,9 @@ it still means exactly that. It was re-scoped, not weakened, when the code-fix s
 that stage's coder is by construction a model holding a shell and a filesystem, so "never a
 mutating handle" could no longer be true of every model Hephaisto starts. What stays true is the
 part the safety argument rests on — *nothing a model does can reach the Kubernetes API*. The
-investigator and planner run in this process with no write tool at all; the coder runs in a
-separate pod whose identity is bound to nothing, and its only write target is a git branch and a
-Draft PR. See [Code fixes](#code-fixes-a-second-separately-gated-stage).
+investigator and planner run in this process with no write tool at all; the coder runs on a
+developer machine as a runner task (rc25), outside the cluster, and its only write target is a
+git branch and a Draft PR. See [Code fixes](#code-fixes-a-second-separately-gated-stage).
 
 Phase 1 gives it read-only tools. Phase 2 is a separate model call with *zero* tools and a
 JSON response schema. Phase 3 is pure C# over the typed result, against a closed `ActionType`
@@ -170,20 +170,10 @@ The outermost layer is the one that survives a compromised process.
     the target object — so `kubectl describe pod` shows *"hephaisto restarted this pod
     because …"*, which is where an on-call engineer actually looks.
 
-12. **`create jobs` in the coder namespace only.** The one `create` verb on a code-executing
-    resource the agent holds, granted by a namespaced `Role` in `codeFix.namespace` and nowhere
-    else. The chart refuses to render if that namespace is `default`, `kube-*`, the release or
-    observability namespace, or actionable; `RbacSelfCheck` refuses to boot if `create jobs` is
-    held cluster-wide, in `kube-system` or in any actionable namespace, and refuses `create pods`
-    anywhere. Rendered only when `codeFix.enabled`.
-13. **Coder isolation.** A coder pod has no ServiceAccount token (its identity is bound to
-    nothing), no Hephaisto credential, no inbound surface, a read-only root, no capabilities, and
-    egress only to DNS and an allowlist proxy that logs every request. Its credentials arrive by
-    `secretKeyRef` from a Secret Hephaisto can name and cannot read, each key to the one
-    container that needs it: the container the model runs in is handed the model's credential
-    and no GitHub or NuGet token, and no container can read another's processes. The
-    investigator's read tools are denied the coder namespace, so a coder's output never becomes
-    the next investigation's evidence.
+12. **No Jobs.** Since rc25 the agent creates no workload of any kind: code fixes, the weekly
+    review, pull request reviews and investigations that leave the process are runner tasks on a
+    developer machine. The chart grants `create jobs` nowhere, and `RbacSelfCheck` refuses
+    `create pods` anywhere.
 
 ### Why L3 is safe enough to enable, in four sentences
 
@@ -199,9 +189,9 @@ Most production incidents on the cluster this was built for are bugs in applicat
 agent whose actions are *restart, roll back, scale* can only escalate them. v0.9.0 adds a stage
 after the outcome rather than a new action: when an investigation escalates because the planner
 said a human must fix the code (`NoPlanProduced`) and its grounded primary finding says
-`application`, a **coder** — Claude Code via the Agent SDK, in a Kubernetes Job — clones the
-repository the workload is mapped to and writes a fix plan. After a human approves, a second Job
-implements it and opens a pull request - a draft, unless the context repository's `repos.yaml`
+`application`, a **coder** — a Claude Code session on a developer machine, started by the
+runner (`runner/`) — clones the repository the workload is mapped to and writes a fix plan. After
+a human approves, a second session implements it and opens a pull request - a draft, unless the context repository's `repos.yaml`
 says `defaults.pr.draft: unless-ready` and nothing speaks against a review ([#297](https://github.com/TrueRelevance/hephaisto/issues/297)).
 It is not an `ActionType`, on purpose: every action is gated
 by the agent mode and denied in `Observe` before approval routing, would take the workload's lock
@@ -220,59 +210,26 @@ turns it on from.
 **The double opt-in.** A workload reaches a coder only if the operator mapped it
 (`codeFix.repositories`, evaluated in-process by the pure `CodeFixEligibility` predicate — the
 same posture as `actionableNamespaces`) *and* the repository's own entry in dev-context's
-`repos.yaml` says `coderEnabled`, which the coder enforces. Eligibility is default-deny and
+`repos.yaml` says `coderEnabled`. Eligibility is default-deny and
 accumulates reason codes in gate order like the policy engine; infrastructure-only signal kinds
 never qualify whatever the category says.
 
-**The pull model and result framing.** The coder has no callback. It prints a framed block as the
-last thing on stdout — `---HEPHAISTO-RESULT-BEGIN sha256=… bytes=…---`, JSON,
-`---HEPHAISTO-RESULT-END---` — and Hephaisto reads its pod log with the `get pods/log` it already
-held, takes the *last* pair, verifies length and hash, and deserialises with unknown members
-disallowed. Anything else is `Failed(ContractViolation)`. A callback endpoint would be a second
-write surface into Hephaisto, reachable by a shell that has just read attacker-influenceable logs,
-on installs where the NetworkPolicy is off. The cost is no live streaming.
+**Runner tasks (rc25).** Until rc25 a plan and an implementation were Kubernetes Jobs in their own
+namespace, behind an egress proxy. Now they are runner tasks (`RunnerTasks`): Hephaisto opens one
+with the contract request a Job used to get, the runner sees it in `GET /api/runner/work`, takes it
+(`POST /api/runner/tasks/{attempt}/start`) and answers with the contract result
+(`POST /api/runner/tasks/{attempt}`). A task nobody takes waits - there is no fallback; a taken
+one has the phase's deadline from the moment it was taken. Tasks are held in memory: after a
+restart the runner's answer is refused and the attempt ends as failed, to be asked again.
 
-**What the coder can reach.** Its ServiceAccount is bound to nothing and its token is never
-mounted, so it cannot read a Secret, a log or a pod. Its egress is DNS and a squid proxy whose
-domain allowlist is the model API, GitHub and the package registries; `CONNECT` only to 443, and
-every request is a line in the proxy's log. Its GitHub token is a fine-grained PAT scoped to the
-mapped repositories, and branch protection on their default branches is an operator prerequisite
-the chart names and cannot check. Hephaisto post-validates everything it is told — the branch is
-the one it assigned, the PR is in the mapped repository on an allowed host, the build was green —
-before recording a PR.
+**What Hephaisto still checks.** The result is deserialised with unknown members disallowed and
+post-validated - the branch is the one it assigned, the PR is in the mapped repository on an
+allowed host, the build was green - before a PR is recorded. The session's GitHub token is the
+runner's, on the developer machine; branch protection on the mapped repositories' default
+branches stays an operator prerequisite the chart names and cannot check.
 
 **What it cannot.** Merge, deploy, touch the workload, reach the cluster API, read the incident
-database, or see a credential Hephaisto holds. The only model-influenced input to the Job is a
-ConfigMap of JSON the coder treats as data; the image and the spec are chart values and golden-
-tested C#.
-
-**Three containers, so that the separation is the kernel's** (v0.13.0, backlog #116).
-Until v0.13.0 the driver that held the GitHub token and the agent's Bash tool were one uid in one
-PID namespace, and a guard over shell commands stood between the model and
-`/proc/<driver>/environ`. Now a coder Job is the same image in up to three containers with no
-shared process namespace:
-
-| | when | holds | does |
-|---|---|---|---|
-| `prepare` | init | `GITHUB_TOKEN`, `NUGET_GITHUB_TOKEN` | clones, the open-PR and branch checks, the package restore |
-| `coder` | the regular container of a plan; the second init container of an implementation | the model credential | the agent, and the build and tests of what it wrote |
-| `publish` | implementation only, the regular container | `GITHUB_TOKEN` | push, pull request, the result |
-
-An init container has ended before the next container starts, so nothing of `coder` is running
-when `publish` holds the token. `publish` does not trust the volume the model worked on either:
-it never runs git in that repository - where a hook or a line of `.git/config` would run beside
-the token - but imports the branch as a bundle into a repository in its own `/tmp`, checks there
-that the commit is the one the driver verified, descends from the base and passes the publishing
-policy, and pushes it by id to the URL in the request. What `prepare` decided reaches it on a
-volume the `coder` container does not mount. Hephaisto reads an implementation's result from
-`publish`, a container the model never ran in.
-
-**What is left of the caveat, stated rather than hidden.** The model's own credential is in the
-container the model runs in - the CLI needs it there - so a determined agent could reach *that*;
-it calls a model and pushes nothing, and the proxy allowlist and the guard's denial record bound
-it. And the verification verdict a PR carries is that container's word: code that defeated the
-guard could report a green build for a tree it did not test, though it could not push anywhere but
-the assigned branch, nor a diff the policy refuses.
+database, or see a credential Hephaisto holds.
 
 ## The second way in: a GitHub issue (v0.14.0)
 
@@ -286,7 +243,7 @@ is a `WorkItem`, and the code-fix stage runs for it without an incident.
   asked about - and makes it so. There is no queue and no retry state; the next pass is the
   retry, and a restart loses nothing. An unchanged list is a 304.
 - **An attempt has exactly one subject**, an incident or a work item - a check constraint - and
-  everything after the decision to start is the same Job, result, cost and cancel. What differs
+  everything after the decision to start is the same runner task, result, cost and cancel. What differs
   is `CodeFixSubject`: who is told, and what a row is filed under.
 - **The issue is where it is talked about.** One status comment, edited as the row moves, and
   one comment with the plan. An account listed by number in `github.approvers` answers with a
@@ -297,8 +254,9 @@ is a `WorkItem`, and the code-fix stage runs for it without an incident.
   an approver's 🚀 approves and 👎 rejects, through the same door, each reaction read once
   (`CodeFixAttempt.CommandReactionId`) and bound to the one plan its comment carries. Hephaisto
   sets both on its plan comment itself, and its own are never an answer.
-- **Two tokens.** The agent's reads issues and writes comments and cannot push; the coder's
-  pushes one branch and opens a pull request, and the agent cannot read it.
+- **Two tokens.** The agent's reads issues and writes comments and cannot push; the runner's,
+  on the developer machine, pushes one branch and opens a pull request, and the agent never
+  holds it.
 - **Text a stranger or a model wrote is made inert** wherever GitHub would act on it
   (`IssueComments.Neutralise` for comments, the runner's `inert()` for a pull request - an
   incident's too), is enveloped for an MCP reader, and is rendered as text in the console.
@@ -311,82 +269,16 @@ Operating it - the account, the two tokens, the values - is written for operator
 [docs.hephaisto.dev/operate/github-issues](https://docs.hephaisto.dev/operate/github-issues)
 (`docs-site/operate/github-issues.md` in this repository).
 
-## Investigating in a Job (v0.12.0 F5)
+## Investigating on the runner (v0.12.0 F5, rc25)
 
-The in-process investigation runs against `Llm:Provider` - Gemini or anything on the OpenAI wire.
-v0.12.0 lets the investigation's **model loop** run as Claude Code in a Job next to the coder, so a
-subscription's Fable or Opus can diagnose with the dev-context notes. Only the model loop moves.
-Hephaisto still builds the tools, records every step, grounds the conclusion and plans; the Job
-replaces exactly one call in `InvestigationRunner`.
-
-**The one route in, and why it is not a callback.** The code-fix section above says the coder has
-no route into Hephaisto, and that stays true for coders. An investigator Job is a different pod
-kind (`app.kubernetes.io/name=hephaisto-investigator`) with one destination the coder lacks: the
-agent's **investigator port** (8084), route `/investigate`, a minimal stateless MCP server
-(`initialize`, `ping`, `tools/list`, `tools/call`, JSON answers). It serves *that run's* tools -
-the same `SafeToolDecorator`-wrapped Kubernetes and Grafana tools and `conclude` the in-process
-loop would have called, plus `propose_plan`, bound to the run's recorder and budget - behind a token that is 32 random
-bytes, held only as a hash, valid for one investigation until its deadline. Nothing on that port
-writes anything but the run's own conclusion; the public `/mcp` surface is untouched and separate.
-The agent's ingress rule names the investigator label, so coder pods in the same namespace have no
-route there.
-
-**Grounding does not move.** Because the Job's tool calls are Hephaisto's own tool calls, every
-result it reads carries a `[step <id>]` header Hephaisto recorded, and its `conclude` is grounded
-against those digests exactly as an in-process one is. A Job cannot cite bytes no tool returned -
-a test has one try. The framed result in the pod log (the code-fix framing, unchanged) carries only
-run metadata: model, turns, tokens, cost, how it ended.
-
-**Phase 2 happens in the Job too.** A Job's `conclude` grounds its findings on the spot and answers
-with the planning prompt over the survivors - shown verbatim, not digested, so the finding ids
-survive. The Job then calls `propose_plan` once; after `conclude` it is the only tool served, and
-only once. The runner keeps the findings `conclude` grounded, so the ids the plan cites are the ids
-it grounds the plan against (`GroundingVerifier.VerifyPlan`, then `ActionPlanDraftMapper`, the same
-path as the in-process planner's reply). A Job investigation never calls `Llm:Provider`: a Job that
-proposes nothing has no plan. The loop gives a concluded Job five minutes to plan before the
-one-minute frame grace starts.
-
-**Fallback, not escalation.** A refused launch, a Job that fails, vanishes, outlives its deadline,
-reports `rate_limited` or `no_credential`, or is switched away mid-run: the runner investigates
-in-process instead, with a fresh budget, and records the executor as `JobFallback`. A Job that ran
-and chose not to conclude - out of turns, out of budget, nothing to say - ends as that; running the
-same evidence again in-process would double the spend. `investigation.job.fallbackToInProcess:
-false` turns every fallback into a `Faulted` investigation that says why.
-
-**No new state.** A run holds its worker slot and polls its Job, exactly as an in-process run holds
-the slot while it waits on a provider. Sessions live in memory: after an agent restart an orphaned
-Job's calls are refused, `InvestigatorJobSweeper` deletes it, and `StrandedIncidentRequeue` re-runs
-the incident - v0.11's restart semantics, nothing to reconcile.
-
-**Its own axis.** `InvestigationExecutor {InProcess, Job}`, env `Investigation__Job__Executor` plus
-the switch ConfigMap's `investigationExecutor`, most restrictive winning; silence and typos are
-in-process; `investigation.job.enabled` false is in-process whatever the arms say; the emergency
-stop and the runaway latch force in-process. `InvestigationExecutorPolicy.Decide` is the storm
-control: a run that cannot have one of `concurrentJobs` slots, or would exceed `jobsPerHour`, runs
-in-process now (`investigation.job.overflow: inprocess`, the default), or holds its worker slot and
-waits for a free Job slot (`wait`), re-deciding every poll. With `inprocess`, another cluster's
-incident stays in-process, because a Job's Kubernetes tools read only this one; with `wait` it goes
-to a Job, whose Grafana tools still read it.
-
-**What the investigator can reach.** The coder's pod (`CodeFixJobSpec.Hardened`, shared on
-purpose): no ServiceAccount token, non-root, read-only root, no capabilities, no retries. Egress:
-DNS, the egress proxy, and the investigator port. Credentials: the model's token only - a scripted
-(`fake`) investigator gets none at all - and a GitHub token only with source access. The Claude
-agent inside has `Read`, `Grep`, `Glob` over its workspace and the investigator's MCP tools; no
-shell, no edit, no web.
-
-**Source access, read-only.** With `investigation.job.source.enabled`, a workload mapped through
-`codeFix.repositories` to an allowed host is cloned by the driver - not the agent - at the commit
-of its running image, and the agent may name file and line in `conclude`'s `code_refs`. The driver
-keeps only references whose file and line exist in the checkout; Hephaisto attaches those to the
-surviving finding they name. **A code reference is never evidence**: grounding reads citations of
-tool steps only. The references show in the console and ride into a code fix's plan request.
-
-**Billing.** A subscription is not billed per token, and its notional cost charged to the global
-LLM budget would trip hourly caps sized for metered API spend - and then the runaway latch. So a
-subscription run is recorded at $0 with its notional cost in the step's text; an API-key run is
-charged what it cost. The Job caps, not the dollar caps, bound a subscription. Resolve backlog
-#118 (the OAuth token's terms for headless use) before production depends on it.
+From v0.12.0 the investigation's model loop could run as Claude Code in a Kubernetes Job, served
+Hephaisto's own tools over an investigator port. Since rc25 there are no Jobs: with
+`investigation.job.enabled` and `executor: job` the loop runs on the developer machine's runner
+instead, which asks for the tools the same way; with no runner the investigation waits
+(`investigation.job.pickUpWithin`), and there is no in-process fallback. Hephaisto still builds
+the tools, records every step, grounds the conclusion and plans, so grounding does not move: a
+runner cannot cite bytes no tool returned. `investigation.job.enabled` false, or `executor:
+inprocess`, is the in-process loop.
 
 ## Self-observability
 

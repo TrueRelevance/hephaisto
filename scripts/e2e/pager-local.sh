@@ -17,7 +17,7 @@
 # SAFETY. This machine's default kube context is a production cluster. The runner never reads
 # ~/.kube/config after its first line: it extracts ONE context into a private kubeconfig, checks
 # that context's API server is this machine, and hands only that file to the scenarios that scale
-# or delete something (P02, P13, P15, P16). The same pinning as codefix-local.sh.
+# or delete something (P02, P13, P15, P16).
 
 set -Eeuo pipefail
 

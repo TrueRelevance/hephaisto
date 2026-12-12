@@ -159,12 +159,6 @@ spec:
               containerPort: {{ . }}
               protocol: TCP
             {{- end }}
-            {{- with include "hephaisto.investigatorPort" . }}
-            # The investigator port (v0.12.0 F5): /investigate and nothing else.
-            - name: investigator
-              containerPort: {{ . }}
-              protocol: TCP
-            {{- end }}
             {{- with include "hephaisto.githubWebhookPort" . }}
             # GitHub's webhook (#250): POST /github/webhook and nothing else. The one port a public
             # route may name.
@@ -589,8 +583,7 @@ spec:
             # ---------------------------------------------------------------------------
             # Self namespaces - the agent's own signals are escalated, never acted on
             # ---------------------------------------------------------------------------
-            # The release namespace, the observability stack, and the coder namespace when code
-            # fixes are on. An alert about Hephaisto itself is intended; Hephaisto restarting
+            # The release namespace and the observability stack. An alert about Hephaisto itself is intended; Hephaisto restarting
             # itself mid-action because of one is a feedback loop. Until v0.9.0 the chart set
             # none of these and an install outside `hephaisto`/`hephaisto-obs` relied on the
             # agent's built-in defaults naming the right namespaces by coincidence - backlog #115.
@@ -603,26 +596,13 @@ spec:
             {{- with .Values.codeFix }}
 
             # ---------------------------------------------------------------------------
-            # Code fixes - a second stage, on its own axis. See templates/rbac-codefix.yaml.
+            # Code fixes - a second stage, on its own axis. Since rc25 the plan and the
+            # implementation are runner tasks on the developer machine, not coder Jobs.
             # ---------------------------------------------------------------------------
             # The env arm of the code-fix mode. The switch ConfigMap's codeFixMode is the other,
             # the most restrictive wins, and the agent's kill switch overrides both.
             - name: CodeFix__Mode
               value: {{ .mode | toString | quote }}
-            # The ONE namespace the Role in rbac-codefix.yaml grants `create jobs` in. Rendered
-            # from the same helper as that Role, so the two cannot name different places.
-            - name: CodeFix__Namespace
-              value: {{ include "hephaisto.codeFixNamespace" $ | quote }}
-            - name: CodeFix__Image
-              value: {{ include "hephaisto.codeFixImage" $ | quote }}
-            - name: CodeFix__ImagePullPolicy
-              value: {{ .image.pullPolicy | default "IfNotPresent" | quote }}
-            - name: CodeFix__ServiceAccountName
-              value: {{ include "hephaisto.codeFixServiceAccountName" $ | quote }}
-            # A NAME. The Secret is in the coder namespace and reaches coder pods by secretKeyRef;
-            # Hephaisto has no RBAC that could read it, and does not try.
-            - name: CodeFix__SecretName
-              value: {{ $.Values.secrets.codeFix | quote }}
             - name: CodeFix__ContextRepositoryUrl
               value: {{ .contextRepository.url | quote }}
             - name: CodeFix__ContextRepositoryRef
@@ -665,45 +645,18 @@ spec:
               value: {{ .deadlines.implement | quote }}
             - name: CodeFix__ApprovalTimeout
               value: {{ .deadlines.approvalTimeout | quote }}
-            - name: CodeFix__JobTtl
-              value: {{ .deadlines.jobTtl | quote }}
             - name: CodeFix__PollInterval
               value: {{ .deadlines.pollInterval | quote }}
-            - name: CodeFix__WorkspaceSize
-              value: {{ .workspaceSize | quote }}
-            - name: CodeFix__Resources__CpuRequest
-              value: {{ .resources.cpuRequest | toString | quote }}
-            - name: CodeFix__Resources__MemoryRequest
-              value: {{ .resources.memoryRequest | quote }}
-            - name: CodeFix__Resources__CpuLimit
-              value: {{ .resources.cpuLimit | toString | quote }}
-            - name: CodeFix__Resources__MemoryLimit
-              value: {{ .resources.memoryLimit | quote }}
             - name: CodeFix__RequireGreenBuild
               value: {{ .requireGreenBuild | toString | quote }}
             - name: CodeFix__AllowUnauthenticatedApproval
               value: {{ .allowUnauthenticatedApproval | toString | quote }}
-            # Empty when the proxy is off, and then the Job sets no proxy variables at all.
-            - name: CodeFix__EgressProxyUrl
-              value: {{ if .egressProxy.enabled }}{{ include "hephaisto.codeFixProxyUrl" $ | quote }}{{ else }}""{{ end }}
-            - name: CodeFix__Sdk
-              value: {{ .sdk | quote }}
-            - name: CodeFix__Gh
-              value: {{ .gh | quote }}
             - name: CodeFix__Model
               value: {{ .model | default "" | quote }}
-            - name: CodeFix__NugetCacheClaim
-              value: {{ if .nugetCache.enabled }}{{ include "hephaisto.codeFixNugetClaim" $ | quote }}{{ else }}""{{ end }}
             # For the incident link in the PR body: the same externally reachable URL the
             # notifications use. Empty means the PR body carries the incident id without a link.
             - name: CodeFix__ConsoleBaseUrl
               value: {{ $.Values.notifications.baseUrl | quote }}
-            # The investigator's read tools must never read the coder namespace. A coder's log is
-            # written by a model that just read attacker-influenceable evidence; feeding it back
-            # into the NEXT investigation is a reflection path for a prompt injection. The code-fix
-            # launcher reads its Jobs through its own client, which this does not restrict.
-            - name: Kubernetes__DeniedNamespaces__0
-              value: {{ include "hephaisto.codeFixNamespace" $ | quote }}
             {{- end }}
             {{- end }}
 
@@ -717,8 +670,7 @@ spec:
               value: "true"
             - name: GitHub__ApiBaseUrl
               value: {{ .apiBaseUrl | default "https://api.github.com" | quote }}
-            # The agent's own token, from a Secret in THIS namespace. Not secrets.codeFix: that
-            # Secret is in the coder namespace, and no rule anywhere lets the agent read it.
+            # The agent's own token, from a Secret in THIS namespace.
             - name: GitHub__Token
               valueFrom:
                 secretKeyRef:
@@ -741,12 +693,6 @@ spec:
             {{- range $i, $a := .approvers }}
             - name: GitHub__Approvers__{{ $i }}
               value: {{ int64 $a | quote }}
-            {{- end }}
-            {{- with include "hephaisto.gitHubProxyUrl" $ }}
-            # Through the coder's egress proxy: api.github.com is on its allowlist, and with
-            # the agent's egress policy on it is the only way out to GitHub.
-            - name: GitHub__ProxyUrl
-              value: {{ . | quote }}
             {{- end }}
             {{- with .planner }}
             {{- if .enabled }}
@@ -809,29 +755,20 @@ spec:
               value: {{ ternary "true" "false" (ne .activityComment false) | quote }}
             {{- with .triage }}
             {{- if .enabled }}
-            # Claude labels and analyses an issue when a person asks, in a coder Job.
+            # Claude labels and analyses an issue when a person asks, in a session on the
+            # developer machine (github.agents).
             - name: GitHub__Planner__Triage__Enabled
               value: "true"
-            - name: GitHub__Planner__Triage__MaxCostUsd
-              value: {{ .maxCostUsd | default 2 | toString | quote }}
-            - name: GitHub__Planner__Triage__MaxTurns
-              value: {{ int64 (.maxTurns | default 40) | quote }}
-            - name: GitHub__Planner__Triage__Deadline
-              value: {{ .deadline | default "00:15:00" | quote }}
-            - name: GitHub__Planner__Triage__MaxConcurrentJobs
-              value: {{ int64 (.maxConcurrentJobs | default 2) | quote }}
-            # With github.agents on, a click asks the runner on the developer machine first (rc5).
-            - name: GitHub__Planner__Triage__OnRunner
-              value: {{ ternary "true" "false" (ne .onRunner false) | quote }}
             - name: GitHub__Planner__Triage__PickUpWithin
-              value: {{ .pickUpWithin | default "00:03:00" | quote }}
+              value: {{ .pickUpWithin | default "00:30:00" | quote }}
             - name: GitHub__Planner__Triage__RunnerDeadline
               value: {{ .runnerDeadline | default "00:30:00" | quote }}
             {{- end }}
             {{- end }}
             {{- with .review }}
             {{- if .enabled }}
-            # The weekly review (#312): every open issue of the organisation, in coder Jobs.
+            # The weekly review (#312): every open issue of the organisation, in runner tasks on
+            # the developer machine.
             # It proposes only; nothing of it writes to GitHub.
             - name: GitHub__Planner__Review__Enabled
               value: "true"
@@ -927,7 +864,8 @@ spec:
             {{- end }}
             {{- with .pullRequestReview }}
             {{- if .enabled }}
-            # Pull request reviews (v0.16.0): a read-only coder Job per new head, one review posted.
+            # Pull request reviews (v0.16.0): a read-only session on the developer machine per new
+            # head, one review posted.
             - name: GitHub__PullRequestReview__Enabled
               value: "true"
             {{- range $i, $r := .repositories }}
@@ -992,47 +930,22 @@ spec:
             {{- end }}
             {{- end }}
 
-            {{- with include "hephaisto.investigatorPort" . }}
             {{- with $.Values.investigation.job }}
+            {{- if .enabled }}
             # ---------------------------------------------------------------------------
-            # Investigation in a Job (v0.12.0 F5). The Job borrows CodeFix__Namespace, the
-            # image, the ServiceAccount, the Secret and the egress proxy from the block above.
+            # Investigation on the developer machine (v0.17.0; an in-cluster Job before rc25):
+            # a session there runs the model loop against this investigation's own tools.
             # ---------------------------------------------------------------------------
             - name: Investigation__Job__Enabled
               value: "true"
-            # The env arm of the executor. The switch ConfigMap's investigationExecutor is the
-            # other; the most restrictive wins.
+            # The env arm of the executor: inprocess | job (job = the developer machine). The
+            # switch ConfigMap's investigationExecutor is the other; the most restrictive wins.
             - name: Investigation__Job__Executor
               value: {{ .executor | toString | quote }}
-            - name: Investigation__Job__Port
-              value: {{ include "hephaisto.investigatorPort" $ | quote }}
-            - name: Investigation__Job__EndpointUrl
-              value: {{ printf "http://%s.%s.svc:%s/investigate" (include "hephaisto.fullname" $) $.Release.Namespace (include "hephaisto.investigatorPort" $) | quote }}
-            - name: Investigation__Job__Model
-              value: {{ .model | quote }}
-            - name: Investigation__Job__Sdk
-              value: {{ .sdk | quote }}
-            - name: Investigation__Job__MaxCostUsd
-              value: {{ .maxCostUsd | quote }}
             - name: Investigation__Job__MaxTurns
-              value: {{ .maxTurns | quote }}
-            - name: Investigation__Job__Deadline
-              value: {{ .deadline | quote }}
-            - name: Investigation__Job__MaxConcurrentJobs
-              value: {{ .concurrentJobs | quote }}
-            - name: Investigation__Job__MaxJobsPerHour
-              value: {{ .jobsPerHour | quote }}
-            - name: Investigation__Job__Overflow
-              value: {{ .overflow | default "inprocess" | quote }}
-            - name: Investigation__Job__FallbackToInProcess
-              value: {{ .fallbackToInProcess | quote }}
-            - name: Investigation__Job__Source__Enabled
-              value: {{ .source.enabled | quote }}
-            # With github.agents on, the runner on the developer machine investigates first (v0.17.0).
-            - name: Investigation__Job__OnRunner
-              value: {{ ternary "true" "false" (ne .onRunner false) | quote }}
+              value: {{ int64 (.maxTurns | default 60) | quote }}
             - name: Investigation__Job__PickUpWithin
-              value: {{ .pickUpWithin | default "00:03:00" | quote }}
+              value: {{ .pickUpWithin | default "01:00:00" | quote }}
             - name: Investigation__Job__RunnerDeadline
               value: {{ .runnerDeadline | default "00:30:00" | quote }}
             - name: Investigation__Job__MaxOnRunner
@@ -1049,7 +962,7 @@ spec:
               value: /etc/hephaisto
 
             - name: ASPNETCORE_URLS
-              value: "http://0.0.0.0:8080{{ if .Values.webhookPort }};http://0.0.0.0:{{ .Values.webhookPort }}{{ end }}{{ with include "hephaisto.teamsActionsPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.mcpPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.investigatorPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.githubWebhookPort" . }};http://0.0.0.0:{{ . }}{{ end }}"
+              value: "http://0.0.0.0:8080{{ if .Values.webhookPort }};http://0.0.0.0:{{ .Values.webhookPort }}{{ end }}{{ with include "hephaisto.teamsActionsPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.mcpPort" . }};http://0.0.0.0:{{ . }}{{ end }}{{ with include "hephaisto.githubWebhookPort" . }};http://0.0.0.0:{{ . }}{{ end }}"
 
             {{- if .Values.auth.enabled }}
             # ---------------------------------------------------------------------------

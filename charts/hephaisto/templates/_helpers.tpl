@@ -178,12 +178,6 @@ would also make at startup - rendering is just the earlier, cheaper place to hea
       {{- fail (printf "mcp.tokens %q, a person token with no subject, is refused: whose actions would it record?" .name) -}}
     {{- end -}}
   {{- end -}}
-  {{- if .Values.codeFix.enabled -}}
-    {{- $coder := include "hephaisto.codeFixNamespace" . -}}
-    {{- if has $coder (($mcp.networkPolicy | default dict).fromNamespaces | default list) -}}
-      {{- fail (printf "mcp.networkPolicy.fromNamespaces listing %s, the coder's namespace, is refused: the coder Job gets no route to the agent (#157)." $coder) -}}
-    {{- end -}}
-  {{- end -}}
   {{- $port -}}
 {{- end -}}
 {{- end -}}
@@ -195,14 +189,10 @@ would also make at startup - rendering is just the earlier, cheaper place to hea
       "Grafana__McpUrl" "Grafana__ServiceAccountToken"
       "Cluster__Name" "Web__WebhookToken" "Notifications__MaxPerChannelPerHour"
       "Notifications__TeamsBot__Actions__Enabled" "Notifications__TeamsBot__Actions__Port" -}}
-{{- /* The indexed entries the chart itself emits. Index 0 of DeniedNamespaces is what keeps the
-       investigator's read tools out of the coder namespace; an extraEnv entry at the same index
-       would silently replace it. Higher indices are the operator's and still work. */ -}}
+{{- /* The indexed entries the chart itself emits; an extraEnv entry at the same index would
+       silently replace one. Higher indices are the operator's and still work. */ -}}
 {{- range $i, $ns := include "hephaisto.selfNamespaces" . | splitList " " -}}
   {{- $reserved = append $reserved (printf "Ingest__SelfNamespaces__%d" $i) -}}
-{{- end -}}
-{{- if .Values.codeFix.enabled -}}
-  {{- $reserved = append $reserved "Kubernetes__DeniedNamespaces__0" -}}
 {{- end -}}
 {{- range .Values.extraEnv -}}
   {{- if has .name $reserved -}}
@@ -218,13 +208,13 @@ would also make at startup - rendering is just the earlier, cheaper place to hea
     {{- fail (printf "extraEnv may not set %q: every Mcp setting is an mcp.* value (and a token is secrets.mcp), and the chart checks them together - the port against the others, a token against its Secret." .name) -}}
   {{- end -}}
   {{- if hasPrefix "Investigation__Job__" .name -}}
-    {{- fail (printf "extraEnv may not set %q: every Investigation:Job setting is an investigation.job.* value, checked together with the port and the code-fix stage it borrows from." .name) -}}
+    {{- fail (printf "extraEnv may not set %q: every Investigation:Job setting is an investigation.job.* value." .name) -}}
   {{- end -}}
   {{- if hasPrefix "GitHub__" .name -}}
     {{- fail (printf "extraEnv may not set %q: every GitHub setting is a github.* value and the token is secrets.github. A token set here is a token in `helm get values` for ever, and a repository or an approver added here is one no values file names." .name) -}}
   {{- end -}}
   {{- if hasPrefix "CodeFix__" .name -}}
-    {{- fail (printf "extraEnv may not set %q: every CodeFix setting is a codeFix.* value, and the chart validates them TOGETHER - the namespace against the RBAC it grants, mode pr against auth. A CodeFix__ entry here would win silently and skip every one of those checks." .name) -}}
+    {{- fail (printf "extraEnv may not set %q: every CodeFix setting is a codeFix.* value, and the chart validates them TOGETHER - mode pr against auth, a repository against the allowed hosts. A CodeFix__ entry here would win silently and skip every one of those checks." .name) -}}
   {{- end -}}
   {{- if or (hasPrefix "IncidentSweep__" .name) (eq .name "Kubernetes__HealedAfter") -}}
     {{- fail (printf "extraEnv may not set %q: use incidents.healedAfter and incidents.sweep.*." .name) -}}
@@ -253,124 +243,24 @@ Code fixes
 =========================================================================================
 */}}
 
-{{/* The coder namespace. One definition, because the Role, the Job env and the refusals must
-     never disagree about which namespace holds `create jobs`. */}}
-{{- define "hephaisto.codeFixNamespace" -}}
-{{- .Values.codeFix.namespace -}}
-{{- end -}}
-
-{{/* The coder's ServiceAccount: bound to nothing, token never mounted. */}}
-{{- define "hephaisto.codeFixServiceAccountName" -}}
-{{- printf "%s-coder" (include "hephaisto.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{- define "hephaisto.codeFixImage" -}}
-{{- printf "%s:%s" .Values.codeFix.image.repository (.Values.codeFix.image.tag | default .Chart.AppVersion) -}}
-{{- end -}}
-
-{{- define "hephaisto.codeFixEgressName" -}}
-{{- printf "%s-coder-egress" (include "hephaisto.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{- define "hephaisto.codeFixProxyUrl" -}}
-{{- printf "http://%s.%s.svc:3128" (include "hephaisto.codeFixEgressName" .) (include "hephaisto.codeFixNamespace" .) -}}
-{{- end -}}
-
-{{- define "hephaisto.codeFixNugetClaim" -}}
-{{- printf "%s-coder-nuget" (include "hephaisto.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{/* The pod label the coder Job carries - CodeFixJobSpec.AppLabel. Every coder policy selects
-     on it, so it is written once. */}}
-{{- define "hephaisto.codeFixPodSelector" -}}
-app.kubernetes.io/name: hephaisto-coder
-{{- end -}}
-
-{{- define "hephaisto.codeFixEgressSelector" -}}
-app.kubernetes.io/name: {{ include "hephaisto.codeFixEgressName" . }}
-app.kubernetes.io/component: egress-proxy
-{{- end -}}
-
 {{/* Namespaces whose signals are the agent's own - escalated, never auto-actionable. Space
      separated, deduplicated, in a stable order. */}}
 {{- define "hephaisto.selfNamespaces" -}}
 {{- $l := list .Release.Namespace -}}
 {{- with .Values.observabilityNamespace -}}{{- $l = append $l . -}}{{- end -}}
-{{- if .Values.codeFix.enabled -}}{{- $l = append $l .Values.codeFix.namespace -}}{{- end -}}
 {{- join " " (uniq $l) -}}
-{{- end -}}
-
-{{/*
-The proxy allowlist as squid will accept it: allowlist + extraAllowlist, lower-cased,
-deduplicated, and with every entry that another entry already covers DROPPED.
-
-Squid 6 treats an overlap as FATAL - "'api.nuget.org' is a subdomain of '.nuget.org' ... You
-need to remove 'api.nuget.org'" - and the pod never starts. Overlaps are natural to write (the
-default list has two), so the chart resolves them rather than making every operator learn the
-rule from a crash loop. `.example.com` covers `example.com`, every `x.example.com` and every
-`.x.example.com`; a name without a leading dot covers only itself.
-*/}}
-{{- define "hephaisto.codeFixAllowlist" -}}
-{{- $all := list -}}
-{{- range concat .Values.codeFix.egressProxy.allowlist .Values.codeFix.egressProxy.extraAllowlist -}}
-  {{- $all = append $all (lower .) -}}
-{{- end -}}
-{{- $all = uniq $all -}}
-{{- range $d := $all -}}
-  {{- $covered := false -}}
-  {{- range $w := $all -}}
-    {{- if and (hasPrefix "." $w) (ne $d $w) (or (hasSuffix $w $d) (eq (printf ".%s" $d) $w)) -}}
-      {{- $covered = true -}}
-    {{- end -}}
-  {{- end -}}
-  {{- if not $covered }}
-{{ $d }}
-  {{- end -}}
-{{- end -}}
 {{- end -}}
 
 {{/*
 Guard for the code-fix stage. Rendered from the Deployment, so it runs on every install - but
 checks nothing unless codeFix.enabled, because a disabled stage renders nothing to protect.
-
-The namespace refusals are the same list as validateActionableNamespaces, for the mirror-image
-reason: that list is where the agent may DELETE, this one is where it may CREATE JOBS, and the
-two must never meet. A namespace that is both is a namespace where the agent can run arbitrary
-code next to the workloads it acts on. RbacSelfCheck refuses to boot on the same condition; this
-refuses to render, which is earlier and cheaper.
+Since rc25 the plan and the implementation run on the developer machine (runner tasks), so
+there is no namespace, image or Secret left to check here.
 */}}
 {{- define "hephaisto.validateCodeFix" -}}
 {{- if .Values.codeFix.enabled -}}
-{{- $ns := .Values.codeFix.namespace -}}
-{{- if not $ns -}}
-  {{- fail "codeFix.namespace is required when codeFix.enabled is true: it is the one namespace Hephaisto may create Jobs in." -}}
-{{- end -}}
-{{- if eq $ns "default" -}}
-  {{- fail "codeFix.namespace may not be \"default\": it is where unlabelled workloads land, and the coder namespace must hold nothing but coders." -}}
-{{- end -}}
-{{- if hasPrefix "kube-" $ns -}}
-  {{- fail (printf "codeFix.namespace may not be %q: a Job in a kube-* namespace runs beside the control plane." $ns) -}}
-{{- end -}}
-{{- if eq $ns .Release.Namespace -}}
-  {{- fail (printf "codeFix.namespace may not be %q, the release namespace: a coder beside the agent could reach its database and its Service, and create jobs there would put arbitrary code next to the process that holds the kill switch." $ns) -}}
-{{- end -}}
-{{- if eq $ns .Values.observabilityNamespace -}}
-  {{- fail (printf "codeFix.namespace may not be %q, the observability namespace: a coder there could tamper with the telemetry the agent judges itself by." $ns) -}}
-{{- end -}}
-{{- if has $ns .Values.policy.actionableNamespaces -}}
-  {{- fail (printf "codeFix.namespace may not be %q: it is in policy.actionableNamespaces, and the namespace the agent may create Jobs in must never also be one it may act in." $ns) -}}
-{{- end -}}
-{{- if not .Values.codeFix.image.repository -}}
-  {{- fail "codeFix.image.repository is required when codeFix.enabled is true: the coder image is a reviewed chart value, never something the agent chooses." -}}
-{{- end -}}
-{{- if not .Values.secrets.codeFix -}}
-  {{- fail "secrets.codeFix is required when codeFix.enabled is true: the Secret in codeFix.namespace holding the coder's tokens. The chart never creates a Secret, it only references one." -}}
-{{- end -}}
 {{- if and (eq (lower (toString .Values.codeFix.mode)) "pr") (not .Values.auth.enabled) (not .Values.codeFix.allowUnauthenticatedApproval) -}}
   {{- fail "codeFix.mode pr is refused: auth.enabled is required, because approving a repository write needs an authenticated human, not a typed-in name. (codeFix.allowUnauthenticatedApproval exists for throwaway e2e clusters only.)" -}}
-{{- end -}}
-{{- if and .Values.codeFix.networkPolicy.enabled (not .Values.codeFix.egressProxy.enabled) -}}
-  {{- fail "codeFix.egressProxy.enabled is required while codeFix.networkPolicy.enabled is true: the coder policy allows DNS and the proxy and nothing else, so without the proxy every attempt fails on its first request. Enable the proxy, or turn codeFix.networkPolicy off and control the coder's egress yourself." -}}
 {{- end -}}
 {{- range .Values.codeFix.repositories -}}
   {{- $host := (urlParse .url).host -}}
@@ -378,37 +268,6 @@ refuses to render, which is earlier and cheaper.
     {{- fail (printf "codeFix.repositories entry %q may not map to %q: its host %q is not in codeFix.allowedRepositoryHosts, so the mapping could never pass the host gate and would only ever be declined." .workload .url $host) -}}
   {{- end -}}
 {{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Investigation in a Job (v0.12.0 F5): its port, or empty when it is off. Every refusal is one the
-agent would also make at startup; rendering is the earlier, cheaper place to hear it.
-*/}}
-{{- define "hephaisto.investigatorPort" -}}
-{{- $job := (.Values.investigation | default dict).job | default dict -}}
-{{- if $job.enabled -}}
-  {{- if not .Values.codeFix.enabled -}}
-    {{- fail "investigation.job.enabled without codeFix.enabled is refused: the investigator Job borrows the coder's namespace, image, ServiceAccount, Secret and egress proxy. codeFix.mode may stay off." -}}
-  {{- end -}}
-  {{- $port := int $job.port -}}
-  {{- if eq $port 8080 -}}
-    {{- fail "investigation.job.port 8080 is refused: it is the console's. The investigator port admits investigator pods and nothing else, so it needs a port of its own." -}}
-  {{- end -}}
-  {{- if and .Values.webhookPort (eq $port (int .Values.webhookPort)) -}}
-    {{- fail (printf "investigation.job.port %d is refused: it is webhookPort." $port) -}}
-  {{- end -}}
-  {{- with include "hephaisto.teamsActionsPort" . -}}
-    {{- if eq $port (int .) -}}
-      {{- fail (printf "investigation.job.port %d is refused: it is the Teams actions port." $port) -}}
-    {{- end -}}
-  {{- end -}}
-  {{- with include "hephaisto.mcpPort" . -}}
-    {{- if eq $port (int .) -}}
-      {{- fail (printf "investigation.job.port %d is refused: it is the MCP port. The public endpoint and the investigator's are different surfaces with different callers." $port) -}}
-    {{- end -}}
-  {{- end -}}
-  {{- $port -}}
 {{- end -}}
 {{- end -}}
 
@@ -433,11 +292,11 @@ is the earlier, cheaper place to hear it - except the last, which only the chart
 {{- if not $planner.number -}}
   {{- fail "github.planner.number is required when github.planner.enabled is true: the project's number, the <number> of github.com/orgs/<owner>/projects/<number>." -}}
 {{- end -}}
-{{- if and ($planner.triage | default dict).enabled (not $.Values.codeFix.enabled) -}}
-  {{- fail "codeFix.enabled is required when github.planner.triage.enabled is true: Claude analyses an issue in a coder Job, with the coder's image, namespace, Secret and dev-context." -}}
+{{- if and ($planner.triage | default dict).enabled (not ($gh.agents | default dict).enabled) -}}
+  {{- fail "github.agents.enabled is required when github.planner.triage.enabled is true: Claude analyses an issue in a session on the developer machine, which the runner starts." -}}
 {{- end -}}
-{{- if and ($planner.review | default dict).enabled (not $.Values.codeFix.enabled) -}}
-  {{- fail "codeFix.enabled is required when github.planner.review.enabled is true: the weekly review runs in coder Jobs, with the coder's image, namespace, Secret and dev-context." -}}
+{{- if and ($planner.review | default dict).enabled (not ($gh.agents | default dict).enabled) -}}
+  {{- fail "github.agents.enabled is required when github.planner.review.enabled is true: the weekly review runs in sessions on the developer machine, which the runner starts." -}}
 {{- end -}}
 {{- end -}}
 {{- if $gh.enabled -}}
@@ -447,22 +306,6 @@ is the earlier, cheaper place to hear it - except the last, which only the chart
 {{- if not (($gh.issues | default dict).repositories) -}}
   {{- fail "github.issues.repositories is required when github.enabled is true: the list is what authorizes a repository, and an empty one polls nothing while looking configured." -}}
 {{- end -}}
-{{- if and .Values.codeFix.enabled (eq .Values.secrets.github .Values.secrets.codeFix) -}}
-  {{- fail (printf "secrets.github may not be %q, the name of secrets.codeFix: the coder's Secret holds a token that may push and a model credential, and the agent - which reads every issue anybody opens - gets a token of its own that can do neither." .Values.secrets.github) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-The proxy the agent's GitHub client uses, or empty for a direct connection: the coder's egress
-proxy, when it is rendered and github.useEgressProxy has not been turned off. One definition,
-because the env var, the agent's egress rule and the proxy's ingress rule must agree on whether
-the agent goes that way.
-*/}}
-{{- define "hephaisto.gitHubProxyUrl" -}}
-{{- $gh := .Values.github | default dict -}}
-{{- if and $gh.enabled (ne $gh.useEgressProxy false) .Values.codeFix.enabled .Values.codeFix.egressProxy.enabled -}}
-{{- include "hephaisto.codeFixProxyUrl" . -}}
 {{- end -}}
 {{- end -}}
 
@@ -495,11 +338,6 @@ nothing. Refuses what would let the public route reach more than it, or reach no
   {{- with include "hephaisto.mcpPort" . -}}
     {{- if eq $port (int .) -}}
       {{- fail (printf "github.webhook.port %d is refused: it is mcp.port." $port) -}}
-    {{- end -}}
-  {{- end -}}
-  {{- with include "hephaisto.investigatorPort" . -}}
-    {{- if eq $port (int .) -}}
-      {{- fail (printf "github.webhook.port %d is refused: it is the investigator port." $port) -}}
     {{- end -}}
   {{- end -}}
   {{- $port -}}

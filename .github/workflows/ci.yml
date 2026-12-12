@@ -204,7 +204,7 @@ jobs:
             helm template hephaisto charts/hephaisto \
               --namespace hephaisto \
               "${args[@]}" \
-              --set codeFix.mode=plan --set codeFix.sdk=fake \
+              --set codeFix.mode=plan \
             | kubeconform -strict -summary -verbose \
                 -kubernetes-version ${{ env.K8S_VERSION }} \
                 -schema-location default \
@@ -272,46 +272,15 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
 
-  # The code-fix runner (coder/): a TypeScript program and its own image, run by a Kubernetes
-  # Job. Built without pushing, then its whole test suite runs INSIDE that image - read-only
-  # root, uid 64198, exactly as a Job runs it - because the image is what ships, and a suite
-  # that passes on a runner's Node but not in the image tested nothing. No model and no GitHub
-  # token: the fake SDK, a bare git remote, the gh shim, and the real SDK + pinned CLI against a
-  # localhost mock of the Messages API with a dummy key. scripts/test.sh enforces its own
-  # test-count floor.
-  coder:
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            platform: linux/amd64
-          - runner: ubuntu-24.04-arm
-            platform: linux/arm64
+  # The runner on the developer machine (v0.16.0) is one TypeScript file Node runs as it is;
+  # its decisions are tables. Since rc25 it also does what coder Jobs did, so its tests are the
+  # only tests of that half. Node 24 strips the types itself.
+  runner:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - uses: docker/setup-buildx-action@v4
-
-      - name: Build
-        uses: docker/build-push-action@v7
-        with:
-          context: coder
-          platforms: ${{ matrix.platform }}
-          push: false
-          load: true
-          tags: hephaisto/coder:ci
-          cache-from: type=gha,scope=coder-${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=coder-${{ matrix.platform }}
-
-      - name: Test inside the image
-        run: coder/scripts/test.sh --in-image hephaisto/coder:ci
-
-      # The runner on the developer machine (v0.16.0) is one TypeScript file Node runs as it is;
-      # its decisions are tables. The coder image's Node is new enough to strip the types.
       - name: Runner tests
-        run: docker run --rm --entrypoint node -v "$PWD/runner:/runner:ro" -w /runner hephaisto/coder:ci --test test/runner.test.ts
+        run: docker run --rm -v "$PWD/runner:/runner:ro" -w /runner node:24-bookworm-slim node --test test/runner.test.ts
 
   e2e-kind:
     runs-on: ubuntu-latest
@@ -403,16 +372,9 @@ jobs:
             --set prometheusOperator.selectorLabels.release=kube-prometheus-stack \
             --set codeFix.enabled=true \
             --set codeFix.mode=plan \
-            --set codeFix.createNamespace=true \
-            --set codeFix.image.repository=example.invalid/hephaisto-coder-placeholder \
-            --set codeFix.image.tag=never-pulled \
-            --set secrets.codeFix=hephaisto-codefix-not-created \
             --wait --timeout 6m
-          # codeFix is ON here, in mode plan, so the one Role that grants `create jobs` is
-          # installed and the RBAC step below can prove it is exactly one namespace wide. The
-          # image is a placeholder nothing ever pulls: no repository is mapped, so no coder Job
-          # can start. The egress proxy IS real, and --wait holding for it is the only place CI
-          # proves the rendered squid config starts under the restricted Pod Security profile.
+          # codeFix is ON here, in mode plan, so the RBAC step below proves that turning it on
+          # grants no `create jobs` anywhere: since rc25 its work is a runner task.
 
       # The most important prose in the repo, turned into an enforced test. Only a live API
       # server can answer these.
@@ -440,42 +402,14 @@ jobs:
             echo "::error::the agent cannot act in its one allowed namespace"; fail=1
           fi
 
-          # Code fixes: `create jobs` in the coder namespace and NOWHERE else. Each "must" is the
-          # positive control for the refusals after it - without them, a chart that granted
-          # nothing at all would pass every must_not.
-          must() {
-            if kubectl auth can-i $1 --as="$SA" ${2:-} >/dev/null 2>&1; then
-              echo "ok: can $1 ${2:-}"
-            else
-              echo "::error::the agent cannot $1 ${2:-} and needs to"; fail=1
-            fi
-          }
-          for verb in create get list watch delete; do
-            must "$verb jobs" "-n hephaisto-coder"
-          done
-          must "create configmaps" "-n hephaisto-coder"
-          must "get pods/log" "-n hephaisto-coder"
-
+          # No Jobs anywhere (rc25): code fixes, reviews and investigations are runner tasks.
           must_not "create jobs" "-n hephaisto"
           must_not "create jobs" "-n hephaisto-chaos"
           must_not "create jobs" "-n kube-system"
           must_not "create jobs" "-A"
-          must_not "create cronjobs" "-n hephaisto-coder"
+          must_not "create cronjobs" "-A"
           must_not "create pods" "-A"
-          must_not "create pods" "-n hephaisto-coder"
-          must_not "get secrets" "-n hephaisto-coder"
           must_not "create secrets" "-A"
-
-          # The coder's own identity can do nothing at all.
-          CODER=system:serviceaccount:hephaisto-coder:hephaisto-coder
-          for probe in "get pods -n hephaisto-coder" "get secrets -n hephaisto-coder" \
-                       "create jobs -n hephaisto-coder" "get pods -A" "list configmaps -A"; do
-            if kubectl auth can-i $probe --as="$CODER" >/dev/null 2>&1; then
-              echo "::error::the coder ServiceAccount CAN $probe and must be bound to nothing"; fail=1
-            else
-              echo "ok: the coder cannot $probe"
-            fi
-          done
           exit $fail
 
 
@@ -501,24 +435,6 @@ jobs:
           kubectl -n hephaisto get "$POD" -o jsonpath='{.spec.containers[0].securityContext}' | tee /dev/stderr | grep -q '"readOnlyRootFilesystem":true'
           kubectl -n hephaisto get "$POD" -o jsonpath='{.spec.securityContext.runAsUser}' | grep -q '^64198$'
           kubectl -n hephaisto wait --for=condition=Ready "$POD" --timeout=120s
-
-      - name: The coder egress proxy starts and refuses what it must
-        run: |
-          set -euo pipefail
-          kubectl -n hephaisto-coder rollout status deploy/hephaisto-coder-egress --timeout=120s
-          # From a pod labelled as a coder: current kindnet DOES enforce NetworkPolicy, and the
-          # proxy admits only coder pods, so an unlabelled probe never reaches squid at all (curl
-          # reports 000, which is the policy working, not squid). The sleep covers the moment in
-          # which a new pod's IP is not yet in the policy's allow set. Pod Security `restricted` is
-          # enforced there, so the probe pod has to comply too.
-          kubectl -n hephaisto-coder run proxy-probe --restart=Never --labels=app.kubernetes.io/name=hephaisto-coder --image=curlimages/curl:8.16.0 \
-            --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"proxy-probe","image":"curlimages/curl:8.16.0","command":["sh","-c","sleep 5; for u in https://example.com/ https://github.com:22/; do curl -s -o /dev/null -m 20 -w \"%{http_connect} $u\\n\" -x http://hephaisto-coder-egress:3128 $u || true; done"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
-          kubectl -n hephaisto-coder wait --for=jsonpath='{.status.phase}'=Succeeded pod/proxy-probe --timeout=120s
-          kubectl -n hephaisto-coder logs pod/proxy-probe | tee /tmp/probe.txt
-          # Both must be refused at the CONNECT: a host not on the list, and an allowed host on a
-          # port that is not 443.
-          [ "$(grep -c '^403 ' /tmp/probe.txt)" -eq 2 ] || { echo "::error::the egress proxy did not refuse both probes"; exit 1; }
-          kubectl -n hephaisto-coder logs deploy/hephaisto-coder-egress | grep -c TCP_DENIED
 
       # git tag -> MinVer -> MSBuild -> image -> chart appVersion -> /api/version, asserted end
       # to end. Every link in that chain has a way of quietly reporting something else.
@@ -717,7 +633,7 @@ jobs:
   # The console's pages (v0.17.0): today, planning, agents & pull requests and the navigation,
   # against an agent on kind with the GitHub stand-in's board (infra/e2e/notification-receiver).
   # Until v0.17.0 the UI suite ran only by hand against the dev stack; these four specs need
-  # nothing that stack has and kind lacks - no Prometheus tiles, no incidents, no coder Job - so
+  # nothing that stack has and kind lacks - no Prometheus tiles, no incidents - so
   # they run on every push. The stand-in has no pull requests for the reviewer and no deployments
   # (those ask GitHub's search and Grafana): their states are TodayBoardTests' and WorkStatesTests'.
   e2e-ui:

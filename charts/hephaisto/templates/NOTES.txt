@@ -120,76 +120,23 @@ endorsed for Teams, from this tenant, by a member of the team - and is recorded 
 member list names that person. Close, approve and deny remain links into the console.
 {{- end }}
 {{- if .Values.codeFix.enabled }}
-{{- $ns := .Values.codeFix.namespace }}
-{{- $sa := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "hephaisto.serviceAccountName" .) }}
 
-CODE FIXES ARE ENABLED - mode: {{ .Values.codeFix.mode }}{{ if eq (lower (toString .Values.codeFix.mode)) "off" }}  (evaluating only: no coder Job will start){{ end }}
+CODE FIXES ARE ENABLED - mode: {{ .Values.codeFix.mode }}{{ if eq (lower (toString .Values.codeFix.mode)) "off" }}  (evaluating only: nothing starts){{ end }}
 -------------------------------------------------------------------------------------------
-Hephaisto may now create Jobs in {{ $ns }}, and nowhere else. Before the first attempt:
+A plan and an implementation are runner tasks: a session on the developer machine (the
+runner in runner/, github.agents) takes them; nothing runs in the cluster. Protect the default
+branch of every mapped repository - no direct push, no force push, no deletion: a session
+only pushes hephaisto/codefix-* and opens a pull request, but this is the control the chart
+cannot check.
+{{- if not .Values.codeFix.repositories }}
 
-  1. The namespace exists.{{ if .Values.codeFix.createNamespace }} (This release created it.){{ else }}
-       kubectl create namespace {{ $ns }}{{ end }}
-
-  2. The Secret exists IN {{ $ns }} - not in {{ .Release.Namespace }}. Every key is optional;
-     create only the ones this install uses. Hephaisto never reads it.
-
-       kubectl -n {{ $ns }} create secret generic {{ .Values.secrets.codeFix }} \
-         --from-literal=CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-... \
-         --from-literal=GITHUB_TOKEN=github_pat_... \
-         --from-literal=NUGET_GITHUB_TOKEN=ghp_...        # only for a private NuGet feed
-
-     GITHUB_TOKEN: a FINE-GRAINED personal access token, repository access limited to the
-       mapped repositories below, permissions contents:write + pull_requests:write, nothing
-       else. Never a classic token.
-     NUGET_GITHUB_TOKEN: read:packages only.
-     CLAUDE_CODE_OAUTH_TOKEN: from `claude setup-token`; or ANTHROPIC_API_KEY instead.
-
-     No container of a Job is handed all of it. The model runs in `coder`, which gets the
-     model's key and neither token; the tokens go to `prepare` (clones and the package
-     restore, before the model starts) and GITHUB_TOKEN to `publish` (push and Draft PR,
-     after it has ended). To read a Job:
-
-       kubectl -n {{ $ns }} logs job/<job> -c coder      # the agent, the build, an unpushed patch
-       kubectl -n {{ $ns }} logs job/<job> -c publish    # an implementation's result
-       kubectl -n {{ $ns }} logs job/<job> -c prepare    # a clone or a restore that failed
-
-     The coder image must be the one of this chart version ({{ include "hephaisto.codeFixImage" . }}):
-     an older one does not know the three roles.
-
-  3. BRANCH PROTECTION on the default branch of EVERY mapped repository - no direct push, no
-     force push, no deletion, for everyone including the token above. The coder only ever
-     pushes hephaisto/codefix-* and opens DRAFT PRs, but a token that can write can write
-     anywhere protection does not stop it, and this is the control the chart cannot check.
-{{- if .Values.codeFix.repositories }}
-{{ range .Values.codeFix.repositories }}
-       {{ .url }}  (base: {{ .defaultBranch | default "main" }})   <- {{ .workload }}
-{{- end }}
-{{- else }}
-
-     codeFix.repositories is EMPTY, so no workload maps to a repository and no attempt can
-     start. Every escalation is still evaluated, and declined with NoRepositoryMapping.
-{{- end }}
-
-  Verify the grant is exactly one namespace wide - the first must be "yes", the rest "no":
-
-    kubectl auth can-i create jobs -n {{ $ns }} --as={{ $sa }}
-    kubectl auth can-i create jobs -A --as={{ $sa }}
-    kubectl auth can-i create jobs -n {{ .Release.Namespace }} --as={{ $sa }}
-    kubectl auth can-i create pods -n {{ $ns }} --as={{ $sa }}
-{{- if not .Values.codeFix.networkPolicy.enabled }}
-
-!! codeFix.networkPolicy.enabled is FALSE. The coder - a model with a shell - can reach
-   anything this cluster can reach, and the egress proxy is advisory. Only turn this off if
-   something else constrains its egress.
+     codeFix.repositories is EMPTY, so no workload maps to a repository and no incident's
+     attempt can start. Every escalation is still evaluated, and declined with NoRepositoryMapping.
 {{- end }}
 {{- if .Values.codeFix.allowUnauthenticatedApproval }}
 
 !! codeFix.allowUnauthenticatedApproval is TRUE. In mode pr, anyone who can reach the console
    can approve a repository write. This exists for throwaway e2e clusters only.
-{{- end }}
-{{- if eq .Values.codeFix.sdk "fake" }}
-
-Note: codeFix.sdk is fake - coders run scripted, $0 plumbing and call no model.
 {{- end }}
 {{- end }}
 {{- if (.Values.github | default dict).enabled }}
@@ -209,13 +156,10 @@ is taken as a work item. In this release it is recorded and nothing more.
 
     curl -s http://<agent>:8080/api/status | jq '.connections[] | select(.name == "github")'
     curl -s 'http://<agent>:8080/api/workitems?state=any'
-{{- if include "hephaisto.gitHubProxyUrl" . }}
+{{- if .Values.networkPolicy.egress.enabled }}
 
-  GitHub is reached through the coder's egress proxy ({{ include "hephaisto.gitHubProxyUrl" . }}).
-{{- else if .Values.networkPolicy.egress.enabled }}
-
-  networkPolicy.egress is ON and the agent's GitHub calls do not go through the coder's proxy:
-  {{ .Values.github.apiBaseUrl }} has to be reachable through networkPolicy.egress.extraEgressCIDRs.
+  networkPolicy.egress is ON: {{ .Values.github.apiBaseUrl }} has to be reachable through
+  networkPolicy.egress.extraEgressCIDRs.
 {{- end }}
 {{- end }}
 {{- if .Values.postgres.embedded.enabled }}

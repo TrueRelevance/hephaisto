@@ -33,8 +33,8 @@
 # and the labels `today` and `not today` are removed from the sandbox when this run created them.
 #
 # ASSIGNING THE BOT IS A HAND-OVER. The suite assigns the bot's account to one sandbox issue for
-# a moment. An agent that lists the sandbox takes that issue as work and may start a plan Job
-# before the suite takes the bot off again - with a real coder, that is a real plan. The issue
+# a moment. An agent that lists the sandbox takes that issue as work and may open a plan task
+# before the suite takes the bot off again - with a runner up, that is a real plan. The issue
 # is deleted at the end either way.
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."

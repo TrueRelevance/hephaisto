@@ -1,8 +1,0 @@
-# Scenarios of scripts/e2e/lib/investigate.sh that are known not to pass yet, one per line:
-#
-#   <id> <milestone> <the part that turns it green, and why it is red until then>
-#
-# Same rules as scripts/e2e/pager/KNOWN_RED: a red scenario listed here is reported and does not
-# fail the run; a GREEN one listed here fails it, so the fix and its removal land in one commit.
-# Once Directory.Build.props' floor passes the milestone the entry is stale and a unit test fails
-# (InvestigateSuiteTests). investigate-local.sh --strict, the release gate, fails every entry.

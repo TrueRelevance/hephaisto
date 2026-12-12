@@ -238,16 +238,15 @@ instead of accepting a fictional one.
 **5. Budgets, cooldowns and oscillation detection** cap the worst sustained case at roughly
 ten pod restarts an hour — indistinguishable from a badly tuned HPA.
 
-**6. Code fixes are a second, separately gated stage (v0.9.0).** A coder — Claude Code in a
-Kubernetes Job — *does* hold a shell, which is why invariant 2 says "to the cluster" and why the
-coder is built to have nothing else: no ServiceAccount token on a ServiceAccount bound to nothing,
-no Hephaisto credential and no inbound surface (it answers through a framed block in its own log),
-egress only through an allowlist proxy, a non-root read-only pod. Its only mutation target is an
-assigned `hephaisto/codefix-*` branch and a **Draft** PR, and only after a human approves the plan
-— which needs `codeFix.mode: pr` *and* an authenticated login. `create jobs` is granted in the
-coder namespace and nowhere else; the agent refuses to start if it holds it anywhere else. The mode
-is its own axis (`Off`/`Plan`/`Pr`, silence is `Off`), and the kill switch overrides it: `Off`,
-the emergency stop and the runaway latch all stop coders.
+**6. Code fixes are a second, separately gated stage (v0.9.0).** A plan or an implementation is
+a Claude Code session that *does* hold a shell, which is why invariant 2 says "to the cluster".
+Since rc25 that session never runs in the cluster: it is a runner task, taken by the runner on a
+developer machine (`runner/`), worked in a clone there and answered back to Hephaisto. The chart
+grants `create jobs` nowhere. Its only mutation target is an assigned `hephaisto/codefix-*`
+branch and a **Draft** PR, and only after a human approves the plan — which needs
+`codeFix.mode: pr` *and* an authenticated login. The mode is its own axis (`Off`/`Plan`/`Pr`,
+silence is `Off`), and the kill switch overrides it: `Off`, the emergency stop and the runaway
+latch all stop new tasks.
 
 ### Two invariants that must never be weakened
 
@@ -484,8 +483,8 @@ and the click is recorded as the team's member list names that person.
 | `/` | Blazor Server UI |
 
 v0.9.0 added the code-fix rows, the first new inbound routes since v0.3.0 — all on the console
-port, all behind the console's auth, and the two that write behind the approver policy. The coder
-itself calls none of them: it has no route in, by design. v0.10.0 added the one route Microsoft
+port, all behind the console's auth, and the two that write behind the approver policy. The runner
+answers on its own `/api/runner/*` routes, with its GitHub token. v0.10.0 added the one route Microsoft
 calls, for the Teams buttons that act - off by default, on its own port, and authenticated by a
 Bot Framework token rather than by the console's identity provider.
 

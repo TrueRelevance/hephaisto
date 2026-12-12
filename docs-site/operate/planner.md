@@ -98,7 +98,7 @@ the three things an approver says on the issue as buttons beside *post comment*:
 | **replan** | `/replan` | the answer: posted on the issue first, and given to the new plan |
 
 They go through the same doors as the code-fix page and the API, with the same refusals: approve
-and reject only while a plan waits, replan not while a Job runs or once a pull request is open. A
+and reject only while a plan waits, replan not while a session plans or implements or once a pull request is open. A
 comment written in the planner is given to a replan as that person's: it begins with a hidden
 marker only the agent's account can write, and the planner writes it only for an approver.
 
@@ -197,10 +197,10 @@ organisation's enabled issue types; a token that may not read them leaves the ty
 
 ### Asking Claude
 
-*Analyse and plan* (*ask Claude* until v0.16.0-rc5) on an issue's details, or the tick on a new issue, starts one **coder Job** of phase
-`triage`. It runs Claude Code read-only in dev-context - the team's notes and memory, which is
-what places an issue in a service - with the issue's title, author and description and the labels
-its repository has. It answers labels, a summary, an analysis, steps and open questions.
+*Analyse and plan* (*ask Claude* until v0.16.0-rc5) on an issue's details, or the tick on a new
+issue, asks Claude in a read-only session on the developer machine (since rc25 only there; a coder
+Job could answer before). It answers labels, a summary, an analysis, an implementation plan and
+open questions.
 
 What the agent does with the answer:
 
@@ -214,15 +214,14 @@ Hephaisto's marker **and** was written by the agent's account - anybody can type
 model wrote it about somebody else's text: it is rendered under the rules above, and on GitHub it
 mentions nobody and links nothing.
 
-The audit trail names the person who asked: `planner.triage` when the Job starts,
-`planner.triaged` when its answer is applied. At most `maxConcurrentJobs` run at once and one per
-issue; a click beyond that says so.
+The audit trail names the person who asked: `planner.triage` when it is asked,
+`planner.triaged` when its answer is applied. Claude is at one issue once: a second click on the
+same issue while an ask runs says so.
 
 #### On the developer machine (v0.16.0-rc5)
 
-A Job has dev-context and the issue's title and description, nothing else: no code, no comments,
-no metrics or logs. With [coding agents](./agents) on and `triage.onRunner` (the default), the
-ask goes to the runner on the developer machine first, when one reported in the last few minutes:
+It needs [coding agents](./agents) on (`github.agents.enabled`; the chart refuses
+`triage.enabled` without it):
 
 1. The box beside the button takes what Claude should look at (optional, up to 2000 characters);
    the comment quotes it at the top as **Asked.**
@@ -232,15 +231,15 @@ ask goes to the runner on the developer machine first, when one reported in the 
    memory, Grafana and the other MCP endpoints - and writes its answer to a file. It changes
    nothing, opens no pull request and does not comment on GitHub itself.
 4. The runner hands the answer to `POST /api/runner/analysis`; Hephaisto puts the labels on and
-   posts the comment from the agent's account, as for a Job, and archives the session.
+   posts the comment from the agent's account, and the runner archives the session.
 
 | value | default | |
 |---|---|---|
-| `triage.onRunner` | `true` | ask the runner first when coding agents are on |
-| `triage.pickUpWithin` | `00:03:00` | no session for the ask by then: the coder Job answers it, and its comment says *Limited analysis: no code or production access* |
+| `triage.pickUpWithin` | `00:30:00` | no session took the ask by then: it fails, nothing is put on the issue, and *analyse and plan* asks again |
 | `triage.runnerDeadline` | `00:30:00` | a session that took the ask and has not answered by then: given up, nothing on the issue |
 
-Without a runner that reported lately the Job starts at once and is marked limited the same way.
+Until a runner takes it, the panel says it waits for the developer machine. A session runs on the
+machine's subscription and spends nothing of the model budget.
 
 #### A page that follows the board (v0.16.0-rc7)
 
@@ -263,7 +262,7 @@ check after a rollout - are read once per change of the issue.
 | | **a check found something** | the CI failed, the deployment was given up, or the startup or settled check said anything but *works* (the finding, linked) | |
 | | **Claude's plan to review** | the newest analysis has an implementation plan and nothing happened since (no pull request, Status not moved) | *hand to an agent*, *with a message*, *analyse and plan again* |
 | | **can be marked done** | merged and the settled check passed (it said *works*, or took `not verified` off); or merged and nothing follows it - no deployment of the repository followed lately, or none within an hour | *mark done*: close, Status Done |
-| agents at it | **Claude analyses it** | an analysis runs, on the developer machine or in a Job | |
+| agents at it | **Claude analyses it** | an analysis runs on the developer machine, or waits for it | |
 | | **the agent implements it** | handed over: the session runs, is *queued* (with the reason), or waits for a runner; also the agent answering review remarks | *take back* |
 | | **Hephaisto reviews it** | a linked pull request waits for, or is in, a review round | the link |
 | | **deploying** | merged: CI builds it, promoted, rolling out, rolled out, the startup and the settled check asked; below it the [timeline](./deployments#what-hephaisto-does-with-it) in one line, ending in the next check's due time - `settled check due 14:35 (in 11 min)`, or *overdue* | the CI run |
@@ -279,12 +278,12 @@ and Claude as they change, and every 30 seconds for the deployments.
 The session also writes an **implementation plan**, its own section of the comment: the
 repositories in order (Cait first when a shared model changes), the files and what changes in
 each, the smallest option, risks, tests, and how the owner verifies it locally. For a question
-the plan is *None needed*. A limited Job writes none, and the section says so.
+the plan is *None needed*.
 
 When the issue is later handed to a coding agent, the agent starts from the newest analysis's
 plan: the runner's session is told to (and to say in its pull request where it deviated), and a
-coder Job's first plan is given that comment - believed only from the agent's account with the
-marker, as the planner believes it - and says in its summary where it differs.
+code fix's first plan for the issue is given that comment - believed only from the agent's account
+with the marker, as the planner believes it - and says in its summary where it differs.
 
 ### A later day is a date on the board
 
@@ -371,8 +370,10 @@ Each verdict has a one-line summary, the reason, its evidence and a confidence. 
 or an issue Claude gave no usable verdict for, is put under **unsure** for a person.
 
 **It proposes, and writes nothing to GitHub.** Hephaisto gathers the facts first - the issue's
-timeline with the state of every pull request that mentions it, its sub-issues - and hands them, in batches, to read-only coder Jobs of the phase
-`review`. A verdict whose evidence the gathered facts do not bear out says so on its card. The
+timeline with the state of every pull request that mentions it, its sub-issues - and hands them, in
+batches, to read-only sessions on the developer machine: each batch is a
+[runner task](./agents#tasks-rc25) of the kind `weekly-review`. A batch waits until a runner takes
+it, then has `deadline`; a restart forgets the batches still open. A verdict whose evidence the gathered facts do not bear out says so on its card. The
 verdicts are kept in Postgres, so a review can be worked through over the week.
 
 **A person decides, on `/planner/review`.** Four tabs - close, bugs, to build, unsure - and on
@@ -390,8 +391,9 @@ close a `planner.close` row, both under the person's name. Clicks need the appro
 **Incremental.** A run asks only about an issue that is new, changed since its verdict (its
 `updated_at` is not the verdict's), or whose verdict is older than `recheckAfterDays`. An issue that
 changed is shown undecided again; one that is only rechecked keeps what a person decided. *Run
-now* on the page starts the same run the schedule does. One run at a time; `maxCostUsd` bounds a
-whole run, and a batch beyond it is not started and is asked about next time.
+now* on the page starts the same run the schedule does. One run at a time, at most
+`maxConcurrentJobs` batches with the runner at once. `maxCostUsd` bounds a whole run by what its
+batches report; a session on the subscription reports nothing, so with the runner it does not bind.
 
 **Who hears of it.** The end of every run is **one new message**, through `notifications.routes`
 like every other event: a route that lists `PlannerReviewFinished` gets *"Weekly review: 5 to close,
@@ -427,7 +429,7 @@ one opened with `gh issue create` waits for the next board read, and for somebod
 | `update_planner_issue` | may write | day, fields, assignee, worked on now, title, description |
 | `close_planner_issue` | may write | close as done or not planned, after an optional comment |
 | `comment_on_planner_issue` | may write | a comment, open or closed |
-| `analyse_planner_issue` | approver | analyse and plan: the planner's button, for an open issue - also to ask again after a Job failed; `request` is the box beside the button |
+| `analyse_planner_issue` | approver | analyse and plan: the planner's button, for an open issue - also to ask again after an ask failed; `request` is the box beside the button |
 | `message_planner_agent` | approver | a message for the coding agent on an open issue, handed to its session once by the runner; hands the issue to an agent first when it is not with one |
 | `get_weekly_review` | any token | the weekly review ([#312](https://github.com/TrueRelevance/hephaisto/issues/312)): the newest run, the counts, and the verdicts - reason, evidence, confidence, suggested priority, a person's decision - by tab and repository |
 
@@ -475,34 +477,30 @@ github:
     keepStatus: true         # the board's rules on every read; default false
     activityComment: true    # a line on the issue for every click; default true
     triage:                  # Claude labels and analyses an issue when asked
-      enabled: true          # needs codeFix.enabled
-      maxCostUsd: 2
-      maxTurns: 40
-      deadline: "00:15:00"
-      maxConcurrentJobs: 2
-    review:                  # the weekly review; needs codeFix.enabled
+      enabled: true          # needs github.agents.enabled
+      pickUpWithin: "00:30:00"
+      runnerDeadline: "00:30:00"
+    review:                  # the weekly review; needs github.agents.enabled
       enabled: true
       schedule: "0 6 * * 1"  # cron: minute hour day-of-month month day-of-week
       timeZone: Europe/Berlin
-      issuesPerJob: 25       # 1 to 40
+      issuesPerJob: 25       # issues per batch, 1 to 40
       recheckAfterDays: 28
-      maxCostUsd: 10         # the whole run, across its Jobs
-      maxConcurrentJobs: 2
-      deadline: "00:30:00"   # one Job's
+      maxCostUsd: 10         # the whole run, by what its batches report
+      maxConcurrentJobs: 2   # batches with the runner at once
+      deadline: "00:30:00"   # one batch's, from when a runner took it
       maxTurns: 60
+  agents:
+    enabled: true            # the runner on the developer machine; see Coding agents
 
 codeFix:
-  enabled: true              # the image, Secret, egress proxy, model and dev-context of the Job
+  contextRepository:         # dev-context, which the sessions read; codeFix.model is the review's model
+    url: https://github.com/example/dev-context
 ```
 
 The chart refuses `planner.enabled` without `github.enabled`, without an owner or without a
-number, and `planner.triage.enabled` or `planner.review.enabled` without `codeFix.enabled`; the agent refuses the first three
-at startup, and a click on *analyse and plan* says so when the coder has no image or no dev-context.
-
-Asking Claude costs one read-only Claude Code run on the coder's model credential: notional with
-a subscription token (`CLAUDE_CODE_OAUTH_TOKEN`), metered with an API key, and capped by
-`maxCostUsd` either way. The coder image must be of this release - an older one does not know the
-`triage` phase and answers every such Job with a failure.
+number, and `planner.triage.enabled` or `planner.review.enabled` without `github.agents.enabled`;
+the agent refuses the first three at startup.
 
 ## What the token needs
 
@@ -526,8 +524,8 @@ measured.
 Without the first, the page says that the board could not be read, in GitHub's words. Without the
 second for some repository, a click on one of its issues is refused, the page says so, and nothing
 changed. An issue of a repository the token cannot see is not on the page at all - nor in the
-weekly review, whose search finds only what the token can read. The coder's own `GITHUB_TOKEN`
-needs read on the repositories a review Job may clone (`codeFix.repositories`).
+weekly review, whose search finds only what the token can read. The sessions read code with the
+developer machine's own checkouts and `gh` sign-in.
 
 ## Seeing it work
 
@@ -553,9 +551,7 @@ searches the board, `GET` and `POST /api/planner/comments` read and write an iss
 `POST /api/planner/items/{itemId}/active` (`active`: true or false) starts or stops working on an
 issue; one not planned for today is refused with 404 before GitHub hears of it.
 
-```sh
-kubectl -n hephaisto-coder get jobs -l hephaisto.dev/phase=triage    # a run in progress
-```
+An ask in progress shows on `/agents` as an analysis, and in agent-deck as its session.
 
 The weekly review is `GET /api/planner/review`: `state` (`Off` with `problem`, `Ready`,
 `Running`), the newest `run` with its `counts`, `nextRunAt`, `pending` and every open issue's
@@ -566,8 +562,10 @@ behind the approver policy, with `decidedBy` where nobody is signed in.
 
 ```sh
 curl -s https://hephaisto.example.com/api/planner/review | jq '{state, problem, run: .run.counts, pending}'
-kubectl -n hephaisto-coder get jobs -l hephaisto.dev/phase=review    # a review run's batches
 ```
+
+A run's batches are sessions titled `weekly review batch <n> of <m> <attempt>` in the runner's
+tasks group.
 
 ## Limits, and what is not built
 
@@ -585,13 +583,15 @@ kubectl -n hephaisto-coder get jobs -l hephaisto.dev/phase=review    # a review 
   closed issue can be commented on, not changed. An issue opened elsewhere a minute ago is found
   after the next read, or with `refresh: true`.
 - **A run of Claude's lives in the agent's memory**, its answer on GitHub. A restart forgets a run
-  that was still going: the Job ends by its deadline, nothing is put on the issue, and *analyse and plan*
-  asks again. The analysis shown is read from the issue's first hundred comments.
+  that was still going: the session's answer is refused, nothing is put on the issue, and *analyse
+  and plan* asks again. The analysis shown is read from the issue's first hundred comments.
 - **Claude labels, and does not set fields.** Priority, area and status are the person's buttons.
 - **The weekly review reads at most a thousand open issues** - GitHub's search stops there. A run
   over more says so, and then marks nothing as gone, so an issue it did not list keeps its verdict.
 - **A restart forgets a review run that was going.** It is marked failed at the next start and
   announces nothing; what its finished batches answered is kept, and the next run asks again.
+- **The weekly review waits for the developer machine.** A batch no runner takes stays open, and
+  so does the run, until a runner comes.
 - **The weekly review closes as completed.** An obsolete, stale or duplicate issue is closed as
   completed too, with the reason in the comment, not as *not planned*.
 - **A quiet issue without a pull request is not noticed.** "In progress and nothing happens" would

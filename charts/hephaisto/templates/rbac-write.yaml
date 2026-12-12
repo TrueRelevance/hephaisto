@@ -107,11 +107,9 @@ rules:
   # agent may also act in, it would put code of the agent's launching beside the workloads it
   # deletes and patches.
   #
-  # Until v0.9.0 it was granted nowhere at all. The code-fix stage now grants it in exactly ONE
-  # namespace, codeFix.namespace, which the chart refuses to render if it is also listed in
-  # policy.actionableNamespaces - see rbac-codefix.yaml for the full argument. RbacSelfCheck
-  # refuses to boot the agent if `create jobs` is ever held in any of THESE namespaces, in
-  # kube-system, or cluster-wide.
+  # It is granted nowhere: since rc25 the code-fix stage runs on the developer machine, not in
+  # coder Jobs. RbacSelfCheck refuses to boot the agent if `create jobs` is ever held in any of
+  # THESE namespaces, in kube-system, or cluster-wide.
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["delete"]

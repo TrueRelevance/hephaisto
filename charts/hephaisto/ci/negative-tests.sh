@@ -509,21 +509,12 @@ fi
 renders "webhookPort=0 keeps the previous single-port behaviour" --set webhookPort=0
 
 echo
-echo "Code fixes: the one place 'create jobs' is granted must stay one place:"
+echo "Code fixes run on the developer machine (rc25): the chart grants no Job anywhere:"
 
 # The minimum an enabled stage needs, so each refusal below differs from a rendering install by
 # exactly the one value under test.
 CF=(--set codeFix.enabled=true)
 
-refuses "codeFix enabled with an empty image repository" "${CF[@]}" --set codeFix.image.repository=""
-refuses "codeFix enabled with no secret name"            "${CF[@]}" --set secrets.codeFix=""
-refuses "coder namespace = the release namespace"        "${CF[@]}" --set codeFix.namespace=hephaisto
-refuses "coder namespace = kube-system"                  "${CF[@]}" --set codeFix.namespace=kube-system
-refuses "coder namespace = default"                      "${CF[@]}" --set codeFix.namespace=default
-refuses "coder namespace = the observability namespace"  "${CF[@]}" --set codeFix.namespace=hephaisto-obs
-refuses "coder namespace = an actionable namespace" \
-    "${CF[@]}" --set codeFix.namespace=hephaisto-chaos --set 'policy.actionableNamespaces[0]=hephaisto-chaos'
-refuses "coder namespace empty"                          "${CF[@]}" --set codeFix.namespace=""
 # A repository write on the strength of an unauthenticated click. The agent refuses this at
 # startup too; refusing at render is earlier and says why in the pipeline that caused it.
 refuses "mode pr with auth off"                          "${CF[@]}" --set codeFix.mode=pr
@@ -532,27 +523,22 @@ refuses "a Go duration where a .NET TimeSpan belongs"    "${CF[@]}" --set codeFi
 refuses "a repository whose host is not allowed" \
     "${CF[@]}" --set 'codeFix.repositories[0].workload=shop/Deployment/api' \
                --set 'codeFix.repositories[0].url=https://gitlab.com/example/api'
-refuses "the coder NetworkPolicy without the proxy it points at" \
-    "${CF[@]}" --set codeFix.egressProxy.enabled=false
 refuses "extraEnv cannot set a CodeFix__ key behind the chart's checks" \
-    --set 'extraEnv[0].name=CodeFix__Namespace' --set 'extraEnv[0].value=hephaisto-chaos'
-refuses "extraEnv cannot displace the coder namespace from the investigator's deny list" \
-    "${CF[@]}" --set 'extraEnv[0].name=Kubernetes__DeniedNamespaces__0' --set 'extraEnv[0].value=nothing'
+    --set 'extraEnv[0].name=CodeFix__Mode' --set 'extraEnv[0].value=pr'
+refuses "a coder namespace, which no longer exists"      "${CF[@]}" --set codeFix.namespace=hephaisto-coder
+refuses "a coder image, which no longer exists"          "${CF[@]}" --set codeFix.image.repository=x
 
 renders "codeFix enabled with its defaults"              "${CF[@]}"
 renders "mode pr with auth on"  "${CF[@]}" --set codeFix.mode=pr \
     --set auth.enabled=true --set auth.authority=https://kc/realms/h
 renders "mode pr with the throwaway-cluster escape hatch" "${CF[@]}" --set codeFix.mode=pr \
     --set codeFix.allowUnauthenticatedApproval=true
-renders "no proxy and no coder NetworkPolicy (egress controlled elsewhere)" "${CF[@]}" \
-    --set codeFix.egressProxy.enabled=false --set codeFix.networkPolicy.enabled=false
 
-# Disabled means ABSENT, not merely inert: no Role anywhere that mentions jobs with a create
-# verb, no coder ServiceAccount, no CodeFix__ env - only the switch key, reading off.
-if grep -v '^\s*#' <<<"$MIN" | grep -q 'CodeFix__\|hephaisto-coder\|Kubernetes__DeniedNamespaces'; then
+# Disabled means ABSENT, not merely inert: no CodeFix__ env - only the switch key, reading off.
+if grep -v '^\s*#' <<<"$MIN" | grep -q 'CodeFix__\|hephaisto-coder'; then
     fail "codeFix disabled must render nothing code-fix related"
 else
-    pass "codeFix disabled renders no coder objects and no CodeFix__ env"
+    pass "codeFix disabled renders no CodeFix__ env"
 fi
 
 if grep -qE '^\s+codeFixMode: "off"$' <<<"$MIN"; then
@@ -561,93 +547,22 @@ else
     fail "the switch ConfigMap must carry codeFixMode: \"off\" even when disabled"
 fi
 
-JOBS_GRANTS=$(printf '%s' "$MIN" | python3 "$CHART/ci/rbac-grants.py" jobs create)
-if [ -z "$JOBS_GRANTS" ]; then
-    pass "codeFix disabled grants create on jobs nowhere"
+# Not even with every feature on: nothing of this chart may create a Job, a pod or a ConfigMap
+# for one, and no coder identity, namespace or proxy is rendered.
+for values in MIN FULL; do
+    JOBS_GRANTS=$(printf '%s' "${!values}" | python3 "$CHART/ci/rbac-grants.py" jobs create)
+    if [ -z "$JOBS_GRANTS" ]; then
+        pass "create on jobs is granted nowhere ($values)"
+    else
+        fail "create on jobs must be granted nowhere ($values): $JOBS_GRANTS"
+    fi
+done
+if grep -v '^\s*#' <<<"$FULL" | grep -q 'hephaisto-coder\|coder-egress\|investigator'; then
+    fail "the full install must render no coder namespace, identity, proxy or investigator port"
 else
-    fail "codeFix disabled still grants create jobs: $JOBS_GRANTS"
+    pass "the full install renders no coder namespace, identity, proxy or investigator port"
 fi
 
-# Enabled: create on jobs in EXACTLY the coder namespace, through a namespaced Role - never a
-# ClusterRole, which a single ClusterRoleBinding would turn into code execution everywhere.
-JOBS_GRANTS=$(printf '%s' "$FULL" | python3 "$CHART/ci/rbac-grants.py" jobs create)
-if [ "$JOBS_GRANTS" = "Role hephaisto-coder/hephaisto-codefix" ]; then
-    pass "create jobs is granted by one Role, in the coder namespace only"
-else
-    fail "create jobs grants must be exactly the coder Role; found: [$JOBS_GRANTS]"
-fi
-
-# The Role holds nothing it does not need: no pod creation (the Job controller makes the pod),
-# no secrets (the kubelet resolves the coder's secretKeyRefs), no patch/update of anything.
-EXTRA=$(printf '%s' "$FULL" | python3 "$CHART/ci/rbac-grants.py" --role hephaisto-codefix --forbidden)
-if [ -z "$EXTRA" ]; then
-    pass "the coder Role grants no pod creation, no secrets and no update/patch"
-else
-    fail "the coder Role grants more than it needs: $EXTRA"
-fi
-
-# The coder's own identity is bound to NOTHING. It is a model with a shell that has read
-# attacker-influenceable text; whatever this ServiceAccount could do, an injection could.
-BOUND=$(printf '%s' "$FULL" | python3 "$CHART/ci/rbac-grants.py" --subject hephaisto-coder:hephaisto-coder)
-if [ -z "$BOUND" ]; then
-    pass "the coder ServiceAccount is the subject of no RoleBinding or ClusterRoleBinding"
-else
-    fail "the coder ServiceAccount is bound: $BOUND"
-fi
-
-if printf '%s' "$FULL" | python3 -c '
-import sys, yaml
-sa = [d for d in yaml.safe_load_all(sys.stdin)
-      if d and d.get("kind") == "ServiceAccount" and d["metadata"]["name"] == "hephaisto-coder"]
-sys.exit(0 if sa and all(d.get("automountServiceAccountToken") is False for d in sa) else 1)'; then
-    pass "the coder ServiceAccount never mounts its token"
-else
-    fail "the coder ServiceAccount must set automountServiceAccountToken: false"
-fi
-
-# The investigator must never read what a coder wrote: that log is a model's output after
-# reading attacker-influenceable evidence, and feeding it into the next investigation is a
-# reflection path for an injection.
-if grep -A1 'name: Kubernetes__DeniedNamespaces__0' <<<"$FULL" | grep -q 'value: "hephaisto-coder"'; then
-    pass "the coder namespace is denied to the investigator's read tools"
-else
-    fail "Kubernetes__DeniedNamespaces__0 must be the coder namespace when codeFix is enabled"
-fi
-
-# The coder policy is independent of the top-level flag, and denies all ingress.
-NOPOL=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative --values "$CHART/ci/full-values.yaml" \
-    --set networkPolicy.enabled=false 2>/dev/null)
-if awk '/^kind: NetworkPolicy$/,/^---$/' <<<"$NOPOL" | grep -q 'name: hephaisto-coder$'; then
-    pass "the coder NetworkPolicy renders even with the top-level networkPolicy off"
-else
-    fail "the coder NetworkPolicy must not depend on networkPolicy.enabled"
-fi
-
-# Squid refuses to start on an allowlist entry another entry covers, and the default list has
-# two. The rendered list must have none, or the proxy - the coder's only way out - never starts.
-OVERLAP=$(printf '%s' "$FULL" | python3 -c '
-import sys, yaml
-for d in yaml.safe_load_all(sys.stdin):
-    if d and d.get("kind") == "ConfigMap" and "allowlist.txt" in d.get("data", {}):
-        names = [l.strip() for l in d["data"]["allowlist.txt"].splitlines() if l.strip()]
-        for a in names:
-            for w in names:
-                if w.startswith(".") and a != w and (a.endswith(w) or "." + a == w):
-                    print(a, "is covered by", w)
-')
-if [ -z "$OVERLAP" ]; then
-    pass "the proxy allowlist has no entry squid would refuse as covered"
-else
-    fail "the proxy allowlist would crash squid: $OVERLAP"
-fi
-
-if grep -q 'CONNECT !SSL_ports' <<<"$FULL" && grep -q 'http_access deny all' <<<"$FULL"; then
-    pass "the proxy tunnels only to 443 and denies by default"
-else
-    fail "the proxy config must deny CONNECT to non-443 ports and end in deny all"
-fi
-
-echo
 echo "The MCP endpoint (#157): its own port, never open to nobody, tokens only from a Secret:"
 MCP=(--set mcp.enabled=true --set 'mcp.tokens[0].name=gateway' --set secrets.mcp=hephaisto-mcp)
 renders "an endpoint with a token from a Secret" "${MCP[@]}"
@@ -663,8 +578,6 @@ refuses "a token name the audit trail cannot carry" --set mcp.enabled=true --set
 refuses "a role that does not exist" "${MCP[@]}" --set 'mcp.tokens[0].role=admin'
 refuses "the switch set behind the chart's back" --set 'extraEnv[0].name=Mcp__Enabled' --set 'extraEnv[0].value=true'
 refuses "a token set behind the chart's back" --set 'extraEnv[0].name=Mcp__Tokens__0__Value' --set 'extraEnv[0].value=x'
-refuses "the coder's namespace admitted to the endpoint" "${MCP[@]}" --set codeFix.enabled=true \
-    --set 'mcp.networkPolicy.fromNamespaces[0]=hephaisto-coder'
 renders "an endpoint with no token behind sign-in" --set mcp.enabled=true --set auth.enabled=true \
     --set auth.authority=https://idp.example/realms/r --set auth.clientId=hephaisto
 
@@ -698,41 +611,22 @@ else
 fi
 
 echo
-echo "Investigation in a Job (v0.12.0 F5) is off unless asked for, and borrows only what the coder has:"
-IJ=(--set codeFix.enabled=true --set investigation.job.enabled=true)
-renders "the investigator beside the code-fix stage" "${IJ[@]}"
-renders "the investigator with the code-fix stage's mode off" "${IJ[@]}" --set codeFix.mode=off
-refuses "the investigator without the code-fix stage it borrows from" --set investigation.job.enabled=true
-refuses "the console's port" "${IJ[@]}" --set investigation.job.port=8080
-refuses "the webhook's port" "${IJ[@]}" --set webhookPort=8081 --set investigation.job.port=8081
-refuses "the MCP port" "${IJ[@]}" "${MCP[@]}" --set investigation.job.port=8083
+echo "Investigation on the developer machine (v0.12.0 F5; rc25) is off unless asked for:"
+IJ=(--set investigation.job.enabled=true)
+renders "investigation on the developer machine" "${IJ[@]}"
+renders "investigation on the developer machine beside the code-fix stage" "${IJ[@]}" "${CF[@]}"
 refuses "an executor that is not inprocess or job" "${IJ[@]}" --set investigation.job.executor=always
-refuses "an overflow that is not inprocess or wait" "${IJ[@]}" --set investigation.job.overflow=queue
+refuses "a pick-up window that is not hh:mm:ss" "${IJ[@]}" --set investigation.job.pickUpWithin=1h
+refuses "an investigator port, which no longer exists" "${IJ[@]}" --set investigation.job.port=8084
 refuses "the switch set behind the chart's back" --set 'extraEnv[0].name=Investigation__Job__Executor' --set 'extraEnv[0].value=job'
 
 OFF=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative 2>&1)
-if grep -q 'Investigation__Job__\|investigationExecutor\|8084' <<<"$OFF"; then
+if grep -q 'Investigation__Job__\|investigationExecutor' <<<"$OFF"; then
     fail "with investigation.job off, nothing of it is rendered"
 else
     pass "with investigation.job off, nothing of it is rendered"
 fi
 IJ_ON=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative "${IJ[@]}" 2>&1)
-IJ_RULE=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative "${IJ[@]}" --set networkPolicy.enabled=true 2>&1 | python3 -c '
-import sys, yaml
-for doc in yaml.safe_load_all(sys.stdin):
-    if doc and doc.get("kind") == "NetworkPolicy" and doc["metadata"]["name"].endswith("-ingress"):
-        for rule in doc["spec"]["ingress"]:
-            if 8084 in [p["port"] for p in rule.get("ports", [])]:
-                for peer in rule.get("from", []):
-                    ns = peer.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name")
-                    app = peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
-                    print(str(ns) + "/" + str(app) + "/" + str(len(rule.get("ports", []))))
-')
-if [ "$IJ_RULE" = "hephaisto-coder/hephaisto-investigator/1" ]; then
-    pass "the investigator port admits investigator pods in the coder namespace, and nothing else, to that port alone"
-else
-    fail "the investigator port must admit exactly hephaisto-coder/hephaisto-investigator on one port, found: '$IJ_RULE'"
-fi
 if grep -A1 'name: Investigation__Job__Executor' <<<"$IJ_ON" | grep -q 'value: "inprocess"' \
     && grep -q 'investigationExecutor: "inprocess"' <<<"$IJ_ON"; then
     pass "enabling it switches no investigation over by itself"
@@ -754,7 +648,7 @@ refuses "an approver named by login instead of account number" "${GH[@]}" --set 
 refuses "a Go duration where a .NET TimeSpan belongs" "${GH[@]}" --set github.pollInterval=60s
 refuses "an API root that is not a URL"        "${GH[@]}" --set github.apiBaseUrl=api.github.com
 refuses "the token as a chart value"           "${GH[@]}" --set github.token=hunter2
-refuses "the coder's Secret as the agent's"    "${GH[@]}" --set codeFix.enabled=true --set secrets.github=hephaisto-codefix
+refuses "a coder Secret, which no longer exists" "${GH[@]}" --set secrets.codeFix=hephaisto-codefix
 
 # The planner (v0.15.0): one project, and it has no token of its own.
 PLANNER=("${GH[@]}" --set github.planner.enabled=true --set github.planner.owner=example --set github.planner.number=3)
@@ -768,13 +662,15 @@ refuses "a planner owner given as a URL"       "${PLANNER[@]}" --set github.plan
 refuses "a planner number that is a name"      "${PLANNER[@]}" --set github.planner.number=planning
 renders "the planner's repositories for a new issue" "${PLANNER[@]}" --set 'github.planner.repositories[0]=example/planning'
 refuses "a planner repository given as a URL"  "${PLANNER[@]}" --set 'github.planner.repositories[0]=https://github.com/example/planning'
-refuses "asking Claude without the coder"      "${PLANNER[@]}" --set github.planner.triage.enabled=true
-renders "asking Claude with the coder"         "${PLANNER[@]}" "${CF[@]}" --set github.planner.triage.enabled=true
-refuses "a triage deadline that is not hh:mm:ss" "${PLANNER[@]}" --set github.planner.triage.deadline=15m
-refuses "the weekly review without the coder"  "${PLANNER[@]}" --set github.planner.review.enabled=true
-renders "the weekly review with the coder"     "${PLANNER[@]}" "${CF[@]}" --set github.planner.review.enabled=true
-refuses "a review schedule that is not five fields" "${PLANNER[@]}" "${CF[@]}" --set github.planner.review.enabled=true --set 'github.planner.review.schedule=@weekly'
-refuses "a review batch beyond the contract's 40" "${PLANNER[@]}" "${CF[@]}" --set github.planner.review.issuesPerJob=41
+AG=(--set github.agents.enabled=true --set 'github.agents.logins[0]=octocat')
+refuses "asking Claude without the developer machine" "${PLANNER[@]}" --set github.planner.triage.enabled=true
+renders "asking Claude on the developer machine" "${PLANNER[@]}" "${AG[@]}" --set github.planner.triage.enabled=true
+refuses "a triage pick-up window that is not hh:mm:ss" "${PLANNER[@]}" "${AG[@]}" --set github.planner.triage.pickUpWithin=30m
+refuses "a triage key of the coder Job"        "${PLANNER[@]}" "${AG[@]}" --set github.planner.triage.maxCostUsd=2
+refuses "the weekly review without the developer machine" "${PLANNER[@]}" --set github.planner.review.enabled=true
+renders "the weekly review on the developer machine" "${PLANNER[@]}" "${AG[@]}" --set github.planner.review.enabled=true
+refuses "a review schedule that is not five fields" "${PLANNER[@]}" "${AG[@]}" --set github.planner.review.enabled=true --set 'github.planner.review.schedule=@weekly'
+refuses "a review batch beyond the contract's 40" "${PLANNER[@]}" "${AG[@]}" --set github.planner.review.issuesPerJob=41
 refuses "a review key nobody declared"         "${PLANNER[@]}" --set github.planner.review.cron=weekly
 refuses "a quiet period of no days"            "${PLANNER[@]}" --set github.planner.staleAfterDays=0
 refuses "an assignee that is not a login"      "${PLANNER[@]}" --set 'github.planner.assignees[0]=some one'
@@ -792,7 +688,7 @@ fi
 
 # What the agent is handed, read off the Deployment: the token by reference to key GITHUB_TOKEN
 # of the named Secret and never as a literal; an account number as its digits (a YAML number is a
-# float to Helm, and 12345678 printed carelessly is 1.2345678e+07); and the proxy, or not.
+# float to Helm, and 12345678 printed carelessly is 1.2345678e+07); and no proxy.
 github_env() {
     python3 -c '
 import sys, yaml
@@ -804,30 +700,6 @@ for doc in yaml.safe_load_all(sys.stdin):
                 print(env["name"] + "=" + (("secret:" + ref["name"] + "/" + ref["key"]) if ref else str(env.get("value"))))
 '
 }
-# Who may reach the proxy from outside the coder namespace, and where the agent may go in it.
-github_peers() {
-    python3 -c '
-import sys, yaml
-def sel(peer, key):
-    return peer.get(key, {}).get("matchLabels", {})
-for doc in yaml.safe_load_all(sys.stdin):
-    if not doc or doc.get("kind") != "NetworkPolicy":
-        continue
-    name = doc["metadata"]["name"]
-    if name.endswith("-coder-egress"):
-        for rule in doc["spec"].get("ingress", []):
-            for peer in rule.get("from", []):
-                ns = sel(peer, "namespaceSelector").get("kubernetes.io/metadata.name")
-                if ns:
-                    print("proxy-from=" + ns + "/" + str(sel(peer, "podSelector").get("app.kubernetes.io/name")) + "/" + ",".join(str(p["port"]) for p in rule["ports"]))
-    if name.endswith("-ingress") and not name.endswith("postgres-ingress"):
-        for rule in doc["spec"].get("egress", []):
-            for peer in rule.get("to", []):
-                if sel(peer, "podSelector").get("app.kubernetes.io/component") == "egress-proxy":
-                    print("agent-to=" + str(sel(peer, "namespaceSelector").get("kubernetes.io/metadata.name")) + "/" + ",".join(str(p["port"]) for p in rule.get("ports", [])))
-'
-}
-
 GH_ENV=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative "${GH[@]}" \
     --set 'github.approvers[0]=12345678' 2>/dev/null | github_env)
 if grep -qx 'GitHub__Token=secret:hephaisto-github/GITHUB_TOKEN' <<<"$GH_ENV"; then
@@ -841,41 +713,11 @@ else
     fail "GitHub__Approvers__0 must be 12345678, found: $(grep Approvers <<<"$GH_ENV" | tr '\n' ' ')"
 fi
 if grep -q 'GitHub__ProxyUrl' <<<"$GH_ENV"; then
-    fail "without the coder's proxy there is no proxy to send the agent through"
+    fail "there is no coder proxy any more, so the agent's GitHub client is given none"
 else
-    pass "without the coder's proxy the agent's GitHub client is given none"
+    pass "the agent's GitHub client is given no proxy"
 fi
-
-GH_PROXIED=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative "${GH[@]}" \
-    --set codeFix.enabled=true --set networkPolicy.egress.enabled=true 2>/dev/null)
-if grep -qx 'GitHub__ProxyUrl=http://hephaisto-coder-egress.hephaisto-coder.svc:3128' <<<"$(github_env <<<"$GH_PROXIED")"; then
-    pass "with the coder's proxy on, the agent's GitHub client goes through it"
-else
-    fail "GitHub__ProxyUrl must be the coder's egress proxy, found: $(github_env <<<"$GH_PROXIED" | grep Proxy | tr '\n' ' ')"
-fi
-# Both halves or neither: a proxy URL the agent's own egress policy does not let it reach, or
-# one the proxy's ingress policy refuses, is an agent that reports GitHub unreachable for ever.
-if [ "$(github_peers <<<"$GH_PROXIED" | sort | tr '\n' ' ')" = "agent-to=hephaisto-coder/3128 proxy-from=hephaisto/hephaisto/3128 " ]; then
-    pass "the agent may reach the proxy on 3128, and the proxy admits the agent's pods and no other outsider"
-else
-    fail "expected exactly agent-to=hephaisto-coder/3128 and proxy-from=hephaisto/hephaisto/3128, found: $(github_peers <<<"$GH_PROXIED" | sort | tr '\n' ' ')"
-fi
-
-GH_DIRECT=$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative "${GH[@]}" \
-    --set codeFix.enabled=true --set networkPolicy.egress.enabled=true --set github.useEgressProxy=false 2>/dev/null)
-if [ -z "$(github_peers <<<"$GH_DIRECT")" ] && ! github_env <<<"$GH_DIRECT" | grep -q 'GitHub__ProxyUrl'; then
-    pass "with github.useEgressProxy off, the agent is neither sent to the proxy nor admitted by it"
-else
-    fail "github.useEgressProxy=false must render no proxy URL and no rule between the agent and the proxy"
-fi
-
-# Without github, the coder's proxy stays the coder's: nothing outside its namespace is admitted.
-if [ -z "$(helm template t "$CHART" --namespace hephaisto --set cluster.name=ci-negative --set codeFix.enabled=true \
-        --set networkPolicy.egress.enabled=true 2>/dev/null | github_peers)" ]; then
-    pass "with github off, the proxy admits nothing from outside the coder namespace"
-else
-    fail "with github off, the agent must have no route to the coder's proxy"
-fi
+refuses "github.useEgressProxy, which no longer exists" "${GH[@]}" --set github.useEgressProxy=true
 
 # GitHub's webhook (#250): a port of its own, a secret from a Secret, and GitHub to wake.
 HOOK=(--set github.webhook.enabled=true --set secrets.githubWebhook=hephaisto-github-webhook)

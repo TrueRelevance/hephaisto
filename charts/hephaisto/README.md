@@ -115,40 +115,23 @@ Alertmanager retries - so a restart or a database outage costs minutes, not a lo
 ## Code fixes (v0.9.0)
 
 When an investigation's grounded primary finding is a bug in application code, nothing in the
-cluster can fix it. With `codeFix.enabled`, Hephaisto hands that finding to a **coder** — Claude
-Code in a Kubernetes Job of its own — which clones the repository the workload is mapped to and
-writes a fix **plan**, read-only and automatically. After a human approves the plan, a second Job
-implements it on a `hephaisto/codefix-*` branch, runs the build and tests, and opens a pull
-request - a **draft**, unless the context repository's `repos.yaml` says
+cluster can fix it. With `codeFix.enabled`, Hephaisto hands that finding to a **coder** — a Claude
+Code session on a developer machine, started by the runner (`runner/`) — which clones the
+repository the workload is mapped to and writes a fix **plan**, read-only. After a human approves
+the plan, a second session implements it on a `hephaisto/codefix-*` branch, runs the build and
+tests, and opens a pull request - a **draft**, unless the context repository's `repos.yaml` says
 `defaults.pr.draft: unless-ready`. A human reviews, merges and deploys; nothing here does.
 
-It ships **off, and unrendered**: `codeFix.enabled: false` renders no coder object at all, and
+Since rc25 nothing of it runs in the cluster: a plan and an implementation are **runner tasks**,
+and the chart renders no Job, namespace, proxy or RBAC for them. A task waits until a runner
+takes it (`github.agents` names who may); the runner works with its own GitHub and model
+credentials and answers the contract result, which Hephaisto post-validates.
+
 `codeFix.mode` (`off | plan | pr`) is its own axis, independent of the agent's `mode`. An
 `Observe` agent can still plan code fixes — planning writes nothing anywhere — and the agent's kill
 switch still stops the stage.
 
-**What the coder can reach.** No cluster identity: its ServiceAccount is bound to nothing and its
-token is never mounted. No Hephaisto credential and no inbound surface: it answers by printing a
-framed result to its own log, which Hephaisto reads. The model runs in a container that is
-handed its own credential and no GitHub or NuGet token: those go to an init container that has
-ended before the model starts (`prepare`) and, for the push and the Draft PR, to one that starts
-after it has ended (`publish`). Egress only through a squid allowlist proxy
-(`codeFix.egressProxy`), enforced by a NetworkPolicy that is independent of the top-level one —
-DNS and the proxy, nothing else — and every request it makes is a line in the proxy's log.
-
-**What Hephaisto gains.** `create jobs`, in exactly one namespace. The chart refuses to render if
-that namespace is `default`, `kube-*`, the release or observability namespace, or any
-`policy.actionableNamespaces` entry, and the agent refuses to boot if it holds `create jobs`
-anywhere else.
-
 ```sh
-kubectl create namespace hephaisto-coder
-# Every key optional. GITHUB_TOKEN: a FINE-GRAINED PAT, contents:write + pull_requests:write,
-# limited to the mapped repositories. Hephaisto never reads this Secret.
-kubectl -n hephaisto-coder create secret generic hephaisto-codefix \
-  --from-literal=CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-... \
-  --from-literal=GITHUB_TOKEN=github_pat_...
-
 helm upgrade hephaisto oci://ghcr.io/truerelevance/charts/hephaisto -n hephaisto --reuse-values \
   --set codeFix.enabled=true --set codeFix.mode=plan \
   --set codeFix.contextRepository.url=https://github.com/you/dev-context \
@@ -157,57 +140,41 @@ helm upgrade hephaisto oci://ghcr.io/truerelevance/charts/hephaisto -n hephaisto
 ```
 
 Protect the default branch of every mapped repository before the first attempt — no direct push,
-no force push, for everyone including the coder's token. It is the one control the chart cannot
+no force push, for everyone including the runner's token. It is the one control the chart cannot
 check, and `NOTES.txt` lists the repositories it applies to. Start in `plan`, read the plans, and
 move to `pr` only with `auth.enabled: true`: approving a repository write on an unauthenticated
 click is refused at render time and again at startup.
 
-## Investigating in a Job (v0.12.0)
+## Investigating on the runner (v0.12.0, rc25)
 
-With `investigation.job.enabled`, an investigation's **model loop** can run as Claude Code in a Job
-beside the coder - on the same Secret's `CLAUDE_CODE_OAUTH_TOKEN`, with a model of your choice -
-while Hephaisto keeps the tools, records every step and grounds the conclusion exactly as it does
-in-process. The Job reaches evidence only through the agent's **investigator port**
-(`investigation.job.port`, 8084, `/investigate`), admitted only from investigator pods, each run
-with a token of its own. It has no cluster identity and no Grafana token.
-
-It ships **off, and unrendered**, and enabling it switches nothing over: the executor
-(`investigation.job.executor`, plus the switch ConfigMap's `investigationExecutor`, most
-restrictive winning) defaults to `inprocess`. It needs `codeFix.enabled` - the Job borrows the
-coder's namespace, image, Secret and proxy - but no code-fix mode. A run that cannot have one of
-`concurrentJobs` slots, or would exceed `jobsPerHour`, runs in-process at once; a Job that fails,
-vanishes or hits a subscription limit is replaced by the in-process investigation.
+With `investigation.job.enabled` and `investigation.job.executor: job`, an investigation's **model
+loop** runs on the developer machine's runner (an in-cluster Job before rc25), while Hephaisto
+keeps the tools, records every step and grounds the conclusion exactly as it does in-process.
+With no runner it waits up to `investigation.job.pickUpWithin`; there is no in-process fallback.
+The executor defaults to `inprocess`, and the switch ConfigMap's `investigationExecutor` turns it
+back without a rollout:
 
 ```sh
-helm upgrade hephaisto oci://ghcr.io/truerelevance/charts/hephaisto -n hephaisto --reuse-values \
-  --set investigation.job.enabled=true --set investigation.job.executor=job \
-  --set investigation.job.model=opus
-# and back, without a rollout:
 kubectl -n hephaisto patch cm hephaisto-switches --type merge -p '{"data":{"investigationExecutor":"inprocess"}}'
 ```
-
-`investigation.job.source.enabled` also gives the investigator a read-only clone of a mapped
-workload's repository at its running commit, so a finding can name file and line - shown on the
-finding and passed to a code fix, never counted as evidence.
 
 ## GitHub issues as work (v0.14.0)
 
 With `github.enabled`, an issue **assigned to Hephaisto's account**, in a repository listed in
 `github.issues.repositories`, is taken as work. The agent asks GitHub - one poll per repository
 every `github.pollInterval`, answered with a free 304 while nothing changed - so nothing has to
-reach in and there is no webhook to expose. A taken issue is planned by a coder Job under
+reach in and there is no webhook to expose. A taken issue is planned by a runner task under
 `codeFix.mode` and every `codeFix` cap; the plan is posted on the issue; an approver answers it
-there; and the pull request the implementing Job opens - a draft, whose description says
+there; and the pull request the implementing session opens - a draft, whose description says
 `Closes owner/repo#n` - is followed until it is merged (the work item is done) or closed.
 `GET /api/workitems` shows them, and `github` is among the connections of `GET /api/status` and
 the MCP tool `get_status`. Unassigning the account, or closing the issue, takes it back at any
-point and stops a running Job.
+point and stops a running task.
 
 It ships **off, and unrendered**. The account is an ordinary GitHub account (a machine user) and
 not a GitHub App, because an App cannot be an assignee; make it a collaborator on every listed
-repository. Its token is the **agent's own**, in a Secret of the release namespace - never
-`secrets.codeFix`, which lives in the coder namespace, may push, and stays unreadable to the
-agent. The chart refuses the same name for both.
+repository. Its token is the **agent's own**, in a Secret of the release namespace; the token that pushes is
+the runner's, on the developer machine.
 
 ```sh
 # Signed in as the bot account. Organisation repositories: a fine-grained token limited to the
@@ -267,9 +234,9 @@ It needs more of the agent's token than issues as work: the organisation's proje
 whose issues are on the board. Measured with a classic token (`scripts/e2e/planner-live.sh`); the
 fine-grained permissions are GitHub's documentation.
 
-**The weekly review** (`github.planner.review`, off by default, needs `codeFix.enabled`) sorts every
-open issue of the organisation, on the board or not, into can be closed, a real bug, still to
-build or unsure, with read-only coder Jobs, and **writes nothing to GitHub**: agreeing, moving and
+**The weekly review** (`github.planner.review`, off by default, needs `github.agents.enabled`) sorts
+every open issue of the organisation, on the board or not, into can be closed, a real bug, still to
+build or unsure, in read-only runner tasks, and **writes nothing to GitHub**: agreeing, moving and
 closing are approver clicks on `/planner/review`. Its token needs read on every repository of the
 organisation (the issue search, timelines, sub-issues, whether a repository is archived). The end
 of every run is one message to the routes that list `PlannerReviewFinished`; the MCP tool
@@ -299,14 +266,14 @@ organisation webhook (or one per repository): payload URL that address, content 
 `deployment_status`. Deliveries are counted in `hephaisto_github_webhook_deliveries_total` by
 event and outcome. `scripts/e2e/github-webhook-local.sh` checks it against the stand-in.
 
-**What it takes on github.com**, as measured against it (`scripts/e2e/github-live.sh`), not as
+**What it takes on github.com**, as measured against it (with the live tier before rc25), not as
 read in its documentation:
 
 - The agent's token above is enough: with Issues and Pull requests it can also ask whose token
   it is and what the repository's default branch is, and set and list the reactions on its
   plan comment. It cannot push, and should not be able to.
-- The coder's token (`secrets.codeFix`, key `GITHUB_TOKEN`): Contents read and write, Pull
-  requests read and write. That clones, pushes the one branch, opens the **draft** pull request
+- The runner's token, on the developer machine: Contents read and write, Pull requests read and
+  write. That clones, pushes the one branch, opens the **draft** pull request
   and assigns it. A plan without draft pull requests in private repositories refuses the
   `--draft`, and Hephaisto opens nothing else (GitHub's documentation; not measured).
 - The account has to be **assignable** in the repository - a member or collaborator with write.
@@ -319,13 +286,9 @@ read in its documentation:
   address or a path out of a plan comment or a pull request's description carries that
   character.
 
-**Egress.** With `codeFix.egressProxy` rendered, the agent's GitHub calls go through that proxy
-(`github.useEgressProxy`, on by default): `api.github.com` is already on its allowlist, its log
-then shows the agent's requests beside the coder's, and the chart adds the two NetworkPolicy
-rules that needs - the agent may reach the proxy's pods on 3128, and the proxy admits the agent's
-pods. Without the proxy and with `networkPolicy.egress.enabled`, GitHub has to be reachable
-through `networkPolicy.egress.extraEgressCIDRs` on 443. With the agent's `mode: Off` nothing is
-asked and nothing is taken.
+**Egress.** With `networkPolicy.egress.enabled`, GitHub has to be reachable through
+`networkPolicy.egress.extraEgressCIDRs` on 443. With the agent's `mode: Off` nothing is asked and
+nothing is taken.
 
 ## Try it without a cluster
 

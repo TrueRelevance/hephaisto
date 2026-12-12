@@ -147,23 +147,6 @@ spec:
     {{- end }}
     {{- end }}
 
-    {{- with include "hephaisto.investigatorPort" . }}
-    # The investigator port (v0.12.0 F5): from investigator pods in the coder namespace, and to
-    # that port alone. One peer, namespace AND label: a coder pod in the same namespace carries
-    # app.kubernetes.io/name=hephaisto-coder and gets no route here - a code fix has no business
-    # calling the agent, and #157's "no way in for the coder" holds.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ include "hephaisto.codeFixNamespace" $ }}
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: hephaisto-investigator
-      ports:
-        - protocol: TCP
-          port: {{ . }}
-    {{- end }}
-
     {{- if .Values.networkPolicy.extraIngressCIDRs }}
     # Kubelet probes arrive from the NODE's address, which no namespaceSelector can match, so
     # on some clusters the liveness probe fails without an entry here and the pod is killed in
@@ -238,22 +221,6 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.observabilityNamespace }}
-
-    {{- if include "hephaisto.gitHubProxyUrl" . }}
-    # GitHub (v0.14.0), through the coder's egress proxy and to nothing else in that namespace:
-    # the proxy's pods, on its port. Without this the issue poller reports GitHub as unreachable
-    # and takes nothing, on an agent that is otherwise healthy.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ include "hephaisto.codeFixNamespace" . }}
-          podSelector:
-            matchLabels:
-              {{- include "hephaisto.codeFixEgressSelector" . | nindent 14 }}
-      ports:
-        - protocol: TCP
-          port: 3128
-    {{- end }}
 
     {{- with .Values.networkPolicy.egress.extraEgressCIDRs }}
     # Outside the cluster: the LLM API, and wherever the notification channels point. This is
