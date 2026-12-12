@@ -6,9 +6,9 @@ namespace Hephaisto.Core.CodeFix;
 /// One entry of the operator's authorization list: this workload's code lives in this repository.
 /// </summary>
 /// <remarks>
-/// The first half of a double opt-in. The chart value <c>codeFix.repositories</c> says Hephaisto may
-/// start a coder for this workload; dev-context's <c>repos.yaml</c> (<c>coderEnabled</c>) says the
-/// coder is willing to work on the repository. Either one missing and nothing runs.
+/// The chart value <c>codeFix.repositories</c>: Hephaisto plans a fix for this workload only when it
+/// names the workload. Without an entry nothing runs (rc25: dev-context's <c>repos.yaml</c> is no
+/// second opt-in any more; nothing reads it).
 /// </remarks>
 public sealed record RepositoryBinding
 {
