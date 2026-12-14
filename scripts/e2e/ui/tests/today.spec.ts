@@ -170,6 +170,7 @@ test.describe('the today page', () => {
     await expect(detail.getByTestId('planner-detail-actions').locator('button').last()).toHaveAttribute('data-testid', 'planner-stage-done');
     await expect(detail.getByTestId('issue-pulls')).toBeVisible();
     await expect(detail.getByTestId('issue-timeline').getByTestId('issue-event').first()).toContainText('opened by');
+    await expect(detail.getByTestId('issue-labels').getByTestId('issue-labels-of').first()).toHaveAttribute('data-reference', /#\d+$/);
     await expect(detail.getByTestId('planner-comments')).toBeVisible();
     await expect(detail.getByTestId('planner-claude')).toBeVisible();
     await expect(detail.getByTestId('claude-code')).toBeVisible();

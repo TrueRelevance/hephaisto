@@ -1878,12 +1878,61 @@ else
                             </ol>
                         }
                     </section>
+                    <section class="hp-section hp-issue-part" data-testid="issue-labels">
+                        <h2>labels on GitHub</h2>
+                        <div class="hp-gh-labels-of" data-testid="issue-labels-of" data-reference="@reference">
+                            <span class="mono hp-gh-labels-ref">@reference</span>
+                            @if (item is null)
+                            {
+                                <span class="hp-faint">not read: the issue is not on the board</span>
+                            }
+                            else
+                            {
+                                @GitHubLabels(item.Labels)
+                            }
+                        </div>
+                        @foreach (var pr in IssuePulls(repository, item, agent))
+                        {
+                            var prRow = pulls.FirstOrDefault(r => string.Equals(r.Reference, pr.Reference, StringComparison.OrdinalIgnoreCase));
+                            <div class="hp-gh-labels-of" data-testid="issue-labels-of" data-reference="@pr.Reference">
+                                <span class="mono hp-gh-labels-ref">@pr.Reference</span>
+                                @if (prRow?.Labels is { } prLabels)
+                                {
+                                    @GitHubLabels(prLabels)
+                                }
+                                else
+                                {
+                                    <span class="hp-faint">not read: Hephaisto's reviewer does not list it</span>
+                                }
+                            </div>
+                        }
+                    </section>
                     <PlannerClaudePanel Repository="@repository" Number="number"
                                         Actor="@(_viewer.Actor(_actor) ?? string.Empty)" LockedBecause="@LockedBecause" />
                 </div>
             </div>
         </div>;
     }
+
+    /// <summary>
+    /// The labels of an issue or a pull request as GitHub has them (rc27): every one, the day's and
+    /// the agent's among them, each with its colour beside its name - never the colour alone.
+    /// </summary>
+    private static RenderFragment GitHubLabels(IReadOnlyList<BoardLabel> labels) => labels.Count == 0
+        ? @<span class="hp-faint" data-testid="github-labels-none">none</span>
+        : @<span class="hp-gh-labels">
+            @foreach (var label in labels.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                <span class="hp-chip hp-gh-label" data-testid="github-label" data-name="@label.Name"
+                      title="@(label.AddedAt is { } added ? $"put on {Display.Timestamp(added)}" : null)">
+                    @if (Display.LabelColor(label.Color) is { } color)
+                    {
+                        <span class="hp-gh-label-dot" style="background: @color"></span>
+                    }
+                    @label.Name
+                </span>
+            }
+        </span>;
 
     /// <summary>Hephaisto's reviewer's rows of the issue's pull requests: the board's links, else the agent's own pull request.</summary>
     private IReadOnlyList<Hephaisto.Agent.Reviews.PullRequestReviewRow> PullsOf(string repository, BoardItem? item, AgentIssueState? agent)

@@ -3360,6 +3360,42 @@ button.hp-review-tab.tab-unsure[aria-selected="true"] { background: var(--wash-y
     font-size: var(--text-sm);
 }
 
+/* The labels an issue and its pull requests have on GitHub (rc27): one line per reference. */
+.hp-gh-labels-of {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.6rem;
+    padding: 0.22rem 0;
+    font-size: var(--text-md);
+}
+
+.hp-gh-labels-ref {
+    min-width: 7.5rem;
+    color: var(--fg-dim);
+    font-size: var(--text-sm);
+}
+
+.hp-gh-labels {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.hp-gh-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.hp-gh-label-dot {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    flex: none;
+}
+
 /* "Open in Claude Code". */
 .hp-claude-code {
     display: flex;

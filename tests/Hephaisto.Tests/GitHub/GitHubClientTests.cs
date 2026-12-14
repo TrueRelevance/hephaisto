@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using Hephaisto.Agent.GitHub;
+using Hephaisto.Core.Planning;
 using Hephaisto.Tests.TestData;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -124,7 +125,7 @@ public sealed class GitHubClientTests
                    "author":{"__typename":"User","login":"Flou21","databaseId":40125985},"repository":{"nameWithOwner":"octo/shop"},
                    "baseRefName":"main","baseRefOid":"cccccccccccccccccccccccccccccccccccccccc","headRefName":"fix/round",
                    "headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRepository":{"nameWithOwner":"octo/shop"},
-                   "labels":{"nodes":[{"name":"ready-for-review"}]}},
+                   "labels":{"nodes":[{"name":"ready-for-review","color":"fbca04"},{"name":"review: settling"}]}},
                   {}]}}}
                 """)
             : Json(HttpStatusCode.OK, """
@@ -157,7 +158,8 @@ public sealed class GitHubClientTests
         shop.BaseSha.Should().Be(new string('c', 40));
         shop.BaseRef.Should().Be("main");
         shop.Body.Should().BeNull("GraphQL's empty description is REST's null");
-        shop.Labels.Should().Equal("ready-for-review");
+        shop.Labels.Should().Equal("ready-for-review", "review: settling");
+        shop.LabelsWithColors.Should().Equal(new BoardLabel("ready-for-review", null, "fbca04"), new BoardLabel("review: settling", null));
         shop.Author.Should().Be(new GitHubAccount("Flou21", 40125985));
 
         var bump = found[1].PullRequest;

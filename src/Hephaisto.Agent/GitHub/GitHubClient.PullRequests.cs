@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
+using Hephaisto.Core.Planning;
 
 namespace Hephaisto.Agent.GitHub;
 
 /// <summary>An open pull request, as the list of a repository's open pull requests answers it (v0.16.0).</summary>
 /// <param name="HeadRepository"><c>owner/repo</c> the head branch lives in; another one for a fork, null when the fork is gone.</param>
+/// <param name="LabelColors">The colour of each of <paramref name="Labels"/> that GitHub gave one for: name to six hex digits.</param>
 public sealed record GitHubOpenPullRequest(
     int Number,
     string NodeId,
@@ -22,7 +24,13 @@ public sealed record GitHubOpenPullRequest(
     DateTimeOffset UpdatedAt,
     IReadOnlyList<string>? Labels = null,
     DateTimeOffset? ClosedAt = null,
-    DateTimeOffset? MergedAt = null);
+    DateTimeOffset? MergedAt = null,
+    IReadOnlyDictionary<string, string>? LabelColors = null)
+{
+    /// <summary>Its labels as GitHub listed them, each with its colour where GitHub gave one.</summary>
+    public IReadOnlyList<BoardLabel> LabelsWithColors =>
+        [.. (Labels ?? []).Select(l => new BoardLabel(l, null, LabelColors?.GetValueOrDefault(l)))];
+}
 
 /// <summary>An open or finished pull request found by a search over an owner's repositories (v0.16.0-rc4), with the repository it is in.</summary>
 public sealed record GitHubFoundPullRequest(string Repository, GitHubOpenPullRequest PullRequest);
@@ -105,7 +113,7 @@ public sealed partial class GitHubClient
                 repository { nameWithOwner }
                 baseRefName baseRefOid headRefName headRefOid
                 headRepository { nameWithOwner }
-                labels(first: 20) { nodes { name } }
+                labels(first: 20) { nodes { name color } }
               }
             }
           }
@@ -214,7 +222,11 @@ public sealed partial class GitHubClient
                 ? [.. names.EnumerateArray().Select(l => Text(l, "name")).OfType<string>()]
                 : [],
             Text(json, "closedAt") is { } closed && DateTimeOffset.TryParse(closed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c) ? c : null,
-            Text(json, "mergedAt") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null);
+            Text(json, "mergedAt") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null,
+            json.TryGetProperty("labels", out var colored) && colored.ValueKind == JsonValueKind.Object
+                && colored.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+                ? LabelColorsOf(nodes)
+                : null);
     }
 
     public Task<GitHubResult<IReadOnlyList<GitHubPullRequestReview>>> ListPullRequestReviewsAsync(string repository, int number, CancellationToken ct) =>
@@ -374,7 +386,24 @@ public sealed partial class GitHubClient
                 ? [.. labels.EnumerateArray().Select(l => Text(l, "name")).OfType<string>()]
                 : [],
             Text(json, "closed_at") is { } closed && DateTimeOffset.TryParse(closed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c) ? c : null,
-            Text(json, "merged_at") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null);
+            Text(json, "merged_at") is { } merged && DateTimeOffset.TryParse(merged, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var m) ? m : null,
+            json.TryGetProperty("labels", out var colored) && colored.ValueKind == JsonValueKind.Array ? LabelColorsOf(colored) : null);
+    }
+
+    /// <summary>Name to colour of the labels GitHub listed with one; REST and GraphQL name both <c>name</c> and <c>color</c>.</summary>
+    private static Dictionary<string, string> LabelColorsOf(JsonElement labels)
+    {
+        var colors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var l in labels.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.Object))
+        {
+            if (Text(l, "name") is { } name && Text(l, "color") is { Length: > 0 } color)
+            {
+                colors[name] = color;
+            }
+        }
+
+        return colors;
     }
 
     private static GitHubPullRequestReviewComment ReviewComment(JsonElement json) => new(

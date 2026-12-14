@@ -5,6 +5,7 @@ using Hephaisto.Agent.CodeFix;
 using Hephaisto.Agent.CodeFix.Contract;
 using Hephaisto.Agent.GitHub;
 using Hephaisto.Core.Abstractions;
+using Hephaisto.Core.Planning;
 
 namespace Hephaisto.Agent.Reviews;
 
@@ -60,6 +61,7 @@ public enum PullRequestReviewGroup
 /// <param name="Note">Why it is skipped, or why the last Job failed.</param>
 /// <param name="ClosedAt">When it was merged or closed; null while it is open.</param>
 /// <param name="Second">The newest second opinion (#343), beside <paramref name="Last"/>.</param>
+/// <param name="Labels">Its labels on GitHub as the pass read them, before the pass's own writes (rc27).</param>
 public sealed record PullRequestReviewRow(
     string Repository,
     int Number,
@@ -74,7 +76,8 @@ public sealed record PullRequestReviewRow(
     PostedReview? Last,
     string? Note,
     DateTimeOffset? ClosedAt = null,
-    PostedReview? Second = null)
+    PostedReview? Second = null,
+    IReadOnlyList<BoardLabel>? Labels = null)
 {
     public string Reference => $"{Repository}#{Number}";
 
@@ -541,13 +544,13 @@ public sealed class PullRequestReviewRunner(
             {
                 var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;
                 rows.Add(new PullRequestReviewRow(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
-                    PullRequestReviewState.Skipped, known.Rounds, known.Last, quiet, Second: known.Second));
+                    PullRequestReviewState.Skipped, known.Rounds, known.Last, quiet, Second: known.Second, Labels: pr.LabelsWithColors));
                 return;
             }
 
             var stackedOn = heads.GetValueOrDefault($"{repository}#{pr.BaseRef}") is { } b && b.Number != pr.Number ? b : null;
             var row = await DecideAsync(client, repository, pr, stackedOn, bot, o, now, ct).ConfigureAwait(false);
-            row = await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false);
+            row = await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false) with { Labels = pr.LabelsWithColors };
             rows.Add(row);
             decided.Add((pr, row));
         }
@@ -563,7 +566,7 @@ public sealed class PullRequestReviewRunner(
             rows.Add(new PullRequestReviewRow(
                 repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt,
                 pr.MergedAt is null ? PullRequestReviewState.Closed : PullRequestReviewState.Merged,
-                known.Rounds, known.Last, null, pr.ClosedAt, known.Second));
+                known.Rounds, known.Last, null, pr.ClosedAt, known.Second, pr.LabelsWithColors));
         }
 
         // A failed read is not every pull request closing: the rows it had stay as they were, and

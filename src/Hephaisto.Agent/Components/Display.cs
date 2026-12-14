@@ -286,6 +286,13 @@ public static class Display
         Uri.TryCreate(url, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https" ? url : null;
 
     /// <summary>
+    /// A GitHub label's colour as a CSS value, <c>#rrggbb</c> (rc27), or null for anything that
+    /// is not six hex digits: it goes into a style attribute, so nothing else may pass.
+    /// </summary>
+    public static string? LabelColor(string? color) =>
+        color is { Length: 6 } && color.All(Uri.IsHexDigit) ? "#" + color : null;
+
+    /// <summary>
     /// Through what a plan was answered, in the words a reader of the attempt's page needs. The
     /// console records <c>Ui</c>; the API <c>Api</c>, or <c>Oidc</c> when the caller carried a
     /// token; a comment on the issue <c>GitHub</c> (v0.14.0). Null where nothing was recorded.

@@ -140,6 +140,11 @@ everything happening now.
   list on a phone shows state, severity, title and how long. Form fields are 16px on a touch
   screen, so iOS no longer zooms into them, and the segmented buttons are a finger's height. A
   desktop renders exactly what it did.
+- **Labels on GitHub, on an issue's page** (rc27): below the timeline, every label the issue and
+  each of its pull requests has on GitHub - the day's, the agent's and the reviewer's status
+  labels among them - each with its colour beside its name. An issue's labels come from the board,
+  a pull request's from Hephaisto's reviewer's last read, so they lag its own writes by a pass;
+  a pull request the reviewer does not list says so instead.
 
 ### Upgrading
 - **rc25: the in-cluster Jobs are gone; the chart and the runner change together.** Pin the chart

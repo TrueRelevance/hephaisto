@@ -25,7 +25,8 @@ public sealed record BoardPullRequest(string Repository, int Number, string Url,
 }
 
 /// <param name="AddedAt">When the label was last put on the issue. Null when its timeline no longer says.</param>
-public sealed record BoardLabel(string Name, DateTimeOffset? AddedAt);
+/// <param name="Color">The label's colour on GitHub, six hex digits without the <c>#</c>. Null when it was not read.</param>
+public sealed record BoardLabel(string Name, DateTimeOffset? AddedAt, string? Color = null);
 
 /// <summary>
 /// One issue on the board, with the facts the planner decides by. Nothing here is the planner's

@@ -164,6 +164,19 @@ public class DisplayVocabularyTests
         (Display.HttpUrl(url) is not null).Should().Be(linked);
     }
 
+    [Theory]
+    [InlineData("d73a4a", "#d73a4a")]
+    [InlineData("0E8A16", "#0E8A16")]
+    [InlineData("red", null)]
+    [InlineData("d73a4a; background-image: url(x)", null)]
+    [InlineData("#d73a4a", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Only_six_hex_digits_are_ever_a_label_colour_in_a_style(string? color, string? css)
+    {
+        Display.LabelColor(color).Should().Be(css);
+    }
+
     private static readonly Regex Arm =
         new("""^\s*[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)\s*=>\s*"([^"]*)"\s*,""",
             RegexOptions.Compiled | RegexOptions.Multiline);

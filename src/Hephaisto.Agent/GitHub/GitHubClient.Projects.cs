@@ -60,7 +60,7 @@ public sealed partial class GitHubClient
                     parent { url }
                     subIssuesSummary { total completed }
                     assignees(first: 10) { nodes { login } }
-                    labels(first: 30) { nodes { name } }
+                    labels(first: 30) { nodes { name color } }
                     closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
                       nodes { number url state updatedAt mergedAt repository { nameWithOwner } } }
                     timelineItems(itemTypes: [CROSS_REFERENCED_EVENT, LABELED_EVENT], last: 40) { nodes {
@@ -479,7 +479,8 @@ public sealed partial class GitHubClient
             Count(subIssues, "total"),
             Count(subIssues, "completed"),
             fields,
-            [.. Nodes(issue, "labels").Select(l => Text(l, "name")).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => new BoardLabel(l!, labelled.TryGetValue(l!, out var at) ? at : null))],
+            [.. Nodes(issue, "labels").Where(l => !string.IsNullOrWhiteSpace(Text(l, "name")))
+                .Select(l => new BoardLabel(Text(l, "name")!, labelled.TryGetValue(Text(l, "name")!, out var at) ? at : null, Text(l, "color")))],
             [.. Nodes(issue, "assignees").Select(a => Text(a, "login")).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!)],
             pulls,
             Text(issue, "body") is { Length: > 0 } body && !string.IsNullOrWhiteSpace(body)

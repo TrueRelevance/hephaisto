@@ -121,8 +121,8 @@ public sealed class GitHubClientProjectTests
         var item = (await client.GetProjectAsync("acme", 3, Ct)).Value!.Items.Single();
 
         item.Labels.Should().Equal(
-            new BoardLabel("today", new DateTimeOffset(2026, 10, 13, 7, 52, 0, TimeSpan.Zero)),
-            new BoardLabel("bug", null));
+            new BoardLabel("today", new DateTimeOffset(2026, 10, 13, 7, 52, 0, TimeSpan.Zero), "0e8a16"),
+            new BoardLabel("bug", null, "d73a4a"));
     }
 
     [Fact]
@@ -472,7 +472,7 @@ public sealed class GitHubClientProjectTests
            "author":{"login":"reporter"},"repository":{"nameWithOwner":"acme/api"},"issueType":{"name":"Bug"},
            "parent":{"url":"https://github.com/acme/planning/issues/17"},"subIssuesSummary":{"total":3,"completed":1},
            "assignees":{"nodes":[{"login":"flo"}]},
-           "labels":{"nodes":[{"name":"today"},{"name":"bug"}]},
+           "labels":{"nodes":[{"name":"today","color":"0e8a16"},{"name":"bug","color":"d73a4a"}]},
            "closedByPullRequestsReferences":{"nodes":[
              {"number":433,"url":"https://github.com/acme/api/pull/433","state":"MERGED","updatedAt":"2026-10-11T09:05:00Z","mergedAt":"2026-10-11T09:00:00Z","repository":{"nameWithOwner":"acme/api"}}]},
            "timelineItems":{"nodes":[

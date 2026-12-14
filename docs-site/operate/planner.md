@@ -66,7 +66,8 @@ leads to its details; the reference, type and reason are small beneath it. *Deta
 *hand to an agent*, *work on it*), its description, its labels, the same buttons as *plan the day*, its coding agent,
 its pull requests with Hephaisto's review rounds (*2 of 5 review rounds*, the last verdict), the deployment's timeline
 with the next check due, a timeline of everything that happened to it - opened, handed to an agent, Claude asked and
-answered, pull requests, reviews, deployment steps and checks, closed - each with whose turn it was, the comments with
+answered, pull requests, reviews, deployment steps and checks, closed - each with whose turn it was, below it the labels the issue and each of its pull requests have on GitHub with their
+colours (rc27; a pull request's as Hephaisto's reviewer last read it), the comments with
 their times, Claude's newest analysis and plan, the line that hands it to Claude Code - `Execute github issue
 owner/repo#n` - with a copy button, and [**open in Claude Code**](./agents#open-in-claude-code-v0-17-0-rc3). An issue
 that is not on the board has a page too, with what the agents, the reviewer and the deployments know of it. The side
