@@ -123,7 +123,7 @@ public static class Display
     /// </summary>
     public static string ReviewGlyph(Reviews.PullRequestReviewState state) => state switch
     {
-        Reviews.PullRequestReviewState.Waiting => "*",
+        Reviews.PullRequestReviewState.Waiting or Reviews.PullRequestReviewState.WaitingForBase => "*",
         Reviews.PullRequestReviewState.Reviewing => "~",
         Reviews.PullRequestReviewState.Reviewed => "+",
         Reviews.PullRequestReviewState.HandedOver => "!",

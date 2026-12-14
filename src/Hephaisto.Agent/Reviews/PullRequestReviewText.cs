@@ -61,9 +61,11 @@ public static partial class PullRequestReviewText
 
     /// <summary>
     /// The pull request's own change, as one short hash: every file's name, status, former name and
-    /// patch, in name order. A head that moved because its base branch was merged in - a stacked
-    /// pull request taking the fix of the one below it - has the same change and the same hash.
-    /// Null when the change could not be read whole (too many files) or a file has no patch.
+    /// the lines its patch adds and removes, in name order. A head that moved because its base branch
+    /// was merged in - a stacked pull request taking the fix of the one below it - has the same change
+    /// and the same hash, also when the base's fix moved its hunks or changed their context lines
+    /// (rc26: those are left out - Cait#415's rounds 12-14 were merges of its base). Null when the
+    /// change could not be read whole (too many files) or a file has no patch.
     /// </summary>
     public static string? DiffHash(GitHub.GitHubPullRequestFiles files)
     {
@@ -74,10 +76,14 @@ public static partial class PullRequestReviewText
 
         var text = string.Join('\u0001', files.Files
             .OrderBy(f => f.Filename, StringComparer.Ordinal)
-            .Select(f => $"{f.Filename}\u0002{f.Status}\u0002{f.PreviousFilename}\u0002{f.Patch}"));
+            .Select(f => $"{f.Filename}\u0002{f.Status}\u0002{f.PreviousFilename}\u0002{Changed(f.Patch!)}"));
 
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12];
     }
+
+    /// <summary>A patch's added and removed lines, without its hunk headers and context.</summary>
+    private static string Changed(string patch) =>
+        string.Join('\n', patch.Split('\n').Where(l => l.StartsWith('+') || l.StartsWith('-')));
 
     /// <summary>The review of Hephaisto's account that carries a marker, or null.</summary>
     public static PostedReview? Parse(GitHubPullRequestReview review, string botLogin)

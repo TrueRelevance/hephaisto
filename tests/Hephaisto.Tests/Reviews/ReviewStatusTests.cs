@@ -12,6 +12,7 @@ public sealed class ReviewStatusTests
     [InlineData(ReviewStep.ChangesRequested, false, "review: changes requested")]
     [InlineData(ReviewStep.LeftOut, true, "2nd opinion: left out")]
     [InlineData(ReviewStep.RoundsUsedUp, false, "review: rounds used up")]
+    [InlineData(ReviewStep.WaitsForBase, false, "review: waits for base")]
     [InlineData(ReviewStep.None, false, null)]
     public void Each_step_is_one_label_of_its_group(ReviewStep step, bool second, string? label)
     {
@@ -26,6 +27,7 @@ public sealed class ReviewStatusTests
 
     [Theory]
     [InlineData(ReviewStep.Queued, "pending")]
+    [InlineData(ReviewStep.WaitsForBase, "pending")]
     [InlineData(ReviewStep.Reviewing, "pending")]
     [InlineData(ReviewStep.Approved, "success")]
     [InlineData(ReviewStep.LeftOut, "success")]

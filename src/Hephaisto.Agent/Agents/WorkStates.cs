@@ -34,6 +34,7 @@ public static class WorkStates
             PullRequestReviewState.Waiting => new("review queued", TodayTurn.Hephaisto,
                 $"round {next} of {maxRounds} starts once the pull request is quiet and a slot is free"),
             PullRequestReviewState.Reviewing => new("in review", TodayTurn.Hephaisto, $"round {next} of {maxRounds} runs now"),
+            PullRequestReviewState.WaitingForBase => new("waits for its base", TodayTurn.Hephaisto, pull.Note ?? "stacked on a pull request that is not approved yet"),
             PullRequestReviewState.Failed => new("review failed", TodayTurn.Hephaisto,
                 $"round {next} of {maxRounds} failed{(pull.Note is { Length: > 0 } note ? $": {note}" : string.Empty)}; tried again within the hour"),
             PullRequestReviewState.Reviewed => new("author's turn", TodayTurn.Author,
@@ -93,7 +94,7 @@ public static class WorkStates
             {
                 case PullRequestReviewState.Ready or PullRequestReviewState.HandedOver:
                     return new("waiting for your review", TodayTurn.You, OfPull(p, null, maxRounds).Why);
-                case PullRequestReviewState.Waiting or PullRequestReviewState.Reviewing or PullRequestReviewState.Failed:
+                case PullRequestReviewState.Waiting or PullRequestReviewState.Reviewing or PullRequestReviewState.Failed or PullRequestReviewState.WaitingForBase:
                     return new("waiting for Hephaisto's review", TodayTurn.Hephaisto, OfPull(p, null, maxRounds).Why);
                 case PullRequestReviewState.Reviewed:
                     return session.Status == "running"

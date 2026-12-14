@@ -131,6 +131,7 @@ public sealed class TodayBoardTests
     [InlineData(PullRequestReviewState.Waiting, "review queued", TodayTurn.Hephaisto, "round 3 of 5")]
     [InlineData(PullRequestReviewState.Reviewing, "in review", TodayTurn.Hephaisto, "round 3 of 5 runs now")]
     [InlineData(PullRequestReviewState.Failed, "review failed", TodayTurn.Hephaisto, "round 3 of 5 failed")]
+    [InlineData(PullRequestReviewState.WaitingForBase, "waits for its base", TodayTurn.Hephaisto, "stacked on")]
     [InlineData(PullRequestReviewState.Reviewed, "author's turn", TodayTurn.Author, "round 2 of 5")]
     [InlineData(PullRequestReviewState.Skipped, "not reviewed", TodayTurn.Author, "draft")]
     [InlineData(PullRequestReviewState.Merged, "merged", TodayTurn.Nobody, null)]

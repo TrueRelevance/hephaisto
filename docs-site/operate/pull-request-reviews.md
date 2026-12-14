@@ -12,8 +12,15 @@ reviewed again, with the earlier reviews in hand, until a limit; after that a pe
 `settleFor` (five minutes): an author answering a review pushes a fix, merges its base and replies on
 the threads in a burst, and one round reviews all of it. A head that moved without changing the pull
 request's own diff - its base merged in, as in a stack of pull requests where a fix lands in the one
-below - is no new round: each review carries a hash of the change it reviewed, and an equal hash
-means it was reviewed already.
+below - is no new round: each review carries a hash of the lines the change adds and removes, and an
+equal hash means it was reviewed already (rc26: hunk positions and context lines are left out, so
+a base that moved them counts no more).
+
+**A stacked pull request waits for its base** (rc26). One whose base branch is the head of another
+open pull request is not reviewed until that one's newest review approves its current head, or it
+is merged. Until then it shows *waits for its base* on the agents & PRs page, with the pull request
+it is stacked on, and `review: waits for base` on GitHub. On planning#235 every fix of a base was
+merged up into the pull request stacked on it and started a round there too.
 
 **Review now.** When the author is done and you want the review before the five minutes are over,
 a waiting pull request on the agents & PRs page has *review now* for an approver. It skips only the

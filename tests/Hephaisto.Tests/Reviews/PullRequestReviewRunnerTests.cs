@@ -269,6 +269,10 @@ public class PullRequestReviewRunnerTests
         PullRequestReviewText.DiffHash(a).Should().Be(PullRequestReviewText.DiffHash(Change("@@ -1 +1 @@\n-a\n+b")));
         PullRequestReviewText.DiffHash(a).Should().NotBe(PullRequestReviewText.DiffHash(Change("@@ -1 +1 @@\n-a\n+c")));
         PullRequestReviewText.DiffHash(a with { Complete = false }).Should().BeNull();
+
+        // rc26: a merged base that moved the hunk or changed its context leaves the change as it was.
+        var own = Change("@@ -10,3 +10,3 @@ class A\n context\n-a\n+b\n more");
+        PullRequestReviewText.DiffHash(own).Should().Be(PullRequestReviewText.DiffHash(Change("@@ -14,3 +16,3 @@ class A\n changed by the base\n-a\n+b\n more")));
         PullRequestReviewText.DiffHash(new GitHubPullRequestFiles([new GitHubPullRequestFile("logo.png", "added", null, null)], true)).Should().BeNull("a binary file has no patch to compare");
     }
 
@@ -415,6 +419,53 @@ public class PullRequestReviewRunnerTests
         gh.Posted.Single().Body.Should().Contain($"diff={PullRequestReviewText.DiffHash(gh.Files[12])}");
     }
 
+
+    // --- stacked pull requests (rc26) ------------------------------------------------------
+
+    private static GitHubOpenPullRequest Stacked(int number, string head, int on) =>
+        Pr(number, head) with { BaseRef = $"feat/{on}" };
+
+    [Fact]
+    public async Task A_stacked_pull_request_waits_until_its_base_is_approved_on_its_head()
+    {
+        // planning#235: every fix of Cait#412 was merged up into Cait#415 and started a round there too.
+        var (runner, gh, launcher) = Build(o => o.StatusLabels = true);
+        gh.Open.Add(Pr(11, Head1));
+        gh.Open.Add(Stacked(12, Head2, on: 11));
+        gh.Reviews[11] = [Posted(1, Head1, "request_changes", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty("#11 asked for changes on its head, and #12 is stacked on it");
+        var row = runner.Snapshot.Rows.Single(r => r.Number == 12);
+        row.State.Should().Be(PullRequestReviewState.WaitingForBase);
+        row.Group.Should().Be(PullRequestReviewGroup.InReview);
+        row.Note.Should().StartWith("stacked on #11 (feat/11)");
+        gh.ReviewReads.Should().NotContain(12, "nothing of it is read while it waits");
+        gh.LabelWrites.Should().Contain("+review: waits for base #12");
+
+        // #11's fix is approved on its new head: #12 is reviewed, as its first round.
+        var fixedHead = new string('e', 40);
+        gh.Open[0] = Pr(11, fixedHead);
+        gh.Reviews[11].Add(Posted(2, fixedHead, "approve", 2));
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct, listNow: true);
+
+        var request = launcher.Requests.Should().ContainSingle().Subject;
+        request.PullRequest.Number.Should().Be(12);
+        request.PreviousReviews.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_stacked_pull_request_whose_base_is_merged_is_reviewed()
+    {
+        var (runner, gh, launcher) = Build();
+        gh.Open.Add(Stacked(12, Head2, on: 11)); // #11 is merged: no open pull request has feat/11 as its head
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().ContainSingle().Which.PullRequest.Number.Should().Be(12);
+    }
 
     // --- ready for a person (v0.16.0-rc3) --------------------------------------------------
 

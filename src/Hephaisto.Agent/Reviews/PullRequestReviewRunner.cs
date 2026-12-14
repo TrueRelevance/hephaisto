@@ -37,6 +37,12 @@ public enum PullRequestReviewState
 
     /// <summary>Closed without a merge within <see cref="PullRequestReviewRunner.ShowClosedFor"/>.</summary>
     Closed = 8,
+
+    /// <summary>
+    /// Stacked on another open pull request - its base branch is that one's head - which is not
+    /// approved on its current head yet: not reviewed until it is, or until it is merged (rc26).
+    /// </summary>
+    WaitingForBase = 9,
 }
 
 /// <summary>The page's sections, in the order they are shown: what is a person's first, what is done last.</summary>
@@ -75,7 +81,7 @@ public sealed record PullRequestReviewRow(
     public PullRequestReviewGroup Group => State switch
     {
         PullRequestReviewState.Ready or PullRequestReviewState.HandedOver => PullRequestReviewGroup.ReadyForYou,
-        PullRequestReviewState.Waiting or PullRequestReviewState.Reviewing or PullRequestReviewState.Failed => PullRequestReviewGroup.InReview,
+        PullRequestReviewState.Waiting or PullRequestReviewState.Reviewing or PullRequestReviewState.Failed or PullRequestReviewState.WaitingForBase => PullRequestReviewGroup.InReview,
         PullRequestReviewState.Reviewed => PullRequestReviewGroup.AuthorsTurn,
         PullRequestReviewState.Skipped => PullRequestReviewGroup.Skipped,
         _ => PullRequestReviewGroup.Done,
@@ -507,6 +513,18 @@ public sealed class PullRequestReviewRunner(
         var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var decided = new List<(GitHubOpenPullRequest Pr, PullRequestReviewRow Row)>();
 
+        // repository#head branch -> its open pull request: a pull request whose base branch is one of
+        // them is stacked on it (rc26). Filled from a list before any of the list is decided.
+        var heads = new Dictionary<string, GitHubOpenPullRequest>(StringComparer.OrdinalIgnoreCase);
+
+        void KnowHeads(string repository, GitHubOpenPullRequest pr)
+        {
+            if (pr.HeadRepository is null || string.Equals(pr.HeadRepository, repository, StringComparison.OrdinalIgnoreCase))
+            {
+                heads.TryAdd($"{repository}#{pr.HeadRef}", pr);
+            }
+        }
+
         // What waited last pass still holds younger reviews back until it started: the pass can
         // reach a younger review before the one that waited longer.
         waitingBefore = waiting;
@@ -527,7 +545,8 @@ public sealed class PullRequestReviewRunner(
                 return;
             }
 
-            var row = await DecideAsync(client, repository, pr, bot, o, now, ct).ConfigureAwait(false);
+            var stackedOn = heads.GetValueOrDefault($"{repository}#{pr.BaseRef}") is { } b && b.Number != pr.Number ? b : null;
+            var row = await DecideAsync(client, repository, pr, stackedOn, bot, o, now, ct).ConfigureAwait(false);
             row = await KeepReadyLabelAsync(client, pr, row, o, ct).ConfigureAwait(false);
             rows.Add(row);
             decided.Add((pr, row));
@@ -579,6 +598,11 @@ public sealed class PullRequestReviewRunner(
 
             foreach (var f in found.Value!.Where(f => Owned(f.Repository)))
             {
+                KnowHeads(f.Repository, f.PullRequest);
+            }
+
+            foreach (var f in found.Value!.Where(f => Owned(f.Repository)))
+            {
                 await TakeOpenAsync(f.Repository, f.PullRequest).ConfigureAwait(false);
             }
 
@@ -602,6 +626,11 @@ public sealed class PullRequestReviewRunner(
                 problems.Add($"{repository}: {list.Describe()}");
                 KeepAsWas(r => string.Equals(r, repository, StringComparison.OrdinalIgnoreCase));
                 continue;
+            }
+
+            foreach (var pr in list.Value!)
+            {
+                KnowHeads(repository, pr);
             }
 
             foreach (var pr in list.Value!)
@@ -705,7 +734,8 @@ public sealed class PullRequestReviewRunner(
             : null;
 
     private async Task<PullRequestReviewRow> DecideAsync(
-        IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, GitHubPullRequestReviewOptions o, DateTimeOffset now, CancellationToken ct)
+        IGitHubClient client, string repository, GitHubOpenPullRequest pr, GitHubOpenPullRequest? stackedOn, string bot, GitHubPullRequestReviewOptions o, DateTimeOffset now,
+        CancellationToken ct)
     {
         var key = Key(repository, pr.Number);
         var known = seen.TryGetValue(key, out var s) ? s : KnownReviews.None;
@@ -730,6 +760,16 @@ public sealed class PullRequestReviewRunner(
             }
 
             return Row(PullRequestReviewState.Reviewing, RunningNote(key)) with { Rounds = job.Round - 1 };
+        }
+
+        // A stacked pull request waits for the one below it (rc26): every fix there was merged up
+        // into it and started a round of its own (planning#235: Cait#415's rounds 12-14 were such
+        // merges). It is reviewed once the base's newest review approves the base's current head,
+        // or the base is merged - then it is no longer an open pull request's head.
+        if (stackedOn is not null && !ApprovedAtHead(Key(repository, stackedOn.Number), stackedOn.HeadSha))
+        {
+            return Row(PullRequestReviewState.WaitingForBase,
+                $"stacked on #{stackedOn.Number} ({stackedOn.HeadRef}): reviewed once #{stackedOn.Number}'s newest review approves its head, or it is merged");
         }
 
         // An unchanged head that was seen reviewed costs no read of its reviews.
@@ -857,6 +897,14 @@ public sealed class PullRequestReviewRunner(
             logger.LogWarning("Could not request {Bot} as a reviewer of {Repository}#{Number}: {Detail}", bot, repository, pr.Number, requested.Describe());
         }
     }
+
+    /// <summary>
+    /// Whether the pull request's newest review - as this process last read it - approves its head,
+    /// with no second opinion on the same head asking for changes: what makes it ready.
+    /// </summary>
+    private bool ApprovedAtHead(string key, string head) =>
+        seen.TryGetValue(key, out var k) && k.Last is { Verdict: ReviewVerdicts.Approve } last && last.Sha == head
+        && !(k.Second is { } second && second.Sha == head && ReviewVerdicts.Of(second.Verdict) != ReviewVerdicts.Approve);
 
     /// <summary>The rounds a pull request had: a second opinion shares its round with the reviewer's.</summary>
     internal static int Rounds(IReadOnlyList<PostedReview> ours) => ours.Count == 0 ? 0 : ours.Max(r => r.Round);
@@ -990,6 +1038,11 @@ public sealed class PullRequestReviewRunner(
 
         (ReviewStep, string) Reviewer()
         {
+            if (row.State == PullRequestReviewState.WaitingForBase)
+            {
+                return (ReviewStep.WaitsForBase, row.Note ?? "waits for the pull request it is stacked on");
+            }
+
             if (running.TryGetValue(key, out var j) && j.HeadSha == head)
             {
                 return (ReviewStep.Reviewing, $"{j.By.Name} reviews it, round {j.Round} of {o.MaxReviewsPerPullRequest}");
@@ -1021,8 +1074,8 @@ public sealed class PullRequestReviewRunner(
             : known.Last is { } at && at.Sha == head ? at.Round
             : known.Rounds + 1;
 
-        // No second model, a round after the first, or the reviewer's rounds are used up: no second opinion comes for this head.
-        if (!SecondWanted(round) || reviewer == ReviewStep.RoundsUsedUp)
+        // No second model, a round after the first, the reviewer's rounds used up, or the review waits for its base: no second opinion now.
+        if (!SecondWanted(round) || reviewer is ReviewStep.RoundsUsedUp or ReviewStep.WaitsForBase)
         {
             return new ReviewStatus(head, reviewer, reviewerText, ReviewStep.None, string.Empty);
         }

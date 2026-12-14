@@ -167,6 +167,12 @@ everything happening now.
   review checks the earlier findings - the first round's second opinion's too - reads only the
   change since its last review, and raises only blocking findings. The correctness, simplicity and
   rules order is kept.
+- **A stacked pull request waits for its base** (rc26): one whose base branch is the head of
+  another open pull request is not reviewed until that one's newest review approves its current
+  head, or it is merged - *waits for its base* on the agents & PRs page, with the reason, and
+  `review: waits for base` on GitHub. A head moved by merging the base in is no new round even when
+  the base moved its hunks or their context: the change's hash is of its added and removed lines
+  (a review from before rc26 matches no new hash, so such a head costs one round more, once).
 - **A second opinion on the first round only** (rc26). From round 2 on only the reviewer reviews a
   pull request. On planning#235's ten pull requests (audit 2026-12-14: 149 reviews, 344 findings)
   the second opinion found a few of the best defects on its first pass and then, on every later

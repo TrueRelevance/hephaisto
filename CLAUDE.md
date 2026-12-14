@@ -894,7 +894,11 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   `diff=<12 hex>`, `PullRequestReviewText.DiffHash` of the pull request's own files - a new head with
   the last review's hash is marked reviewed without a Job. Found on the first real session
   (CaitMediaScraper#89): a stacked pull request spent a round on every merge of its base. A marker
-  without `diff=` (before rc2) parses, and only never matches.
+  without `diff=` (before rc2) parses, and only never matches. Since rc26 the hash is of the added and
+  removed lines only, so a merged base that moved a hunk or its context is no new round either (a
+  review from before rc26 matches no new hash: one round more, once), and a pull request whose base
+  branch is another open pull request's head is `WaitingForBase` - nothing read, nothing started -
+  until that one is approved on its head or merged (`ApprovedAtHead`, from what `seen` holds).
 - **The ready label is the reviewer's only other GitHub write** (rc3): `KeepReadyLabelAsync` puts
   `ReadyLabel` on a pull request that is `Ready` (approve on its head) or `HandedOver`, and takes it
   off otherwise - only when that differs from the labels GitHub listed. It is why

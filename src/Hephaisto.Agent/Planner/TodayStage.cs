@@ -224,6 +224,7 @@ public static class TodayStages
                 {
                     PullRequestReviewState.Reviewing => "Hephaisto reviews it",
                     PullRequestReviewState.Failed => "Hephaisto's review failed; it tries again",
+                    PullRequestReviewState.WaitingForBase => "waits for the pull request it is stacked on",
                     _ => "waiting for Hephaisto's review",
                 }, $"round {reviewing.Rounds + 1}{ofAll}", reviewing.Url, $"#{reviewing.Number}", reviewing.UpdatedAt);
             }

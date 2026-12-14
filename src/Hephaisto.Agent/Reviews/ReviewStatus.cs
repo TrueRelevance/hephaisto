@@ -33,6 +33,9 @@ public enum ReviewStep
 
     /// <summary>The second opinion could not be had for this head and is left out: it holds nothing up.</summary>
     LeftOut,
+
+    /// <summary>Stacked on another pull request that is not approved yet: reviewed once it is, or merged (rc26).</summary>
+    WaitsForBase,
 }
 
 /// <summary>Both reviews of a head, each with a line for a person (a commit status's description).</summary>
@@ -69,6 +72,7 @@ public static class ReviewStatuses
             ReviewStep.RoundsUsedUp => "rounds used up",
             ReviewStep.Failed => "failed",
             ReviewStep.LeftOut => "left out",
+            ReviewStep.WaitsForBase => "waits for base",
             _ => null,
         };
 
@@ -82,7 +86,7 @@ public static class ReviewStatuses
     /// <summary>The commit status's state: pending while it runs or waits, success, failure (changes) or error (a person takes over, or it failed).</summary>
     public static string? CommitState(ReviewStep step) => step switch
     {
-        ReviewStep.Settling or ReviewStep.Queued or ReviewStep.Reviewing => "pending",
+        ReviewStep.Settling or ReviewStep.Queued or ReviewStep.Reviewing or ReviewStep.WaitsForBase => "pending",
         ReviewStep.Approved or ReviewStep.LeftOut => "success",
         ReviewStep.ChangesRequested => "failure",
         ReviewStep.RoundsUsedUp or ReviewStep.Failed => "error",
