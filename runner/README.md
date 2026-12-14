@@ -31,6 +31,11 @@ Every `intervalSeconds` it
    owner's decisions goes back to the owner; nothing for input the data cannot produce or for
    behaviour already on main). It writes `~/.config/hephaisto-runner/fixes/<title>.done` when it
    is done, and is archived then - or once its turn has been over for 20 minutes, or it stopped.
+   Since rc29 the line starts with `done:` or `stopped:`. A session that stopped, broke or went
+   quiet without a `done` line did not answer its round: its reviews are handed on again, once,
+   and a second stop of the same round is a problem on /agents for a person. No fix session starts
+   in a checkout with uncommitted changes to tracked files - the round waits, and /agents names
+   the files
    While it lives, the issue's session is handed nothing (planner messages wait), no other fix
    session starts in that repository, and none starts while another issue's agent runs there;
 5. starts a read-only session for each incident Hephaisto investigates on this machine first

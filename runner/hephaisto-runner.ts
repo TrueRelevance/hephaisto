@@ -408,6 +408,15 @@ export interface SessionReport {
 export interface State {
   handed: Record<string, number[]>;
   messages?: Record<string, number[]>;
+  /** The fix sessions started, by title: whose reviews they carry and how often the round stopped unanswered (rc29). */
+  fixes?: Record<string, FixRecord>;
+}
+
+/** A fix session as the runner started it: the issue's session its reviews were handed for, and which (rc29). */
+export interface FixRecord {
+  session: string;
+  reviews: number[];
+  stops?: number;
 }
 
 const CONFIG_DIR = process.env.HEPHAISTO_RUNNER_DIR ?? join(homedir(), '.config', 'hephaisto-runner');
@@ -1030,6 +1039,29 @@ export function parseFixTitle(title: string): { repository: string; number: numb
 /** The file name a fix session writes when it is done: its title, file-safe. */
 export const fixKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
+/** A `.done` line of a session that did not answer its round: "stopped: ..." (rc29). */
+const STOPPED = /^\s*stopped\b/i;
+
+/**
+ * Whether a closed fix session answered its round (rc29): only a `.done` line that does not start
+ * with "stopped" says so. A session that stopped, broke or went quiet without writing one did not.
+ */
+export const fixAnswered = (doneLine: string | null): boolean => doneLine !== null && !STOPPED.test(doneLine);
+
+/**
+ * A fix session closed without answering its round (rc29): its reviews are taken off the handed
+ * list once, so the round goes to a fresh fix session again; a second time it stays with a person.
+ * `again`, `person`, or `unknown` for a session this runner has no record of.
+ */
+export function fixNotAnswered(state: State, title: string): 'again' | 'person' | 'unknown' {
+  const f = state.fixes?.[title];
+  if (!f) return 'unknown';
+  if ((f.stops ?? 0) >= 1) return 'person';
+  f.stops = 1;
+  state.handed[f.session] = (state.handed[f.session] ?? []).filter((id) => !f.reviews.includes(id));
+  return 'again';
+}
+
 /** The fix sessions that hold an issue's session: live, of that issue. */
 export function liveFixes(fixes: DeckSession[]): DeckSession[] {
   return fixes.filter((f) => !f.archived && !isDown(f.status) && parseFixTitle(f.title));
@@ -1097,7 +1129,9 @@ export function fixPrompt(a: { issue: string; issueUrl: string; pr: PullRequest;
     'Then commit and push ONCE, at the end: every push is a new head, and a new head is reviewed again. Never merge the pull request, never push to the default branch.',
     ...(a.final ? ['', "This was the reviewer's last round: after your push a person takes over."] : []),
     '',
-    `When you are done - pushed, or nothing to push - write one line on what you did to ${a.doneFile}. The runner then closes this session.`,
+    `When you are done, write one line to ${a.doneFile}. The runner then closes this session.`,
+    '- It starts with "done:" when you answered the round: pushed, or every finding replied to and nothing to push.',
+    '- It starts with "stopped:" and the reason when you did not answer it (changes in the checkout that are not yours, or anything else that kept you from it): the round is then handed on again.',
   ].join('\n');
 }
 
@@ -1141,9 +1175,9 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
 function loadState(): State {
   try {
     const state = JSON.parse(readFileSync(join(CONFIG_DIR, 'state.json'), 'utf8')) as State;
-    return { handed: state.handed ?? {}, messages: state.messages ?? {} };
+    return { handed: state.handed ?? {}, messages: state.messages ?? {}, fixes: state.fixes ?? {} };
   } catch {
-    return { handed: {}, messages: {} };
+    return { handed: {}, messages: {}, fixes: {} };
   }
 }
 
@@ -1194,6 +1228,20 @@ async function allDeckSessions(): Promise<DeckSession[]> {
 
 async function deckSessions(group: string): Promise<DeckSession[]> {
   return (await allDeckSessions()).filter((s) => s.group === group || s.group.endsWith(`/${group}`));
+}
+
+/**
+ * Why a fix session cannot start in a checkout, or null (rc29): tracked files with changes that
+ * are not committed. The session would only stop on them - they are someone's work.
+ */
+async function uncommitted(dir: string): Promise<string | null> {
+  try {
+    const { stdout } = await run('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=no']);
+    const files = stdout.split('\n').map((l) => l.slice(3).trim()).filter(Boolean);
+    return files.length ? `${dir} has uncommitted changes that a person has to commit or discard: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}` : null;
+  } catch (e) {
+    return `git status in ${dir} failed: ${(e as Error).message.split('\n')[0]}`;
+  }
 }
 
 async function pullRequests(repository: string): Promise<PullRequest[]> {
@@ -2308,11 +2356,22 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   let fixes = await deckSessions(cfg.fixGroup);
   const fixesDone = new Set(existsSync(FIX_DIR) ? readdirSync(FIX_DIR).filter((f) => f.endsWith('.done')).map((f) => f.slice(0, -'.done'.length)) : []);
   for (const f of endedFixes(fixes, fixesDone, Date.now())) {
-    log(`closing ${f.title}: ${fixesDone.has(fixKey(f.title)) ? 'it is done' : isDown(f.status) ? `it is ${f.status}` : 'its turn has been over for a while'}${cfg.dryRun ? ' (dry run)' : ''}`);
+    const doneFile = join(FIX_DIR, `${fixKey(f.title)}.done`);
+    const line = fixesDone.has(fixKey(f.title)) ? readFileSync(doneFile, 'utf8').trim() : null;
+    const answered = fixAnswered(line);
+    const why = line !== null ? (answered ? 'it is done' : `it stopped: ${line.slice(0, 300)}`) : isDown(f.status) ? `it is ${f.status}` : 'its turn has been over for a while';
+    // A round the session did not answer is no handed round (rc29): planning#240's grafana-sync#55
+    // stopped on a dirty checkout, wrote its .done, and its review was never handed on again.
+    const next = answered || cfg.dryRun ? null : fixNotAnswered(state, f.title);
+    const then = next === 'again' ? '; its round is handed on again' : next === 'person' ? '; it stopped twice, so the round waits for a person' : '';
+    log(`closing ${f.title}: ${why}${then}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (next === 'person' || next === 'unknown') problems.push(`${f.title}: closed without answering its round (${why}); look at the pull request`);
     if (cfg.dryRun) continue;
+    if (answered) delete state.fixes?.[f.title];
+    saveState(state);
     try {
       await run('agent-deck', ['session', 'archive', f.id], { timeout: 60_000 });
-      rmSync(join(FIX_DIR, `${fixKey(f.title)}.done`), { force: true });
+      rmSync(doneFile, { force: true });
     } catch (e) {
       problems.push(`${f.title}: could not be archived: ${(e as Error).message.split('\n')[0]}`);
     }
@@ -2612,9 +2671,11 @@ export async function pass(cfg: Config, state: State): Promise<void> {
           continue;
         }
         const dir = pathOf(pr.repository) ?? s.path;
-        const blocked = fixBlocked(pr.repository, ref, sessions, fixes);
+        const blocked = fixBlocked(pr.repository, ref, sessions, fixes) ?? (await uncommitted(dir));
         if (blocked) {
           report.note = `review round ${next.round} of ${short} waits: ${blocked}`;
+          // a checkout only a person can clean up is a problem, not a turn to wait for (rc29)
+          if (blocked.includes('uncommitted')) problems.push(`${s.title}: ${report.note}`);
           handed = true;
           continue;
         }
@@ -2638,6 +2699,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         report.note = `a fresh session answers review round ${next.round} of ${short}: ${title}`;
         fixes.push({ id: title, title, path: dir, group: cfg.fixGroup, status: 'starting' });
         state.handed[s.id] = [...(state.handed[s.id] ?? []), ...nextOnes.map((r) => r.id)];
+        (state.fixes ??= {})[title] = { session: s.id, reviews: nextOnes.map((r) => r.id), stops: state.fixes?.[title]?.stops };
         report.reviewsHandedOn = state.handed[s.id]!.length;
         saveState(state);
       }

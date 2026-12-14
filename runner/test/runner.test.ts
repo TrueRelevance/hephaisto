@@ -84,6 +84,8 @@ import {
   readAnswer,
   FIX_IDLE_MS,
   endedFixes,
+  fixAnswered,
+  fixNotAnswered,
   fixBlocked,
   fixKey,
   fixLaunchArgs,
@@ -222,6 +224,8 @@ test('a review hand-off is a fresh fix session, titled never as an issue\'s, tol
   assert.match(m, /Never merge/);
   assert.match(m, /a person takes over/);
   assert.match(m, /\/f\/x\.done/);
+  assert.match(m, /starts with "done:" when you answered the round/);
+  assert.match(m, /starts with "stopped:" and the reason when you did not answer it/);
 
   const args = fixLaunchArgs({ fixGroup: 'hephaisto-agents/fixes', tool: 'claude', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
   assert.deepEqual(args.slice(0, 5), ['launch', '-t', title, '-g', 'hephaisto-agents/fixes']);
@@ -940,4 +944,21 @@ test('an implementation is pushed only while Hephaisto still has its task open',
     else process.env.HEPHAISTO_RUNNER_TOKEN = before;
     server.close();
   }
+});
+
+test('a fix session that stopped is no answered round: its reviews are handed on again, once (rc29)', () => {
+  assert.equal(fixAnswered('done: pushed 3a4b5c6, replied to 2 findings'), true);
+  assert.equal(fixAnswered('pushed abc'), true, 'a line from before rc29 counts as done');
+  assert.equal(fixAnswered('STOPPED, nothing pushed, round 1 findings still open: the checkout has changes that are not mine'), false, 'the line grafana-sync#55 wrote');
+  assert.equal(fixAnswered('stopped: the branch does not exist'), false);
+  assert.equal(fixAnswered(null), false, 'stopped, broke or went quiet without a line');
+
+  const title = 'fix acme/web#6 round 1 for acme/plan#2';
+  const state = { handed: { s1: [1, 2, 3] }, fixes: { [title]: { session: 's1', reviews: [2, 3] } } };
+  assert.equal(fixNotAnswered(state, title), 'again');
+  assert.deepEqual(state.handed.s1, [1], 'the round is no longer handed');
+  state.handed.s1.push(2, 3);
+  assert.equal(fixNotAnswered(state, title), 'person', 'the second stop of a round stays with a person');
+  assert.deepEqual(state.handed.s1, [1, 2, 3]);
+  assert.equal(fixNotAnswered(state, 'fix acme/web#7 round 1 for acme/plan#3'), 'unknown');
 });
