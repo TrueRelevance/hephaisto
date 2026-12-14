@@ -45,7 +45,8 @@ not reviewed again because the choice changed (*review again* is for that).
   reviews (rc26): on planning#235's ten pull requests the second opinion found a few of the best
   defects on its first pass and new small things on every head after it. The page shows both
   verdicts and how often the two agreed. A second opinion that asks for changes keeps the first
-  round's head from *ready for you*; the author's agent is handed both reviews together.
+  round's head from *ready for you*; the author's agent is handed both reviews together, only once
+both are in, in a fresh session (rc26).
 
 **Without the machine, reviews wait.** There is no other place a review is written since rc25.
 With no runner reported lately, a review is not asked at all and the pull request shows

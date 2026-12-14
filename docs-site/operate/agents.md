@@ -72,8 +72,13 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    (rc8) - and never to merge. Messages for the agent already on the issue are part of that first message.
 2. **Hands on reviews.** It finds the session's pull request by its closing keyword, reads
    Hephaisto's reviews of it (account and marker, as Hephaisto reads them), and when the agent's
-   turn is over sends it the newest one it has not handed on - unless it is an approval. The
-   agent answers on GitHub and pushes; the push is reviewed again, until the reviewer's last round.
+   turn is over hands on the newest round it has not handed on - unless it approves. Since rc26
+   it waits until Hephaisto says every review of that head is in, and hands them all to a fresh
+   **fix session** (group `hephaisto-agents/fixes`, in the pull request's checkout) with one
+   self-contained message, not to the issue's session: on planning#235 the issue's session carried
+   ~230k tokens of context into each answer and pushed after each review. The fix session answers
+   on GitHub, pushes once and is closed; the push is reviewed again, until the reviewer's last
+   round. While it works, the issue's session gets nothing, and no other agent starts in its repository.
 3. **Hands on messages.** Before the reviews: every message for the agent on the issue it has
    not handed on yet, all in one, when the agent's turn is over. What was handed on is kept per
    issue in `~/.config/hephaisto-runner/state.json`, so a session started again is not told twice.

@@ -22,6 +22,33 @@ public class AgentBoardTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public void The_runner_is_told_which_heads_have_every_review_so_it_hands_them_on_together()
+    {
+        // rc26: the agent was handed the reviewer's review and pushed before the second opinion came,
+        // and every push was a new head for both reviewers (planning#235).
+        PullRequestReviewRow Row(int number, PullRequestReviewState state, int rounds = 1, DateTimeOffset? closedAt = null) =>
+            new("acme/api", number, "t", "u", "a", false, new string('b', 40), DateTimeOffset.UnixEpoch, state, rounds,
+                new PostedReview(number, new string('a', 40), "request_changes", rounds, "s", null, "u"), null, closedAt);
+
+        var heads = AgentBoard.ReviewedHeadsOf(
+        [
+            Row(1, PullRequestReviewState.Reviewed),
+            Row(2, PullRequestReviewState.Waiting),        // its second opinion is still to come
+            Row(3, PullRequestReviewState.Reviewing),
+            Row(4, PullRequestReviewState.Ready),
+            Row(5, PullRequestReviewState.HandedOver, rounds: 5),
+            Row(6, PullRequestReviewState.WaitingForBase),
+            Row(7, PullRequestReviewState.Merged, closedAt: DateTimeOffset.UnixEpoch),
+            Row(8, PullRequestReviewState.Reviewed) with { Last = null },
+        ], maxRounds: 5);
+
+        heads.Should().Equal(
+            new AgentReviewedHead("acme/api", 1, new string('a', 40), false),
+            new AgentReviewedHead("acme/api", 4, new string('a', 40), false),
+            new AgentReviewedHead("acme/api", 5, new string('a', 40), true));
+    }
+
+    [Fact]
     public async Task Handing_an_issue_to_an_agent_is_its_label_and_taking_it_back_takes_the_label_off()
     {
         var (planner, github, _, audit, _, options) = PlannerServiceTests.Parts(true, [], triage: false);

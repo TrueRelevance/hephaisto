@@ -21,7 +21,18 @@ Every `intervalSeconds` it
    account with the agent-message marker) that it has not handed on yet - once, when the agent's
    turn is over, or in the first message of a session it starts;
 4. finds each session's pull request (the one whose description says `Part of owner/repo#n`; older ones `Closes`) and,
-   when the agent's turn is over, hands it the newest review Hephaisto posted there - once;
+   when the agent's turn is over, hands the newest round's reviews on - once, together, and only
+   when Hephaisto lists the head as having every review it gets (`reviewed` in the work; an older
+   Hephaisto lists none and each is handed on as it comes). Since rc26 they go to a **fix
+   session**, not to the issue's session: a fresh agent-deck session in group `fixGroup`
+   (`hephaisto-agents/fixes`), titled `fix owner/repo#pr round r for owner/repo#issue`, in the
+   pull request's checkout, whose one message carries the pull request, the checkout and branch,
+   the issue, the reviews and the rules (push once; decline with reasons; a finding against the
+   owner's decisions goes back to the owner; nothing for input the data cannot produce or for
+   behaviour already on main). It writes `~/.config/hephaisto-runner/fixes/<title>.done` when it
+   is done, and is archived then - or once its turn has been over for 20 minutes, or it stopped.
+   While it lives, the issue's session is handed nothing (planner messages wait), no other fix
+   session starts in that repository, and none starts while another issue's agent runs there;
 5. starts a read-only session for each incident Hephaisto investigates on this machine first
    (v0.17.0, `investigations` in the work), titled `<namespace>/<workload> investigation <attempt>`,
    in the workload's checkout or `checkoutRoot`; hands its answer file on
@@ -112,6 +123,7 @@ runner/start.sh                            # in tmux, for good
 | `reviewConcurrency` | reviews that run here at once, and so the number of review slots (default 2) |
 | `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
 | `taskGroup` | the agent-deck group of the task sessions (default `<group>/tasks`); none of the agents' rules reaches it |
+| `fixGroup` | the agent-deck group of the fix sessions that answer a round of reviews (default `<group>/fixes`, rc26); none of the agents' rules reaches it |
 | `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 

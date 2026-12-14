@@ -146,13 +146,24 @@ public sealed record AgentAnalysisAsk(Guid AttemptId, string Title, string? Requ
 /// What coder Jobs did until rc25 - a code fix's plan and implementation, the weekly review's
 /// batches - each in an agent-deck session (<see cref="RunnerTasks"/>). A task nobody took waits.
 /// </param>
+/// <param name="Reviewed">
+/// The open pull requests whose newest reviewed head has every review it gets (rc26): the
+/// reviewer's, and on a first round the second opinion's, or one left out. The runner hands a
+/// head's reviews to the agent once, together, only when the head is here; a head whose second
+/// opinion is still to come waits. An older Hephaisto sends none, and the runner hands each on.
+/// </param>
 public sealed record AgentWork(bool Enabled, string? Reviewer, string Label, IReadOnlyList<AgentWorkItem> Issues, string? Problem, IReadOnlyList<string>? Finished = null,
     IReadOnlyList<AgentInvestigationAsk>? Investigations = null, bool HumanTitles = false, IReadOnlyList<AgentOpenAsk>? Open = null,
-    IReadOnlyList<AgentReviewAsk>? Reviews = null, IReadOnlyList<AgentTaskAsk>? Tasks = null)
+    IReadOnlyList<AgentReviewAsk>? Reviews = null, IReadOnlyList<AgentTaskAsk>? Tasks = null, IReadOnlyList<AgentReviewedHead>? Reviewed = null)
 {
     /// <summary>How long a done issue is named in <see cref="Finished"/>: long enough for a runner that was away.</summary>
     public static readonly TimeSpan FinishedFor = TimeSpan.FromDays(14);
 }
+
+/// <summary>A pull request's head whose reviews are all in (rc26): <see cref="AgentWork.Reviewed"/>.</summary>
+/// <param name="Sha">The head the newest reviews are of.</param>
+/// <param name="Final">The reviewer's rounds are used up: after the author's answer a person takes over.</param>
+public sealed record AgentReviewedHead(string Repository, int Number, string Sha, bool Final);
 
 /// <summary>Whether a runner on a developer machine is there to take an ask (v0.16.0-rc5).</summary>
 public interface IRunnerPresence
@@ -265,7 +276,7 @@ public sealed class AgentBoard(
         if (planner.Kept is not { Board: { } board } kept)
         {
             return new AgentWork(true, Reviewer(kept: null), agents.Label, [], "the board has not been read yet", Investigations: investigating, HumanTitles: true, Open: open,
-                Reviews: runnerReviews?.ForRunner, Tasks: tasks?.ForRunner);
+                Reviews: runnerReviews?.ForRunner, Tasks: tasks?.ForRunner, Reviewed: ReviewedHeads());
         }
 
         var openItems = kept.Entries.Select(e => e.Item).Where(i => i.Open).ToList();
@@ -323,8 +334,20 @@ public sealed class AgentBoard(
             .ToList();
 
         return new AgentWork(true, Reviewer(kept), agents.Label, handed, null, finished, investigating, HumanTitles: true, Open: open, Reviews: runnerReviews?.ForRunner,
-            Tasks: tasks?.ForRunner);
+            Tasks: tasks?.ForRunner, Reviewed: ReviewedHeads());
     }
+
+    /// <summary>
+    /// The reviewer's open rows whose reviews are all in (rc26): reviewed, ready or out of rounds.
+    /// A head whose second opinion is still to come is Waiting or Reviewing, and is not here.
+    /// </summary>
+    private IReadOnlyList<AgentReviewedHead> ReviewedHeads() =>
+        ReviewedHeadsOf(reviews.Snapshot.Rows, github.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest);
+
+    internal static IReadOnlyList<AgentReviewedHead> ReviewedHeadsOf(IEnumerable<PullRequestReviewRow> rows, int maxRounds) =>
+        [.. rows
+            .Where(r => r is { ClosedAt: null, Last: not null, State: PullRequestReviewState.Reviewed or PullRequestReviewState.Ready or PullRequestReviewState.HandedOver })
+            .Select(r => new AgentReviewedHead(r.Repository, r.Number, r.Last!.Sha, r.Rounds >= maxRounds))];
 
     /// <summary>
     /// The session to show for an issue or an incident (rc3): the owner's own live one, else the

@@ -167,6 +167,14 @@ everything happening now.
   review checks the earlier findings - the first round's second opinion's too - reads only the
   change since its last review, and raises only blocking findings. The correctness, simplicity and
   rules order is kept.
+- **A round of reviews is answered in a fresh session, all at once** (rc26). The runner waits until
+  every review of a head is in - Hephaisto lists those heads in the work (`reviewed`) - and hands
+  them to a new agent-deck session in `hephaisto-agents/fixes`, in the pull request's checkout,
+  instead of the issue's long-lived session. Its one message carries the pull request, checkout,
+  branch, issue and reviews, and says: push once; a finding may be declined with reasons or data;
+  one against the owner's decisions on the issue goes back to the owner; nothing is built for input
+  the stored data cannot produce or for behaviour already on main. The issue's session keeps its
+  context for the owner's messages, which wait while a fix session lives.
 - **A stacked pull request waits for its base** (rc26): one whose base branch is the head of
   another open pull request is not reviewed until that one's newest review approves its current
   head, or it is merged - *waits for its base* on the agents & PRs page, with the reason, and

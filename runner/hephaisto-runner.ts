@@ -89,6 +89,12 @@ export interface Config {
   taskGroup: string;
   /** Tasks that run here at once: as many task slots as this. */
   taskConcurrency: number;
+  /**
+   * The agent-deck group of the fix sessions (rc26): one fresh session per review hand-off, in the
+   * pull request's checkout, instead of the issue's long-lived session. None of the agents' rules
+   * reaches it by name; the runner holds the issue's session while one lives.
+   */
+  fixGroup: string;
 }
 
 export interface WorkItem {
@@ -205,6 +211,21 @@ export interface Work {
   reviews?: ReviewAsk[] | null;
   /** Code-fix plans and implementations and weekly review batches (rc25; coder Jobs before). Older Hephaistos send none. */
   tasks?: TaskAsk[] | null;
+  /**
+   * The open pull requests whose newest reviewed head has every review it gets (rc26): the
+   * reviewer's and, on a first round, the second opinion's. A head's reviews are handed on only
+   * once it is here, together. Older Hephaistos send none: each review is handed on as it comes.
+   */
+  reviewed?: ReviewedHead[] | null;
+}
+
+/** AgentReviewedHead in src/Hephaisto.Agent/Agents/AgentBoard.cs. */
+export interface ReviewedHead {
+  repository: string;
+  number: number;
+  sha: string;
+  /** The reviewer's rounds are used up: after this answer a person takes over. */
+  final: boolean;
 }
 
 /** A task for this machine (AgentTaskAsk in src/Hephaisto.Agent/Agents/RunnerTasks.cs). */
@@ -583,11 +604,16 @@ export function ourReviews(reviews: Review[], reviewer: string | null): OurRevie
 
 /**
  * The reviews of the newest round the agent was not handed yet and has to act on - the
- * reviewer's and a second opinion's (#343), together; an approval needs nothing of it.
+ * reviewer's and a second opinion's (#343), together; an approval needs nothing of it. With
+ * `complete` (rc26: the head Hephaisto says has every review it gets, null for none) only once
+ * that round's head is complete, so both reviews of a head go in one hand-off. Undefined: an
+ * older Hephaisto, which says nothing - each is handed on as it comes.
  */
-export function nextHandOffs(ours: OurReview[], handed: number[]): OurReview[] {
+export function nextHandOffs(ours: OurReview[], handed: number[], complete?: string | null): OurReview[] {
   const round = ours.at(-1)?.round;
-  return ours.filter((r) => r.round === round && !handed.includes(r.id) && r.verdict !== 'approve');
+  const next = ours.filter((r) => r.round === round && !handed.includes(r.id) && r.verdict !== 'approve');
+  if (complete === undefined) return next;
+  return next.every((r) => r.sha === complete) ? next : [];
 }
 
 // PlannerComment.AgentMessage in src/Hephaisto.Agent/Planner/PlannerComment.cs writes it.
@@ -677,7 +703,7 @@ export interface StartDecision {
  * a person who archived it decided), one per repository at a time, and only where there is a
  * checkout.
  */
-export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null, shared: string[] = []): StartDecision[] {
+export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: (repository: string) => string | null, shared: string[] = [], fixing: string[] = []): StartDecision[] {
   const unlimited = new Set(shared.map((r) => r.toLowerCase()));
   // By identifier (rc3): a session titled before rc3, or before its issue was renamed, still counts.
   const has = new Set(sessions.map((s) => sessionKey(s.title)));
@@ -693,7 +719,9 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
     sessions
       .filter((s) => !s.archived && isBusy(s.status))
       .map((s) => parseTitle(s.title)?.repository.toLowerCase())
-      .filter((r): r is string => !!r),
+      .filter((r): r is string => !!r)
+      // a fix session works in its pull request's checkout (rc26)
+      .concat(fixing.map((r) => r.toLowerCase())),
   );
   for (const item of work) {
     const title = `${item.repository}#${item.number}`.toLowerCase();
@@ -978,23 +1006,98 @@ export function briefText(brief: InvestigationBrief): string {
   ].join('\n');
 }
 
-/** What an agent is told when reviews of its pull request arrive: the reviewer's, and a second opinion's (#343). */
-export function reviewMessage(pr: PullRequest, repository: string, reviews: OurReview[], maxNote: boolean): string {
-  const verdict = (r: OurReview): string => (r.verdict === 'approve' ? 'nothing left to fix' : 'changes requested');
+// ---------------------------------------------------------------------------------------------
+// Review hand-offs (rc26): one fresh session per hand-off, never the issue's long-lived one. On
+// planning#235 (2026-12-14) the issue's session averaged 231k tokens of context per call, got each
+// review apart and pushed after each one - every push a new head for both reviewers.
+
+/** Where a fix session says it is done: <key>.done. */
+export const FIX_DIR = join(CONFIG_DIR, 'fixes');
+
+/** A fix session whose turn has been over this long without saying it is done is closed all the same. */
+export const FIX_IDLE_MS = 20 * 60_000;
+
+/** `fix owner/repo#pr round r for owner/repo#issue`: never `owner/repo#n` first, so no rule for an issue's session finds it. */
+export function fixTitle(pr: Pick<PullRequest, 'repository' | 'number'>, round: number, issue: string): string {
+  return `fix ${pr.repository}#${pr.number} round ${round} for ${issue}`;
+}
+
+export function parseFixTitle(title: string): { repository: string; number: number; round: number; issue: string } | null {
+  const m = /^fix ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) round ([0-9]+) for ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]*)$/.exec(title.trim());
+  return m ? { repository: m[1]!, number: Number(m[2]), round: Number(m[3]), issue: m[4]!.toLowerCase() } : null;
+}
+
+/** The file name a fix session writes when it is done: its title, file-safe. */
+export const fixKey = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+/** The fix sessions that hold an issue's session: live, of that issue. */
+export function liveFixes(fixes: DeckSession[]): DeckSession[] {
+  return fixes.filter((f) => !f.archived && !isDown(f.status) && parseFixTitle(f.title));
+}
+
+/**
+ * The fix sessions to close: those that said they are done, whose turn has been over for
+ * FIX_IDLE_MS without saying so, and those that stopped or broke.
+ */
+export function endedFixes(fixes: DeckSession[], done: Set<string>, now: number): DeckSession[] {
+  return fixes.filter((f) => {
+    if (f.archived || !parseFixTitle(f.title)) return false;
+    if (done.has(fixKey(f.title)) || isDown(f.status)) return true;
+    const last = Date.parse(f.last_activity_at ?? f.created_at ?? '');
+    return canTakeMessage(f.status) && Number.isFinite(last) && now - last > FIX_IDLE_MS;
+  });
+}
+
+/**
+ * Why a fix session for a pull request cannot start now, or null: a fix session already works in
+ * its repository, or another issue's agent runs there - the checkouts are shared, and a session
+ * switches branches in them.
+ */
+export function fixBlocked(repository: string, issue: string, sessions: DeckSession[], fixes: DeckSession[]): string | null {
+  const repo = repository.toLowerCase();
+  const other = liveFixes(fixes).find((f) => parseFixTitle(f.title)!.repository.toLowerCase() === repo);
+  if (other) return `a fix session works in ${repository} already (${other.title})`;
+  const running = sessions.find((s) => !s.archived && s.status === 'running' && parseTitle(s.title)?.repository.toLowerCase() === repo && sessionKey(s.title) !== issue.toLowerCase());
+  return running ? `${running.title} is running in ${repository}` : null;
+}
+
+/** `agent-deck launch` of a fix session: Claude (the runner's tool), in the pull request's checkout, in the fixes group. */
+export function fixLaunchArgs(cfg: Pick<Config, 'fixGroup' | 'tool' | 'autoMode'>, title: string, dir: string, messageFile: string): string[] {
+  return ['launch', '-t', title, '-g', cfg.fixGroup, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', messageFile, '-q', dir];
+}
+
+/**
+ * Everything a fresh fix session needs, in its one message (rc26): the pull request, the checkout
+ * and how to get its branch, the issue, the reviews of the round - all of them, at once - and what
+ * to do with a finding. One push per hand-off.
+ */
+export function fixPrompt(a: { issue: string; issueUrl: string; pr: PullRequest; reviews: OurReview[]; dir: string; doneFile: string; final: boolean }): string {
+  const { pr } = a;
+  const [issueRepo, issueNumber] = a.issue.split('#') as [string, string];
+  const round = a.reviews[0]?.round ?? 0;
   const by = (r: OurReview): string => (r.model && r.model !== 'claude' ? ` by ${r.model}` : '');
   return [
-    ...reviews.map((r) =>
-      r.second
-        ? `A second opinion on your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url} - its findings count as the review's: a person reviews only once both find nothing left.`
-        : `Hephaisto reviewed your pull request ${pr.url} (round ${r.round}: ${verdict(r)}${by(r)}): ${r.url}`,
-    ),
+    `Hephaisto's review of pull request ${pr.url} (${pr.repository}#${pr.number}), round ${round}, asks for changes. You are a fresh session for this one round: nothing of the work before is in your context, so what you need is here.`,
     '',
-    `Read the review and its line comments: gh pr view ${pr.number} -R ${repository} --comments, and gh api repos/${repository}/pulls/${pr.number}/comments`,
-    'Every comment is a finding to fix. Reply on its thread instead only when the finding is wrong, with the evidence -',
-    'the next review reads your reply and accepts it or says why it does not hold',
-    `(gh api repos/${repository}/pulls/${pr.number}/comments/<comment id>/replies -f body='...').`,
-    'Run the tests again, then push. A new push is reviewed again.',
-    ...(maxNote ? ['', 'This was the reviewer\'s last round: after your answer a person takes over.'] : []),
+    `- The pull request is part of GitHub issue ${a.issue}: ${a.issueUrl}. Read it with its comments first - what the owner decided is there: gh issue view ${issueNumber} -R ${issueRepo} --comments`,
+    `- The repository is checked out in ${a.dir}, this directory, and other sessions use it too. Run git status first: if there are changes that are not yours, leave them, stop, and say so on the pull request (gh pr comment ${pr.number} -R ${pr.repository}).`,
+    `  Otherwise: gh pr checkout ${pr.number} -R ${pr.repository}, then git pull --ff-only.`,
+    `- ${a.reviews.length === 1 ? 'The review' : `The ${a.reviews.length} reviews`} of this round, to answer in one go:`,
+    ...a.reviews.map((r) => `  - ${r.second ? 'the second opinion' : 'the review'}${by(r)}: ${r.url}`),
+    `  Read ${a.reviews.length === 1 ? 'it' : 'them'} and the line comments: gh pr view ${pr.number} -R ${pr.repository} --comments, and gh api repos/${pr.repository}/pulls/${pr.number}/comments`,
+    '',
+    'Each finding:',
+    '- A blocking finding: fix it. You may decline any finding instead - reply on its thread with the reasons or the data that show it is wrong',
+    `  (gh api repos/${pr.repository}/pulls/${pr.number}/comments/<comment id>/replies -f body='...'); the next review judges the reply.`,
+    '- One that contradicts what the owner decided on the issue: do not implement it. Reply on its thread which decision it contradicts, and ask the owner on the issue (gh issue comment) whether it should change.',
+    '- One about input the stored data cannot produce, or about behaviour that is already on the default branch and that this pull request does not make worse: do not build it; reply on its thread why.',
+    '- A remark that starts with "Non-blocking:" is your choice: take it only when it is small and clearly right.',
+    '',
+    "Keep the change to what the findings need, follow the repository's CLAUDE.md, and run its tests and checks.",
+    'Then commit and push ONCE, at the end: every push is a new head, and a new head is reviewed again. Never merge the pull request, never push to the default branch.',
+    ...(a.final ? ['', "This was the reviewer's last round: after your push a person takes over."] : []),
+    '',
+    `When you are done - pushed, or nothing to push - write one line on what you did to ${a.doneFile}. The runner then closes this session.`,
   ].join('\n');
 }
 
@@ -1029,6 +1132,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     reviewMinutes: raw.reviewMinutes ?? 25,
     taskGroup: raw.taskGroup ?? `${raw.group ?? 'hephaisto-agents'}/tasks`,
     taskConcurrency: raw.taskConcurrency ?? 2,
+    fixGroup: raw.fixGroup ?? `${raw.group ?? 'hephaisto-agents'}/fixes`,
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -2199,9 +2303,25 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     if (renamed) sessions = await deckSessions(cfg.group);
   }
 
+  // --- 0d. fix sessions (rc26): those that are done, idle too long or stopped are closed; the
+  // live ones hold their issue's session and their repository
+  let fixes = await deckSessions(cfg.fixGroup);
+  const fixesDone = new Set(existsSync(FIX_DIR) ? readdirSync(FIX_DIR).filter((f) => f.endsWith('.done')).map((f) => f.slice(0, -'.done'.length)) : []);
+  for (const f of endedFixes(fixes, fixesDone, Date.now())) {
+    log(`closing ${f.title}: ${fixesDone.has(fixKey(f.title)) ? 'it is done' : isDown(f.status) ? `it is ${f.status}` : 'its turn has been over for a while'}${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await run('agent-deck', ['session', 'archive', f.id], { timeout: 60_000 });
+      rmSync(join(FIX_DIR, `${fixKey(f.title)}.done`), { force: true });
+    } catch (e) {
+      problems.push(`${f.title}: could not be archived: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  fixes = liveFixes(await deckSessions(cfg.fixGroup));
+
   // --- 1. start what has no session
   const queued: QueuedReport[] = [];
-  for (const d of decideStarts(work.issues, sessions, pathOf, cfg.sharedRepositories)) {
+  for (const d of decideStarts(work.issues, sessions, pathOf, cfg.sharedRepositories, fixes.map((f) => parseFixTitle(f.title)!.repository))) {
     const ref = `${d.item.repository}#${d.item.number}`;
     if (d.skip) {
       problems.push(`${ref}: ${d.skip}`);
@@ -2430,30 +2550,35 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       continue;
     }
     if (!issue) continue;
-    // A message from the planner first: it is a person asking now, a review can wait a turn.
-    let handed = false;
     const ref = `${issue.repository}#${issue.number}`;
-    try {
-      const pending = pendingMessages(agentMessages(await commentsOf(issue.repository, issue.number), work.reviewer), state.messages?.[ref.toLowerCase()] ?? []);
-      if (pending.length && !canTakeMessage(s.status)) {
-        report.note = `${pending.length} message(s) from the planner wait for the agent's turn to end (${s.status})`;
-        handed = true;
-      } else if (pending.length) {
-        // A person's message alone, the deployment checks in a later turn (rc7).
-        const now = nextMessages(pending);
-        log(`handing ${now.length} message(s) from the planner to ${s.title}${now.length < pending.length ? `; ${pending.length - now.length} more wait for its next turn` : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
-        handed = true;
-        if (!cfg.dryRun) {
-          // Recorded even when unconfirmed, as a review is: a retry would type into the pane again.
-          const sent = await withMessageFile(messageText(ref, now), (file) =>
-            run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
-          );
-          if (sent.stderr.trim()) report.note = `a message from the planner was sent, but agent-deck could not confirm it arrived: look at the session`;
-          markHanded(state, ref, now);
+    // A fix session of this issue works (rc26): the issue's session gets nothing until it is done,
+    // so only one of them acts in the checkout - messages from the planner wait for it.
+    const fixing = fixes.find((f) => parseFixTitle(f.title)!.issue === ref.toLowerCase());
+    // A message from the planner first: it is a person asking now, a review can wait a turn.
+    let handed = !!fixing;
+    if (!fixing) {
+      try {
+        const pending = pendingMessages(agentMessages(await commentsOf(issue.repository, issue.number), work.reviewer), state.messages?.[ref.toLowerCase()] ?? []);
+        if (pending.length && !canTakeMessage(s.status)) {
+          report.note = `${pending.length} message(s) from the planner wait for the agent's turn to end (${s.status})`;
+          handed = true;
+        } else if (pending.length) {
+          // A person's message alone, the deployment checks in a later turn (rc7).
+          const now = nextMessages(pending);
+          log(`handing ${now.length} message(s) from the planner to ${s.title}${now.length < pending.length ? `; ${pending.length - now.length} more wait for its next turn` : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
+          handed = true;
+          if (!cfg.dryRun) {
+            // Recorded even when unconfirmed, as a review is: a retry would type into the pane again.
+            const sent = await withMessageFile(messageText(ref, now), (file) =>
+              run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
+            );
+            if (sent.stderr.trim()) report.note = `a message from the planner was sent, but agent-deck could not confirm it arrived: look at the session`;
+            markHanded(state, ref, now);
+          }
         }
+      } catch (e) {
+        log(`${s.title}: its messages could not be read: ${(e as Error).message.split('\n')[0]}`);
       }
-    } catch (e) {
-      log(`${s.title}: its messages could not be read: ${(e as Error).message.split('\n')[0]}`);
     }
     try {
       if (!prsByRepo.has(issue.repository)) prsByRepo.set(issue.repository, await pullRequests(issue.repository));
@@ -2471,28 +2596,47 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         const ours = ourReviews(await reviewsOf(pr.repository, pr.number), work.reviewer);
         if (pr === shown) report.pullRequest = { number: pr.number, url: pr.url, state: pr.state.toLowerCase(), reviews: ours.length, lastVerdict: ours.at(-1)?.verdict ?? null };
         if (pr.state !== 'OPEN' || handed) continue;
-        const nextOnes = nextHandOffs(ours, state.handed[s.id] ?? []);
+        const short = `${pr.repository.split('/')[1]}#${pr.number}`;
+        // Both reviews of a head in one hand-off (rc26): only once Hephaisto says the head has every review it gets.
+        const head = work.reviewed ? (work.reviewed.find((h) => h.repository.toLowerCase() === pr.repository.toLowerCase() && h.number === pr.number) ?? null) : undefined;
+        const nextOnes = nextHandOffs(ours, state.handed[s.id] ?? [], head === undefined ? undefined : (head?.sha ?? null));
         const next = nextOnes.at(-1);
-        if (!next) continue;
+        if (!next) {
+          const waiting = nextHandOffs(ours, state.handed[s.id] ?? []).at(-1);
+          if (waiting) report.note = `review round ${waiting.round} of ${short} waits until every review of its head is in`;
+          continue;
+        }
         if (!canTakeMessage(s.status)) {
-          report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} waits for the agent's turn to end (${s.status})`;
+          report.note = `review round ${next.round} of ${short} waits for the agent's turn to end (${s.status})`;
           handed = true;
           continue;
         }
-        log(`handing review ${nextOnes.map((r) => r.id).join(' and ')} (round ${next.round}, ${nextOnes.map((r) => r.verdict).join(' / ')}) of ${pr.url} to ${s.title}${cfg.dryRun ? ' (dry run)' : ''}`);
+        const dir = pathOf(pr.repository) ?? s.path;
+        const blocked = fixBlocked(pr.repository, ref, sessions, fixes);
+        if (blocked) {
+          report.note = `review round ${next.round} of ${short} waits: ${blocked}`;
+          handed = true;
+          continue;
+        }
+        const title = fixTitle(pr, next.round, ref);
+        log(`starting ${title} in ${dir} for review ${nextOnes.map((r) => r.id).join(' and ')} (${nextOnes.map((r) => r.verdict).join(' / ')})${cfg.dryRun ? ' (dry run)' : ''}`);
         handed = true;
         if (cfg.dryRun) continue;
-        // -q: silent on a confirmed delivery, one stderr line when it is unconfirmed or queued. An
-        // unconfirmed one is recorded all the same and never typed again: if the pane is showing
-        // something that takes keys, a retry on every pass would keep pressing them.
-        const sent = await withMessageFile(reviewMessage(pr, pr.repository, nextOnes, next.round >= 3), (file) =>
-          run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
-        );
-        const unconfirmed = sent.stderr.trim();
-        if (unconfirmed) {
-          log(`the review may not have reached ${s.title}: ${unconfirmed.split('\n')[0]}`);
-          report.note = `review round ${next.round} of ${pr.repository.split('/')[1]}#${pr.number} was sent, but agent-deck could not confirm it arrived: look at the session`;
+        const issueUrl = work.issues.find((w) => `${w.repository}#${w.number}`.toLowerCase() === ref.toLowerCase())?.url ?? `https://github.com/${issue.repository}/issues/${issue.number}`;
+        mkdirSync(FIX_DIR, { recursive: true });
+        const doneFile = join(FIX_DIR, `${fixKey(title)}.done`);
+        rmSync(doneFile, { force: true });
+        try {
+          await withMessageFile(fixPrompt({ issue: ref, issueUrl, pr, reviews: nextOnes, dir, doneFile, final: head?.final ?? false }), (file) =>
+            run('agent-deck', fixLaunchArgs(cfg, title, dir, file), { timeout: 180_000 }),
+          );
+        } catch (e) {
+          report.note = `review round ${next.round} of ${short}: its fix session could not be started, tried again next pass: ${(e as Error).message.split('\n')[0]}`;
+          log(`${title}: ${report.note}`);
+          continue;
         }
+        report.note = `a fresh session answers review round ${next.round} of ${short}: ${title}`;
+        fixes.push({ id: title, title, path: dir, group: cfg.fixGroup, status: 'starting' });
         state.handed[s.id] = [...(state.handed[s.id] ?? []), ...nextOnes.map((r) => r.id)];
         report.reviewsHandedOn = state.handed[s.id]!.length;
         saveState(state);
@@ -2502,6 +2646,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       // in the log too: a note reaches only /agents, and a silent log hid a stalled hand-off once
       log(`${s.title}: ${report.note}`);
     }
+    if (fixing) report.note = `a fresh session answers the review: ${fixing.title}; messages for the agent wait until it is done`;
   }
 
   // --- 3b. the owner's sessions (rc3): an empty Claude Code session for each ask - no prompt, no

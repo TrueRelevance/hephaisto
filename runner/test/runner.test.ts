@@ -82,7 +82,15 @@ import {
   parseAnalysisTitle,
   parseTitle,
   readAnswer,
-  reviewMessage,
+  FIX_IDLE_MS,
+  endedFixes,
+  fixBlocked,
+  fixKey,
+  fixLaunchArgs,
+  fixPrompt,
+  fixTitle,
+  liveFixes,
+  parseFixTitle,
   startPrompt,
 } from '../hephaisto-runner.ts';
 
@@ -175,18 +183,69 @@ test('a second opinion of the same round is handed on with the review, and named
   );
   assert.deepEqual(ours.map((r) => [r.id, r.model, r.second]), [[1, null, false], [6, 'gpt-6.2-astra', false], [7, 'claude-opus-5-5', true]]);
   assert.deepEqual(nextHandOffs(ours, []).map((r) => r.id), [6, 7]);
-  assert.deepEqual(nextHandOffs(ours, [6]).map((r) => r.id), [7], 'a second opinion that came later is handed on by itself');
-  const m = reviewMessage(pr(9, 'OPEN', ''), 'acme/api', nextHandOffs(ours, []), false);
-  assert.match(m, /round 2: changes requested by gpt-6\.2-astra/);
-  assert.match(m, /A second opinion .* by claude-opus-5-5/);
-  assert.match(m, /its findings count as the review's/);
-  assert.match(m, /Every comment is a finding to fix/);
+  assert.deepEqual(nextHandOffs(ours, [6]).map((r) => r.id), [7], 'a second opinion that came later is handed on by itself, by an older Hephaisto');
+  // rc26: with Hephaisto saying which head has every review, a round waits until it is complete and goes in one hand-off.
+  assert.deepEqual(nextHandOffs(ours, [], null), [], 'no head of it is complete yet');
+  assert.deepEqual(nextHandOffs(ours, [], H1), [], 'the complete head is an older one');
+  assert.deepEqual(nextHandOffs(ours, [], H2).map((r) => r.id), [6, 7]);
 });
 
 test('a message waits for the agent\'s turn to end', () => {
   assert.equal(canTakeMessage('waiting'), true);
   assert.equal(canTakeMessage('running'), false);
   assert.equal(canTakeMessage('stopped'), false);
+});
+
+test('a review hand-off is a fresh fix session, titled never as an issue\'s, told everything it needs in one message (rc26)', () => {
+  const p = { ...pr(51, 'OPEN', 'Part of TrueRelevance/planning#235'), repository: 'TrueRelevance/CaitApiExport', url: 'https://github.com/TrueRelevance/CaitApiExport/pull/51' };
+  const title = fixTitle(p, 3, 'TrueRelevance/planning#235');
+  assert.equal(title, 'fix TrueRelevance/CaitApiExport#51 round 3 for TrueRelevance/planning#235');
+  assert.deepEqual(parseFixTitle(title), { repository: 'TrueRelevance/CaitApiExport', number: 51, round: 3, issue: 'truerelevance/planning#235' });
+  assert.equal(parseTitle(title), null, "no rule for an issue's session finds it");
+  assert.equal(fixKey(title), 'fix-truerelevance-caitapiexport-51-round-3-for-truerelevance-planning-235');
+
+  const reviews = [
+    { id: 6, sha: H2, verdict: 'request_changes', round: 3, url: 'https://github.com/r/6', model: 'claude-fable-5-2', second: false },
+    { id: 7, sha: H2, verdict: 'request_changes', round: 3, url: 'https://github.com/r/7', model: 'gpt-6.2-astra', second: true },
+  ];
+  const m = fixPrompt({ issue: 'TrueRelevance/planning#235', issueUrl: 'https://github.com/TrueRelevance/planning/issues/235', pr: p, reviews, dir: '/dev/CaitApiExport', doneFile: '/f/x.done', final: true });
+  assert.match(m, /https:\/\/github\.com\/TrueRelevance\/CaitApiExport\/pull\/51/);
+  assert.match(m, /gh issue view 235 -R TrueRelevance\/planning --comments/);
+  assert.match(m, /checked out in \/dev\/CaitApiExport/);
+  assert.match(m, /gh pr checkout 51 -R TrueRelevance\/CaitApiExport/);
+  assert.match(m, /The 2 reviews of this round, to answer in one go/);
+  assert.match(m, /the second opinion by gpt-6\.2-astra: https:\/\/github\.com\/r\/7/);
+  assert.match(m, /push ONCE/);
+  assert.match(m, /You may decline any finding/);
+  assert.match(m, /contradicts what the owner decided on the issue: do not implement it/);
+  assert.match(m, /input the stored data cannot produce, or about behaviour that is already on the default branch/);
+  assert.match(m, /Never merge/);
+  assert.match(m, /a person takes over/);
+  assert.match(m, /\/f\/x\.done/);
+
+  const args = fixLaunchArgs({ fixGroup: 'hephaisto-agents/fixes', tool: 'claude', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
+  assert.deepEqual(args.slice(0, 5), ['launch', '-t', title, '-g', 'hephaisto-agents/fixes']);
+  assert.ok(args.includes('-auto-mode') && args.includes('-trust-folder') && args.includes('-no-parent'));
+  assert.deepEqual(args.slice(-2), ['-q', '/dev/CaitApiExport']);
+});
+
+test('a live fix session holds its repository; a done, long idle or stopped one is closed (rc26)', () => {
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  const fix = (title: string, status: string, lastActivity = '2026-12-14T11:59:00Z', archived = false): DeckSession =>
+    ({ id: title, title, path: '/dev/x', group: 'hephaisto-agents/fixes', status, archived, last_activity_at: lastActivity }) as DeckSession;
+  const working = fix('fix acme/api#5 round 2 for acme/plan#1', 'running');
+  const done = fix('fix acme/web#6 round 1 for acme/plan#2', 'waiting');
+  const idle = fix('fix acme/web#7 round 1 for acme/plan#3', 'waiting', new Date(now - FIX_IDLE_MS - 1000).toISOString());
+  const stopped = fix('fix acme/web#8 round 1 for acme/plan#4', 'stopped');
+  const all = [working, done, idle, stopped, fix('not a fix', 'waiting', '2020-01-01T00:00:00Z'), fix('fix acme/x#9 round 1 for acme/plan#5', 'stopped', undefined, true)];
+  assert.deepEqual(endedFixes(all, new Set([fixKey(done.title)]), now).map((f) => f.title), [done.title, idle.title, stopped.title]);
+  assert.deepEqual(liveFixes(all).map((f) => f.title), [working.title, done.title, idle.title]);
+
+  assert.match(fixBlocked('acme/api', 'acme/plan#9', [], [working])!, /a fix session works in acme\/api already/);
+  assert.match(fixBlocked('acme/api', 'acme/plan#9', [session('acme/api#12', 'running')], [])!, /acme\/api#12 is running in acme\/api/);
+  assert.equal(fixBlocked('acme/api', 'acme/plan#9', [session('acme/api#12', 'waiting')], []), null, 'an agent whose turn is over does not hold the checkout');
+  assert.equal(fixBlocked('acme/api', 'acme/api#12', [session('acme/api#12', 'running')], []), null, "the issue's own session");
+  assert.equal(decideStarts([item('acme/api', 3)], [], () => '/dev/api', [], ['acme/api'])[0]!.skip?.startsWith('an agent already'), true, "a fix session counts as the repository's agent");
 });
 
 test('one agent per repository, none for an issue that has a session, none without a checkout', () => {
@@ -284,10 +343,6 @@ test('the prompts name the issue as Part of, the reviewer and what not to do', (
   assert.match(p, /Never merge/);
   assert.match(p, /start from the newest one/, 'the analysis\'s implementation plan is where an agent starts (rc6)');
   assert.match(p, /where you deviated from it and why/);
-  const m = reviewMessage(pr(9, 'OPEN', ''), 'acme/api', [{ id: 4, sha: H2, verdict: 'request_changes', round: 3, url: 'https://x', model: null, second: false }], true);
-  assert.match(m, /changes requested/);
-  assert.match(m, /pulls\/9\/comments/);
-  assert.match(m, /a person takes over/);
 });
 
 test('a deployment check starts a read-only session that implements nothing', () => {
