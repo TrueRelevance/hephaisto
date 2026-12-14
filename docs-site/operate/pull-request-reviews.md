@@ -32,11 +32,13 @@ not reviewed again because the choice changed (*review again* is for that).
   default on that machine), the **Codex CLI signed in on that machine** for an OpenAI model
   (`gpt-…`), with the same prompt and the same rules. Nothing is billed per review; the machine's
   Claude subscription or ChatGPT sign-in pays.
-- **The second opinion** is another model that reviews the same head, in the same round, and posts
-  its own review beside the first - headed *second opinion by …*, always as a comment, so it never
-  blocks on its own. It is there to compare models: the page shows both verdicts on each pull
-  request and how often the two agreed. A second opinion that asks for changes keeps the pull
-  request from *ready for you*; the author's agent is handed both reviews together.
+- **The second opinion** is another model that reviews the pull request's **first round** - the
+  same head as the reviewer - and posts its own review beside the first, headed *second opinion
+  by …*, always as a comment, so it never blocks on its own. From round 2 on only the reviewer
+  reviews (rc26): on planning#235's ten pull requests the second opinion found a few of the best
+  defects on its first pass and new small things on every head after it. The page shows both
+  verdicts and how often the two agreed. A second opinion that asks for changes keeps the first
+  round's head from *ready for you*; the author's agent is handed both reviews together.
 
 **Without the machine, reviews wait.** There is no other place a review is written since rc25.
 With no runner reported lately, a review is not asked at all and the pull request shows

@@ -790,12 +790,18 @@ public class PullRequestReviewRunnerTests
         gh.LabelWrites.Should().BeEmpty();
         launcher.Requests.Should().HaveCount(2, "the head has both its reviews");
 
-        // A push: both review it again, as round 2, each with its own earlier review in hand.
+        // A push: round 2 is the reviewer's alone - the second opinion is the first round's only
+        // (planning#235, 2026-12-14: on every later head it found new small things, and each fix
+        // was a new head for both).
         gh.Open[0] = Pr(12, Head2);
         await runner.PassAsync(Ct, listNow: true);
-        launcher.Requests.Skip(2).Select(r => r.PreviousReviews.Single().Verdict).Should().Equal("approve", "request_changes");
+        launcher.Models.Skip(2).Should().Equal("claude-opus-5-5");
         await runner.PassAsync(Ct);
-        gh.Posted.Skip(2).Should().OnlyContain(p => p.Body.Contains("round 2 of 5", StringComparison.Ordinal));
+        gh.Posted.Skip(2).Should().ContainSingle().Which.Body.Should().Contain("round 2 of 5").And.NotContain("second opinion");
+
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready, "round 2's approval is enough: no second opinion is waited for");
+        launcher.Requests.Should().HaveCount(3);
     }
 
     [Fact]
@@ -859,8 +865,8 @@ public class PullRequestReviewRunnerTests
         line.Places.Should().Be(1);
         line.Running.Should().Be(1);
         line.Waiting.Select(w => (w.Reference, w.Second)).Should().Equal(
-            [("acme/api#12", true), ("acme/api#13", false), ("acme/api#13", true)],
-            "#11's second opinion is asked once its own review is done; #12's waited since the first pass");
+            [("acme/api#12", true), ("acme/api#13", false)],
+            "#11's second opinion is asked once its own review is done; #12's waited since the first pass; #13's round 2 gets none");
         line.Position("acme/api#13", second: false).Should().Be(2);
         line.Position("acme/api#11", second: true).Should().BeNull();
         line.Typical.Should().BeNull("no review finished on the developer machine yet");
@@ -1035,6 +1041,20 @@ public class PullRequestReviewRunnerTests
         gh.LabelWrites.Should().NotContain("+ready-for-review #12", "the second opinion still runs");
         gh.Statuses.Skip(2).Should().Contain(x => x.StartsWith("Hephaisto review=success: approved: nothing blocking, round 1", StringComparison.Ordinal))
             .And.Contain(x => x.StartsWith("Hephaisto second opinion=pending: GPT-6.2 Astra reviews it", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_later_round_shows_no_second_opinion_and_takes_the_first_rounds_label_off()
+    {
+        var (runner, gh, launcher) = Build(o => o.StatusLabels = true, settings: new FixedReviewer("claude-fable-5-2", "gpt-6.2-astra"));
+        launcher.Away = true;
+        gh.Open.Add(Pr(12, Head2) with { Labels = ["review: changes requested", "2nd opinion: changes requested"] });
+        gh.Reviews[12] = [Posted(1, Head1, "request_changes", 1)];
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Reviews.ForRunner.Should().ContainSingle().Which.Second.Should().BeFalse("round 2 is the reviewer's alone");
+        gh.LabelWrites.Should().BeEquivalentTo("+review: reviewing #12", "-review: changes requested #12", "-2nd opinion: changes requested #12");
     }
 
     [Fact]

@@ -307,6 +307,15 @@ public sealed class PullRequestReviewRunner(
     }
 
     private bool Busy(string key) => running.ContainsKey(key) || running.ContainsKey(key + SecondSlot);
+
+    /// <summary>
+    /// Whether a round gets a second opinion: the first round of a pull request only, when a second
+    /// model is set. On planning#235's ten pull requests (2026-12-14) the second opinion found a few
+    /// of the best defects on its first pass and then, on every later head, new small things - and
+    /// each of them a new head, so both reviewers ran again.
+    /// </summary>
+    private bool SecondWanted(int round) => choice.SecondModel is not null && round <= 1;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // A first pass soon after startup, then on the interval: Changed of the options is read each time.
@@ -749,11 +758,12 @@ public sealed class PullRequestReviewRunner(
             var rounds = Rounds(ours);
             var atHead = again ? [] : ours.Where(r => r.Sha == pr.HeadSha).ToList();
             var reviewed = atHead.Any(r => !r.Second);
+            var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
 
-            // A second opinion (#343) is asked for each head the reviewer's is - or later for the
-            // same head, in the same round - and never holds the pull request up: one that cannot
-            // be had is left out for that head.
-            var secondDone = choice.SecondModel is null || atHead.Any(r => r.Second)
+            // A second opinion (#343) is asked for a pull request's first round only - or later for
+            // the same head, in the same round - and never holds the pull request up: one that
+            // cannot be had is left out for that head.
+            var secondDone = !SecondWanted(round) || atHead.Any(r => r.Second)
                 || (failed.TryGetValue(key + SecondSlot, out var sf) && sf.Head == pr.HeadSha);
             var spent = !reviewed && rounds >= o.MaxReviewsPerPullRequest;
             var settled = (reviewed && secondDone) || spent;
@@ -786,7 +796,6 @@ public sealed class PullRequestReviewRunner(
                     }
                 }
 
-                var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
                 var note = reviewed ? null : await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
 
                 if (!reviewed && running.TryGetValue(key, out var started) && started.HeadSha == pr.HeadSha && started.Round == round)
@@ -1006,9 +1015,12 @@ public sealed class PullRequestReviewRunner(
         }
 
         var (reviewer, reviewerText) = Reviewer();
+        var round = running.TryGetValue(key, out var r) && r.HeadSha == head ? r.Round
+            : known.Last is { } at && at.Sha == head ? at.Round
+            : known.Rounds + 1;
 
-        // No second model, or the reviewer's rounds are used up: no second opinion comes for this head.
-        if (choice.SecondModel is null || reviewer == ReviewStep.RoundsUsedUp)
+        // No second model, a round after the first, or the reviewer's rounds are used up: no second opinion comes for this head.
+        if (!SecondWanted(round) || reviewer == ReviewStep.RoundsUsedUp)
         {
             return new ReviewStatus(head, reviewer, reviewerText, ReviewStep.None, string.Empty);
         }
@@ -1321,7 +1333,7 @@ public sealed class PullRequestReviewRunner(
 
         // The head is done once its second opinion is running or not wanted; one still to start
         // keeps it open, and the next pass reads it again.
-        var settled = choice.SecondModel is null || running.ContainsKey(key + SecondSlot);
+        var settled = !SecondWanted(job.Round) || running.ContainsKey(key + SecondSlot);
         seen[key] = job.Second
             ? known with { Second = review }
             : known with { Head = settled ? job.HeadSha : string.Empty, Rounds = Math.Max(known.Rounds, job.Round), Last = review };

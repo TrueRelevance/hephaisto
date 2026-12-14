@@ -222,7 +222,7 @@
             Claude Code, OpenAI's through the Codex CLI signed in there - when the runner takes it within
             @GitHubOptions.CurrentValue.PullRequestReview.RunnerPickUpWithin.TotalMinutes.ToString("0") minutes. With no runner there, a Claude
             model reviews in a Job; an OpenAI model's review is Claude's, in a Job, and its second opinion is left out for that head. Both
-            reviews are posted on GitHub; a second opinion as a comment that does not block.
+            reviews are posted on GitHub; a second opinion as a comment that does not block, on a pull request's first round only.
         </p>
         @if (Compared(snap) is { Heads: > 0 } cmp)
         {

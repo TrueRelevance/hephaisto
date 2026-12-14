@@ -155,6 +155,10 @@ everything happening now.
   as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
+- **A second opinion on the first round only** (rc26). From round 2 on only the reviewer reviews a
+  pull request. On planning#235's ten pull requests (audit 2026-12-14: 149 reviews, 344 findings)
+  the second opinion found a few of the best defects on its first pass and then, on every later
+  head, new small things - each fix a new head, so both reviewers ran again.
 - **Every review finding is fixed, and a review is approve or request changes** (rc24). The
   owner, 2026-12-11: "we are building a mostly autonomous development machine, that should develop
   code correctly and without code duplication / unnecessary complexity, correct tests". The third

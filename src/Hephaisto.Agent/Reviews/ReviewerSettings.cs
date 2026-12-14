@@ -7,7 +7,7 @@ namespace Hephaisto.Agent.Reviews;
 
 /// <summary>Who reviews pull requests (#343): the reviewer's model and a second opinion's, as set in the console.</summary>
 /// <param name="Model">null: the coder's own model, in a Job.</param>
-/// <param name="SecondModel">null: no second opinion.</param>
+/// <param name="SecondModel">null: no second opinion. It reviews a pull request's first round only (rc26).</param>
 public sealed record ReviewerChoice(string? Model, string? SecondModel, string? ChangedBy = null, DateTimeOffset? ChangedAt = null)
 {
     public static readonly ReviewerChoice Default = new(null, null);
