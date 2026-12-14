@@ -118,6 +118,7 @@ public sealed partial class GitHubPullRequestReviewOptions
     [
         new() { Id = "claude-opus-5-5", Label = "Opus 5.5" },
         new() { Id = "claude-fable-5-2", Label = "Fable 5.2" },
+        new() { Id = "gpt-6.3-astra", Label = "GPT-6.3 Astra" },
         new() { Id = "gpt-6.2-astra", Label = "GPT-6.2 Astra" },
         new() { Id = "gpt-6.2-sol", Label = "GPT-6.2 Sol" },
     ];

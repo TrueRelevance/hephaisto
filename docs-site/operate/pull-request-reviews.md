@@ -142,7 +142,7 @@ github:
 ```
 
 Who reviews is not a value here but the page's choice (#343). The models it offers are Opus 5.5,
-Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol - a `claude-…` id reviews in Claude Code, any other
+Fable 5.2, GPT-6.3 Astra (rc28), GPT-6.2 Astra and GPT-6.2 Sol - a `claude-…` id reviews in Claude Code, any other
 through Codex. A session reasons at `high`; a runner has ten minutes to take a review and thirty
 to answer it. These have no chart value; `GitHub__PullRequestReview__Models__<n>__Id` / `__Label`,
 `__RunnerReasoningEffort`, `__RunnerPickUpWithin` and `__RunnerDeadline` in the agent's environment

@@ -145,6 +145,9 @@ everything happening now.
   labels among them - each with its colour beside its name. An issue's labels come from the board,
   a pull request's from Hephaisto's reviewer's last read, so they lag its own writes by a pass;
   a pull request the reviewer does not list says so instead.
+- **GPT-6.3 Astra as reviewer or second opinion** (rc28): offered on /agents beside GPT-6.2
+  Astra, which stays so a choice stored before keeps working. It reviews through the Codex CLI on
+  the developer machine, which needs a Codex that knows the model (0.177.4 does).
 
 ### Upgrading
 - **rc25: the in-cluster Jobs are gone; the chart and the runner change together.** Pin the chart
