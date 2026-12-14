@@ -136,7 +136,7 @@ public static partial class PullRequestReviewText
         PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null, ReviewAuthor? by = null)
     {
         var verdict = ReviewVerdicts.Of(result.Verdict);
-        var word = verdict == ReviewVerdicts.Approve ? "nothing left to fix" : "changes requested";
+        var word = verdict == ReviewVerdicts.Approve ? "nothing blocking" : "changes requested";
 
         var sb = new StringBuilder();
         sb.Append(by is { Second: true } ? $"**Hephaisto review, second opinion by {by.Name}** of `" : "**Hephaisto review** of `")
@@ -160,7 +160,7 @@ public static partial class PullRequestReviewText
 
         sb.Append(round >= maxRounds
             ? "<sub>This was the last automatic review of this pull request: a person takes over from here.</sub>"
-            : $"<sub>Reviewed by {Who(by)}, independently of the author. Answer each comment here; a new push is reviewed again.</sub>");
+            : $"<sub>Reviewed by {Who(by)}, independently of the author. Fix each blocking finding or answer it here; a remark marked non-blocking is the author's choice. A new push is reviewed again.</sub>");
 
         if (by is not null)
         {

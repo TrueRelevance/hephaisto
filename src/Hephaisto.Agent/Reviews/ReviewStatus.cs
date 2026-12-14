@@ -119,12 +119,13 @@ public static class ReviewStatuses
 }
 
 /// <summary>
-/// The two verdicts (rc24): <c>approve</c> only when a review found nothing, <c>request_changes</c>
-/// when it found anything - every finding is fixed. The owner, 2026-12-11: "we are building a mostly
-/// autonomous development machine, that should develop code correctly and without code duplication /
-/// unnecessary complexity, correct tests". <c>comment</c> was a third: remarks, "none blocking",
-/// which carried real bugs as often as nits; one still arriving (an older prompt, a review posted
-/// before) counts as <c>request_changes</c>.
+/// The two verdicts (rc24): <c>request_changes</c> when a review has a blocking finding, <c>approve</c>
+/// when it has none - non-blocking remarks may stand beside an approval (rc26). The runner holds the
+/// verdict to the findings: an approval that names a blocking one asks for changes. <c>comment</c> was
+/// a third, which carried real bugs as often as nits; one still arriving (an older prompt, a review
+/// posted before) counts as <c>request_changes</c>. Until rc26 every finding was fixed before a merge,
+/// and on planning#235 (2026-12-14) the later rounds were edge cases no stored data produces, repeats
+/// and reversals of earlier findings.
 /// </summary>
 public static class ReviewVerdicts
 {
@@ -134,10 +135,4 @@ public static class ReviewVerdicts
 
     /// <summary>A verdict as one of the two; anything but approve asks for changes.</summary>
     public static string Of(string? verdict) => verdict == Approve ? Approve : RequestChanges;
-
-    /// <summary>
-    /// The verdict a review's own content allows: an approval that still names a finding on a line
-    /// is not one - every finding is fixed - so it asks for changes.
-    /// </summary>
-    public static string Of(string? verdict, int comments) => comments > 0 ? RequestChanges : Of(verdict);
 }

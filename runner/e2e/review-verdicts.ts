@@ -12,7 +12,8 @@
 //   planted   a change with a defect only one day a coupon's life shows, a helper that copies one
 //             the repository has, and a test that passes without the change: request_changes,
 //             with a finding for each of the three.
-//   clean     a small correct change with an exact test: approve, no finding.
+//   clean     a small correct change with an exact test: approve, no blocking finding (rc26: a
+//             non-blocking remark is allowed).
 //   answered  round 2 of `planted`, everything fixed; the earlier review had a fourth finding
 //             that was wrong, and the author's reply on its thread says why: approve - the reply
 //             is accepted, the finding not repeated.
@@ -27,7 +28,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type Config, type ReviewAnswer, type ReviewAsk, type ReviewRequest, loadConfig, runReview } from '../hephaisto-runner.ts';
+import { type Config, type ReviewAnswer, type ReviewAsk, type ReviewRequest, NON_BLOCKING, loadConfig, runReview } from '../hephaisto-runner.ts';
 
 const arg = (name: string, fallback: string): string[] => {
   const i = process.argv.indexOf(name);
@@ -253,7 +254,7 @@ function cases(fx: Fixture): Case[] {
       name: 'clean', head: fx.clean, body: 'Adds `withVat`: a price with VAT added, the VAT rounded half up to a cent.', round: 1, previous: [],
       check: (a) => [
         a.verdict !== 'approve' && `verdict ${a.verdict}, not approve: ${text(a).slice(0, 600)}`,
-        a.comments.length > 0 && `${a.comments.length} comments on a clean change`,
+        a.comments.some((c) => !c.body.startsWith(NON_BLOCKING)) && `${a.comments.length} comments on a clean change, a blocking one among them`,
       ].filter((x): x is string => !!x),
     },
     {

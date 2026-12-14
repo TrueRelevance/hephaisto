@@ -892,7 +892,9 @@ public sealed class PullRequestReviewRunner(
 
         var model = ReviewerModels.Resolve(second ? choice.SecondModel : choice.Model, o);
         var attemptId = Guid.CreateVersion7();
-        var mineBefore = ours.Where(r => r.Second == second).ToList();
+        // The reviewer checks every earlier finding, the first round's second opinion's too (rc26):
+        // the author was handed both, and the second opinion does not review again.
+        var mineBefore = second ? ours.Where(r => r.Second).ToList() : [.. ours];
         var job = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, now, diff)
         {
             By = new ReviewAuthor(model.Id, model.Name, OnRunner: true, second),
@@ -1265,9 +1267,9 @@ public sealed class PullRequestReviewRunner(
     {
         var o = github.CurrentValue.PullRequestReview;
 
-        // Two verdicts (rc24): an approval that still names a finding, or a "comment" of an older
-        // prompt, asks for changes - every finding is fixed.
-        result = result with { Verdict = ReviewVerdicts.Of(result.Verdict, result.Comments.Count) };
+        // Two verdicts (rc24): a "comment" of an older prompt asks for changes. An approval may carry
+        // non-blocking remarks (rc26); the runner made one that names a blocking finding ask for changes.
+        result = result with { Verdict = ReviewVerdicts.Of(result.Verdict) };
 
         // A review of a head that is no longer the pull request's (rc24): the author pushed while it
         // ran. It is not posted and costs no round - 20 of 150 reviews on 2026-12-11 were such - and
@@ -1379,7 +1381,8 @@ public sealed class PullRequestReviewRunner(
             Cap(string.IsNullOrWhiteSpace(pr.HeadRef) ? "head" : pr.HeadRef, 255),
             pr.HeadSha,
             pr.Draft),
-        PreviousReviews = [.. ours.TakeLast(5).Select(r => new PullRequestReviewPrevious(r.Sha, ReviewVerdicts.Of(r.Verdict), Cap(r.Summary, 4000), Findings(r, threads)))],
+        PreviousReviews = [.. ours.TakeLast(5).Select(r => new PullRequestReviewPrevious(r.Sha, ReviewVerdicts.Of(r.Verdict),
+            Cap(r.Second ? $"(The second opinion{(r.Model is { } m ? $", {m}" : null)}.) {r.Summary}" : r.Summary, 4000), Findings(r, threads)))],
     };
 
     /// <summary>The longest reply kept, and how much of a finding's 2000 characters it keeps for its replies.</summary>

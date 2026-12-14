@@ -438,6 +438,31 @@ public class PullRequestReviewRunnerTests
     }
 
     [Fact]
+    public async Task An_approval_with_non_blocking_remarks_is_posted_as_one_with_them_and_is_ready()
+    {
+        // rc26: only a blocking finding asks for changes; the runner marks a remark as non-blocking.
+        var (runner, gh, launcher) = Build();
+        launcher.Answer = r => Result("approve", "Fine; one remark.") with
+        {
+            AttemptId = r.AttemptId,
+            HeadSha = r.PullRequest.HeadSha,
+            Comments = [new PullRequestReviewComment("src/A.cs", 3, "Non-blocking: a clearer name.")],
+        };
+        gh.Open.Add(Pr(12, Head1));
+
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct);
+
+        var posted = gh.Posted.Should().ContainSingle().Subject;
+        posted.Body.Should().EndWith(PullRequestReviewText.Marker(Head1, "approve", 1)).And.Contain("nothing blocking");
+        posted.Comments.Should().ContainSingle().Which.Body.Should().StartWith("Non-blocking:");
+
+        await runner.PassAsync(Ct, listNow: true);
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready);
+        gh.LabelWrites.Should().Contain("+ready-for-review #12");
+    }
+
+    [Fact]
     public async Task A_new_push_takes_the_label_off_and_a_remark_does_not_put_it_on()
     {
         var (runner, gh, _) = Build();
@@ -796,6 +821,9 @@ public class PullRequestReviewRunnerTests
         gh.Open[0] = Pr(12, Head2);
         await runner.PassAsync(Ct, listNow: true);
         launcher.Models.Skip(2).Should().Equal("claude-opus-5-5");
+        var previous = launcher.Requests[2].PreviousReviews;
+        previous.Select(r => r.Verdict).Should().BeEquivalentTo(["approve", "request_changes"], "the reviewer checks the second opinion's findings too: the author was handed both");
+        previous.Single(r => r.Verdict == "request_changes").Summary.Should().StartWith("(The second opinion, claude-fable-5-2.)");
         await runner.PassAsync(Ct);
         gh.Posted.Skip(2).Should().ContainSingle().Which.Body.Should().Contain("round 2 of 5").And.NotContain("second opinion");
 

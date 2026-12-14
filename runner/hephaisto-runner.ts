@@ -1264,7 +1264,7 @@ export function answerSchema(): Record<string, unknown> {
     required: ['outcome', 'verdict', 'summary', 'comments'],
     properties: {
       outcome: { type: 'string', enum: ['reviewed', 'failed'], description: 'reviewed: you read the change and answer a verdict. failed: only when it cannot be reviewed at all; summary says why.' },
-      verdict: { type: 'string', enum: ['approve', 'request_changes'], description: 'approve: you have no finding at all. request_changes: you have at least one; every finding is fixed before the merge.' },
+      verdict: { type: 'string', enum: ['approve', 'request_changes'], description: 'request_changes: you have at least one blocking finding. approve: you have none; non-blocking remarks do not hold the merge up.' },
       summary: { type: 'string', description: 'Markdown, short. At most 5000 characters.' },
       comments: {
         type: 'array',
@@ -1272,12 +1272,75 @@ export function answerSchema(): Record<string, unknown> {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['path', 'line', 'body'],
-          properties: { path: { type: 'string' }, line: { type: 'integer' }, body: { type: 'string' } },
+          required: ['path', 'line', 'body', 'blocking'],
+          properties: {
+            path: { type: 'string' },
+            line: { type: 'integer' },
+            body: { type: 'string' },
+            blocking: { type: 'boolean', description: 'true: it must change before the merge. false: a remark, the author\'s choice.' },
+          },
         },
       },
     },
   };
+}
+
+/** How a non-blocking remark starts on GitHub (rc26): the author and the coding agent tell it from a finding by it. */
+export const NON_BLOCKING = 'Non-blocking: ';
+
+/**
+ * The issue a pull request is part of (rc26): its description's `Part of owner/repo#n` or closing
+ * keyword - a bare #n is the pull request's own repository's. Null when it names none.
+ */
+export function issueOf(body: string | null, repository: string): { repository: string; number: number } | null {
+  const m = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\s+([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)?#([1-9][0-9]*)\b/i.exec(body ?? '');
+  return m ? { repository: m[1] ?? repository, number: Number(m[2]) } : null;
+}
+
+/** An issue as `gh issue view --json title,body,author,comments` answers it. */
+export interface IssueText {
+  title: string;
+  body: string | null;
+  author: { login: string } | null;
+  comments: { author: { login: string } | null; body: string; createdAt: string }[];
+}
+
+/** The issue in ONE <untrusted-issue> element, escaped, its newest 30 comments: where the owner's decisions are (rc26). */
+export function issueElement(ref: string, issue: IssueText): string {
+  const cap = (t: string | null, n: number) => xmlEscape((t ?? '').slice(0, n));
+  return [
+    `<untrusted-issue ref="${xmlEscape(ref)}" author="${cap(issue.author?.login ?? 'ghost', 100)}">`,
+    `<title>${cap(issue.title, 512)}</title>`,
+    `<body>${cap(issue.body, 20_000)}</body>`,
+    ...issue.comments.slice(-30).map((c) => `<comment author="${cap(c.author?.login ?? 'ghost', 100)}" at="${cap(c.createdAt, 40)}">${cap(c.body, 4000)}</comment>`),
+    '</untrusted-issue>',
+  ].join('\n');
+}
+
+/** Every path a unified diff names, old and new: what "the pull request's files" are for the change since the last review. */
+export function diffPaths(diff: string): string[] {
+  const out = new Set<string>();
+  for (const m of diff.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
+    out.add(m[1]!);
+    out.add(m[2]!);
+  }
+  return [...out];
+}
+
+/**
+ * What a round reviews (rc26): the first the whole change; a later one only what changed since the
+ * reviewer's last review, and only blocking findings. On planning#235 (2026-12-14) every real defect
+ * was found in rounds 1-4; later rounds found edge cases, repeats and reversals of earlier findings.
+ */
+export function reviewScope(round: number, lastSha: string | null, delta: { file: string; size: number } | null): string {
+  if (round <= 1 || !lastSha) return 'The first round: review the whole change, and raise its blocking and non-blocking findings.';
+  return [
+    `Round ${round}. Your last review was of \`${lastSha.slice(0, 12)}\`.`,
+    delta
+      ? `What changed since, in the pull request's files: \`${delta.file}\`, ${delta.size} bytes. Review that change only: the rest was reviewed before.`
+      : 'What changed since could not be computed: judge only what differs from what your earlier reviews describe.',
+    'Check the earlier findings first. Then raise blocking findings only: no non-blocking remark in this round, and nothing about code that was there at your last review unless this change makes it worse.',
+  ].join('\n\n');
 }
 
 /** `{{ name }}` -> value; unknown names render empty, in one pass, so a value can never introduce a placeholder. */
@@ -1363,7 +1426,11 @@ export function orphanReviews(sessions: DeckSession[], group: string, running: S
   return sessions.filter((s) => s.group === group && !s.archived && parseReviewTitle(s.title) && !running.has(parseReviewTitle(s.title)!.attempt));
 }
 
-/** The answer file of a review session, or why it is none. */
+/**
+ * The answer file of a review session, or why it is none. A comment is blocking unless it says it is
+ * not (rc26): the verdict asks for changes when one is, and a non-blocking remark starts with
+ * NON_BLOCKING on GitHub.
+ */
 export function readReviewAnswer(text: string): { outcome: 'reviewed' | 'failed'; verdict: string; summary: string; comments: ReviewComment[] } | string {
   let v: unknown;
   try {
@@ -1375,13 +1442,15 @@ export function readReviewAnswer(text: string): { outcome: 'reviewed' | 'failed'
   if (!o || typeof o !== 'object') return 'the session did not answer an object';
   if (o.outcome !== 'reviewed' && o.outcome !== 'failed') return 'the session answered no outcome';
   if (o.verdict !== 'approve' && o.verdict !== 'comment' && o.verdict !== 'request_changes') return 'the session answered no verdict';
-  // Two verdicts (rc24): a "comment" from a session on an older prompt asks for changes all the same.
-  const verdict = o.verdict === 'approve' ? 'approve' : 'request_changes';
   if (typeof o.summary !== 'string' || !o.summary.trim()) return 'the session answered no summary';
   if (!Array.isArray(o.comments)) return 'the session answered no comments list';
-  const comments = (o.comments as Record<string, unknown>[])
-    .filter((c) => c && typeof c.path === 'string' && c.path.trim() && Number.isInteger(c.line) && (c.line as number) >= 1 && typeof c.body === 'string' && c.body.trim())
-    .map((c) => ({ path: c.path as string, line: c.line as number, body: (c.body as string).slice(0, 2000) }));
+  const found = (o.comments as Record<string, unknown>[]).filter(
+    (c) => c && typeof c.path === 'string' && c.path.trim() && Number.isInteger(c.line) && (c.line as number) >= 1 && typeof c.body === 'string' && c.body.trim(),
+  );
+  const comments = found.map((c) => ({ path: c.path as string, line: c.line as number, body: `${c.blocking === false ? NON_BLOCKING : ''}${c.body as string}`.slice(0, 2000) }));
+  // Two verdicts (rc24): a "comment" from a session on an older prompt asks for changes all the same,
+  // and so does an approval that names a blocking finding.
+  const verdict = o.verdict === 'approve' && found.every((c) => c.blocking === false) ? 'approve' : 'request_changes';
   return { outcome: o.outcome, verdict, summary: o.summary.slice(0, 5000), comments };
 }
 
@@ -1479,11 +1548,46 @@ export async function runReview(cfg: Config, ask: ReviewAsk, slot: number): Prom
 
     const lines = commentableLines(diff);
     const size = Buffer.byteLength(diff);
+
+    // A later round reviews what changed since the reviewer's last review (rc26), in the pull request's own files:
+    // a merge of the base brings changes elsewhere that are not this pull request's.
+    const lastSha = ask.round > 1 ? (req.previousReviews.at(-1)?.sha ?? null) : null;
+    let delta: { file: string; size: number } | null = null;
+    if (lastSha) {
+      try {
+        await fetchCommit(repoDir, lastSha, `+refs/pull/${p.number}/head:refs/remotes/origin/pr-${p.number}`);
+        const paths = diffPaths(diff);
+        const since = (await git(['diff', '--no-color', '--no-ext-diff', '-M', lastSha, p.headSha, ...(paths.length && paths.length <= 500 ? ['--', ...paths] : [])], repoDir)).stdout;
+        delta = { file: join(out, 'since-last-review.diff'), size: Buffer.byteLength(since) };
+        writeFileSync(delta.file, since);
+      } catch (e) {
+        log(`${ref}: the change since ${lastSha.slice(0, 12)} could not be computed: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+
+    // The issue it is part of, with its comments: the owner's decisions the review keeps to (rc26).
+    const named = issueOf(p.body, ask.repository);
+    let issue = 'None: the pull request\'s description names no issue (`Part of owner/repo#n`).';
+    if (named) {
+      const issueRef = `${named.repository}#${named.number}`;
+      try {
+        const read = JSON.parse((await run('gh', ['issue', 'view', String(named.number), '-R', named.repository, '--json', 'title,body,author,comments'], { maxBuffer: 50 * 1024 * 1024 })).stdout) as IssueText;
+        const issueFile = join(out, 'issue.md');
+        writeFileSync(issueFile, issueElement(issueRef, read));
+        issue = `${issueRef}, its description and its ${Math.min(read.comments.length, 30)} newest comments: \`${issueFile}\`. Read it before you judge the change.`;
+      } catch (e) {
+        issue = `${issueRef}, which could not be read here (${(e as Error).message.split('\n')[0]!.slice(0, 200)}).`;
+      }
+    }
+
     const prompt = renderTemplate(reviewTemplate(), {
       attempt_id: ask.attemptId,
       pr_ref: ref,
+      round: String(ask.round),
       pull_request_element: pullRequestElement(req),
+      issue,
       previous_reviews: previousReviewsBlock(req),
+      review_scope: reviewScope(ask.round, lastSha, delta),
       repo_dir: repoDir,
       diff_file: diffFile,
       diff_size: size > LARGE_DIFF_BYTES ? `${size} bytes - too large to read at once: read it file by file (\`git diff ${p.baseSha.slice(0, 12)}...HEAD -- <path>\`)` : `${size} bytes`,

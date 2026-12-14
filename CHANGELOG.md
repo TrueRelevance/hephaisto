@@ -155,6 +155,18 @@ everything happening now.
   as before. `ownerGroup` defaults to `hephaisto-owner`.
 
 ### Changed
+- **Blocking and non-blocking findings; later rounds review the change since the last one**
+  (rc26). rc24's "every finding is fixed, there is no optional remark", with new findings counting
+  anywhere in every round, made planning#235's rounds never converge: the late ones were edge
+  cases no stored data produces, repeats, reversals of earlier findings and two regressions the
+  loop's own fixes caused, and the code grew two to three times. Now each finding says whether it
+  blocks; only a blocking one asks for changes, and an approval with non-blocking remarks is
+  ready, as an approval was. No round raises behaviour already on the default branch, input the
+  stored data cannot produce, or what contradicts the owner's decisions on the issue - the review
+  reads the issue with its comments, and names such a point *For the owner*. From round 2 on the
+  review checks the earlier findings - the first round's second opinion's too - reads only the
+  change since its last review, and raises only blocking findings. The correctness, simplicity and
+  rules order is kept.
 - **A second opinion on the first round only** (rc26). From round 2 on only the reviewer reviews a
   pull request. On planning#235's ten pull requests (audit 2026-12-14: 149 reviews, 344 findings)
   the second opinion found a few of the best defects on its first pass and then, on every later

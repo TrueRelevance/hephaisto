@@ -70,9 +70,17 @@ the review's own, which an older Hephaisto or runner skips.
    directory of its own, and starts a read-only session in the review group with the prompt
    `runner/prompts/pr-review.md` (or dev-context's `prompts/pr-review.md`). Nothing it does is
    written anywhere; the runner posts nothing itself.
-3. The model answers a verdict - *approve*, *comment* or *request changes* - a summary, and comments
-   on lines of the diff. The runner keeps a comment only on a line GitHub accepts one on (an added
-   or context line of a hunk); every other one moves into the summary with its path and line.
+3. The model answers a verdict - *approve* or *request changes* - a summary, and comments on lines
+   of the diff, each **blocking** or **non-blocking** (rc26). Only a blocking finding asks for
+   changes; a non-blocking remark starts with *Non-blocking:* and may stand beside an approval. Never
+   a finding: behaviour already on the default branch that the pull request does not make worse,
+   input the stored data cannot produce, and what contradicts the owner's decisions on the issue
+   the pull request is part of - the runner hands the review that issue with its comments, and
+   such a point goes under *For the owner* in the summary. From round 2 on the review checks the
+   earlier findings, reads only what changed since its last review in the pull request's own
+   files, and raises only blocking findings. The runner keeps a comment only on a line GitHub
+   accepts one on (an added or context line of a hunk); every other one moves into the summary
+   with its path and line.
 4. Hephaisto posts ONE review on the head that was reviewed. If GitHub refuses a comment's line
    anyway, the review is posted again with every comment in its text.
 

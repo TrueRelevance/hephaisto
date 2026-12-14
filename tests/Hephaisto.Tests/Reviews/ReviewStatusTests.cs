@@ -47,11 +47,10 @@ public sealed class ReviewStatusTests
     }
 
     [Theory]
-    [InlineData("approve", 0, "approve")]
-    [InlineData("approve", 2, "request_changes")]
-    [InlineData("comment", 0, "request_changes")]
-    [InlineData("request_changes", 0, "request_changes")]
-    [InlineData(null, 0, "request_changes")]
-    public void There_are_two_verdicts_and_an_approval_names_no_finding(string? verdict, int comments, string expected) =>
-        ReviewVerdicts.Of(verdict, comments).Should().Be(expected);
+    [InlineData("approve", "approve")]
+    [InlineData("comment", "request_changes")]
+    [InlineData("request_changes", "request_changes")]
+    [InlineData(null, "request_changes")]
+    public void There_are_two_verdicts(string? verdict, string expected) =>
+        ReviewVerdicts.Of(verdict).Should().Be(expected);
 }
