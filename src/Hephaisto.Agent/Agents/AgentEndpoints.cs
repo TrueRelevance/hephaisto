@@ -109,7 +109,7 @@ public static class AgentEndpoints
 
         // A pull request review on the developer machine (#343): the runner takes it before it
         // starts its session (#346) - once, so two runners never review the same head - and answers it. The
-        // reviewer posts the answer; a review not taken or not answered in time goes to a Job.
+        // reviewer posts the answer; a review not taken or not answered in time is asked again (rc25: no Job).
         runner.MapPost("/reviews/{attemptId:guid}/start", (Guid attemptId, HttpContext http, RunnerReviews reviews, IOptionsMonitor<GitHubOptions> github) =>
             {
                 var (outcome, message) = reviews.Take(attemptId, RunnerName(http), github.CurrentValue.PullRequestReview.RunnerDeadline);

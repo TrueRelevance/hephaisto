@@ -109,7 +109,7 @@ public sealed class RunnerReviews(IClock clock)
         {
             if (!entries.TryGetValue(attemptId, out var e) || e.Answer is not null || clock.UtcNow > e.Ask.AnswerBy)
             {
-                return (RunnerReviewOutcome.NotWaiting, "no review with that attempt waits for a runner: it ended, went to a Job, or Hephaisto restarted");
+                return (RunnerReviewOutcome.NotWaiting, "no review with that attempt waits for a runner: it ended, timed out, or Hephaisto restarted");
             }
 
             if (e.Ask.PickedUpAt is not null)
@@ -131,7 +131,7 @@ public sealed class RunnerReviews(IClock clock)
         {
             if (!entries.TryGetValue(answer.AttemptId, out var e) || e.Answer is not null || e.Ask.PickedUpAt is null)
             {
-                return (RunnerReviewOutcome.NotWaiting, "no review with that attempt waits for an answer: it was not taken, ended, went to a Job, or Hephaisto restarted");
+                return (RunnerReviewOutcome.NotWaiting, "no review with that attempt waits for an answer: it was not taken, ended, timed out, or Hephaisto restarted");
             }
 
             if (Problem(answer) is { } problem)

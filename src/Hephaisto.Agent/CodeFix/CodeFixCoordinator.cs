@@ -648,8 +648,8 @@ public sealed class CodeFixCoordinator(
     }
 
     /// <summary>
-    /// A human approves or denies a plan. Approve is the one door from a read-only analysis to a Job
-    /// that writes to a repository, so it re-checks everything at the moment of opening it.
+    /// A human approves or denies a plan. Approve is the one door from a read-only analysis to a
+    /// session that writes to a repository, so it re-checks everything at the moment of opening it.
     /// </summary>
     public Task<CodeFixDecisionResult> DecideAsync(
         Guid incidentId,

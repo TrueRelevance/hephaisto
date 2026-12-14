@@ -1409,7 +1409,7 @@ export function secretsIn(text: string, known: string[] = []): string[] {
 // ---------------------------------------------------------------------------------------------
 // A review on this machine: the edges
 
-/** The reviews that run here now, by attempt id. A restart forgets them (their sessions are archived); Hephaisto gives them to a Job. */
+/** The reviews that run here now, by attempt id. A restart forgets them (their sessions are archived); Hephaisto asks for them again. */
 const reviewing = new Map<string, Promise<void>>();
 
 /** The review slot each running review checks out in, by attempt id. */

@@ -1963,7 +1963,7 @@ details > summary:hover {
 }
 
 /* The decision. Separated by a rule, because it is the one control on the page that turns a
-   read-only analysis into a Job that writes. */
+   read-only analysis into a session that writes. */
 .hp-cf-decide {
     display: flex;
     flex-direction: column;
