@@ -201,12 +201,17 @@ public static class BoardFlow
             return new BoardMove(item, from, BoardStage.InProgress, $"it is assigned to {botLogin}, who works on it");
         }
 
+        // A closed sub-issue counts from its close, not from its Status: the move to Done that
+        // follows is this class's own. Finished ones that are not on the board have no date the
+        // board knows, so they count only while the parent's own Status has none either.
         if (item.SubIssues > 0 && from is BoardStage.Backlog or BoardStage.Ready)
         {
-            var started = (childrenOf.TryGetValue(item.Url, out var children) ? children : [])
-                .Any(c => stageOf[c.ItemId] is BoardStage.InProgress or BoardStage.InReview or BoardStage.Done || !c.Open);
+            var begun = (childrenOf.TryGetValue(item.Url, out var children) ? children : [])
+                .Any(c => c.Open
+                    ? stageOf[c.ItemId] is BoardStage.InProgress or BoardStage.InReview or BoardStage.Done && newer(c.FieldChangedAt(PlannerQueue.StatusField))
+                    : newer(c.ClosedAt));
 
-            if (started || item.SubIssuesDone > 0)
+            if (begun || (item.SubIssuesDone > 0 && newer(null)))
             {
                 return new BoardMove(item, from, BoardStage.InProgress, "work on its sub-issues has begun");
             }

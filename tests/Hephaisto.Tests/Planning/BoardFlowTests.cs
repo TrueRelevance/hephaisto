@@ -134,6 +134,51 @@ public sealed class BoardFlowTests
     }
 
     [Fact]
+    public void A_parent_a_person_put_back_stays_until_a_sub_issue_has_news()
+    {
+        var parent = Item(1, "Backlog", statusAt: Now.AddHours(-2), subIssues: 3, subIssuesDone: 1);
+        var started = Item(2, "In progress", statusAt: Now.AddDays(-1), parent: parent.Url);
+        var finished = Item(3, "Done", open: false, statusAt: Now.AddDays(-4), closedAt: Now.AddDays(-4), parent: parent.Url);
+
+        // The person put the epic back after both of them: nothing new, it stays.
+        Moves(parent, started, finished).Should().BeEmpty();
+
+        // A third one starts after that, or the open one is closed: it moves.
+        Said(Moves(parent, started, finished, Item(4, "In progress", statusAt: Now.AddHours(-1), parent: parent.Url)))
+            .Should().Equal("#1 Backlog->InProgress");
+        Said(Moves(parent, finished, Item(2, "Done", open: false, statusAt: Now.AddDays(-1), closedAt: Now.AddHours(-1), parent: parent.Url)))
+            .Should().Equal("#1 Backlog->InProgress");
+
+        // A sub-issue put back to the backlog is a change of Status, and no work.
+        Moves(parent, finished, Item(2, "Backlog", statusAt: Now.AddHours(-1), parent: parent.Url)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_rules_own_move_of_a_closed_sub_issue_to_done_is_no_news_for_its_parent()
+    {
+        var parent = Item(1, "Backlog", statusAt: Now.AddHours(-2), subIssues: 1, subIssuesDone: 1);
+
+        // Closed before the person put the epic back, moved to Done by the rules after it.
+        Moves(parent, Item(2, "Done", open: false, statusAt: Now.AddHours(-1), closedAt: Now.AddHours(-3), parent: parent.Url))
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_sub_issue_without_a_date_moves_only_a_parent_without_one()
+    {
+        var dated = Item(1, "Backlog", statusAt: Now.AddDays(-9), subIssues: 2);
+        var undated = Item(3, "Backlog", subIssues: 2);
+
+        Said(Moves(
+            dated, Item(2, "In progress", parent: dated.Url),
+            undated, Item(4, "In progress", parent: undated.Url),
+            // Finished sub-issues that are not on the board: only their number is known.
+            Item(5, "Backlog", statusAt: Now.AddDays(-9), subIssues: 2, subIssuesDone: 1),
+            Item(6, "Backlog", subIssues: 2, subIssuesDone: 1)))
+            .Should().Equal("#3 Backlog->InProgress", "#6 Backlog->InProgress");
+    }
+
+    [Fact]
     public void A_column_nobody_named_is_never_touched()
     {
         Moves(
