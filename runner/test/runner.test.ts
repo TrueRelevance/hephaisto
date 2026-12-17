@@ -41,6 +41,9 @@ import {
   holdBack,
   isOneRun,
   decidePacket,
+  noteTarget,
+  noteTitle,
+  pendingNotes,
   isPacketTitle,
   packetDocument,
   packetTitle,
@@ -1021,4 +1024,36 @@ test('a packet has every part, and carries the diff only when it is short', () =
   assert.throws(() => packetDocument(packet.replace('## Evidence', ''), ''), /no ## Evidence/);
   const prompt = promptTemplate('packet.md');
   for (const part of ['## What and why', '## What changed', '## Evidence', '## Risks', '## Decision', '- [ ]']) assert.ok(prompt.includes(part), part);
+});
+
+test('pen notes go to a fresh session of the fix kind, once, unless the session that made the document lives', () => {
+  assert.deepEqual(noteTarget('https://github.com/Acme/api/pull/7'), { repository: 'Acme/api', number: 7 });
+  assert.deepEqual(noteTarget('https://github.com/Acme/planning/issues/12'), { repository: 'Acme/planning', number: 12 });
+  for (const no of ['', 'Acme/api#7', 'https://github.com/Acme/api', 'https://example.com/Acme/api/pull/7']) assert.equal(noteTarget(no), null, no);
+
+  const title = noteTitle({ repository: 'Acme/api', number: 7 }, 202621895498703, 'Acme/planning#12');
+  assert.deepEqual(parseFixTitle(title), { repository: 'Acme/api', number: 7, round: 202621895498703, issue: 'acme/planning#12' });
+  assert.equal(parseTitle(title), null, "no rule for an issue's session finds it");
+  assert.equal(isOneRun(title), true);
+
+  const note = (id: number, session = '', target = 'https://github.com/Acme/api/pull/7') => ({ id, title: 't', target, notes: '- ticked', session });
+  const deck = (id: string, status: string, archived = false): DeckSession => ({ id, title: id, path: '/', group: 'me', status, archived });
+  const all = [deck('live', 'waiting'), deck('stopped', 'stopped'), deck('old', 'waiting', true)];
+  const ids = (notes: ReturnType<typeof note>[], handed: number[] = []) => pendingNotes(notes, handed, all).map((n) => n.id);
+  assert.deepEqual(ids([note(1), note(2)], [1]), [2], 'handed on once');
+  assert.deepEqual(ids([note(1, 'live'), note(2, 'stopped'), note(3, 'old'), note(4, 'gone')]), [2, 3, 4], 'its own session was told');
+  assert.deepEqual(ids([note(1, '', '')]), [], 'about nothing on GitHub');
+
+  const state = { handed: { 'pen-notes': [1, 5] }, fixes: { [title]: { session: 'pen-notes', reviews: [5] } } };
+  assert.equal(fixNotAnswered(state, title), 'again');
+  assert.deepEqual(state.handed['pen-notes'], [1], 'a stopped one is handed on again');
+  assert.equal(fixNotAnswered(state, title), 'person');
+});
+
+test('the prompt for pen notes carries them as written and forbids the merge', () => {
+  const m = renderTaskTemplate(promptTemplate('notes.md'), { ref: 'Acme/api#7', notes: '- "Approve" ticked {{dir}}', done_file: '/f/n.done' });
+  assert.match(m, /- "Approve" ticked \{\{dir\}\}/);
+  assert.match(m, /"Approve" is not a merge by you/);
+  assert.match(m, /Never merge, never tag a release, never deploy/);
+  assert.match(m, /Write one line to `\/f\/n\.done`/);
 });

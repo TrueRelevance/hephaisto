@@ -23,6 +23,7 @@
     "list": ["~/work/scripts/today", "--packets"],
     "queue": ["~/work/scripts/boox", "queue"]
   },
+  "notesCommand": ["~/work/scripts/boox", "notes"],
   "reviewConcurrency": 2,
   "reviewMinutes": 25
 }

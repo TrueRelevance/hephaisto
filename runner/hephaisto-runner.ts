@@ -104,6 +104,8 @@ export interface Config {
    * one (JSON, PacketAsk[]), `queue` takes a packet's file and `--target <url>`. Null: none are written.
    */
   packets: { list: string[]; queue: string[] } | null;
+  /** A command that prints the owner's pen notes (JSON, PenNote[]). Null: nobody acts on them. */
+  notesCommand: string[] | null;
   /**
    * The agent-deck group of the fix sessions (rc26): one fresh session per review hand-off, in the
    * pull request's checkout, instead of the issue's long-lived session. None of the agents' rules
@@ -1078,8 +1080,9 @@ export function fixTitle(pr: Pick<PullRequest, 'repository' | 'number'>, round: 
   return `fix ${pr.repository}#${pr.number} round ${round} for ${issue}`;
 }
 
+/** A fix session's title, or that of a session for the owner's pen notes: one of the same kind, whose round is the note's id. */
 export function parseFixTitle(title: string): { repository: string; number: number; round: number; issue: string } | null {
-  const m = /^fix ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) round ([0-9]+) for ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]*)$/.exec(title.trim());
+  const m = /^(?:fix|notes) ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)#([1-9][0-9]*) (?:round |note )([0-9]+) for ([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]*)$/.exec(title.trim());
   return m ? { repository: m[1]!, number: Number(m[2]), round: Number(m[3]), issue: m[4]!.toLowerCase() } : null;
 }
 
@@ -1217,6 +1220,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     waitingCommand: raw.waitingCommand ?? null,
     waitingLimit: raw.waitingLimit ?? 10,
     packets: raw.packets ?? null,
+    notesCommand: raw.notesCommand ?? null,
     fixGroup: raw.fixGroup ?? raw.group ?? 'hephaisto/tasks',
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
@@ -2026,6 +2030,107 @@ async function startPackets(cfg: Config, state: State): Promise<void> {
   packeting = runPacket(cfg, state, next).finally(() => {
     packeting = null;
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pen notes: what the owner wrote on a document comes back as text, and a fresh session does what it
+// asks. It is a fix session by another name: its title parses as one, so it holds its issue's
+// session and its repository, is closed by its .done file, and is tried once more when it stopped.
+
+/** One document's notes, as `notesCommand` prints them. The id stays the same on every call. */
+export interface PenNote {
+  id: number;
+  title: string;
+  /** The pull request or issue they were posted on. */
+  target: string;
+  notes: string;
+  /** The session that made the document, or empty. */
+  session: string;
+}
+
+/** The `state.handed` key of the notes that were handed on. */
+const NOTES = 'pen-notes';
+/** Sessions for notes at once: a whole batch can come back in one go. */
+export const NOTE_SESSIONS = 2;
+
+export function noteTarget(url: string): { repository: string; number: number } | null {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)\/(?:pull|issues)\/([1-9][0-9]*)$/.exec(url);
+  return m ? { repository: m[1]!, number: Number(m[2]) } : null;
+}
+
+export const noteTitle = (t: { repository: string; number: number }, id: number, issue: string): string => `notes ${t.repository}#${t.number} note ${id} for ${issue}`;
+
+/**
+ * The notes to act on: not handed on yet, about a pull request or an issue, and made by no session
+ * that still lives - that one was told already and knows more.
+ */
+export function pendingNotes(notes: PenNote[], handed: number[], all: DeckSession[]): PenNote[] {
+  const live = new Set(all.filter((s) => !s.archived && !isDown(s.status)).map((s) => s.id));
+  return notes.filter((n) => !handed.includes(n.id) && noteTarget(n.target) && !live.has(n.session));
+}
+
+/** Starts a session for each note there is room for. Never held back by the limits: it is the owner's answer that empties them. */
+async function startNotes(cfg: Config, state: State, sessions: DeckSession[], fixes: DeckSession[], pathOf: (repository: string) => string | null, problems: string[]): Promise<void> {
+  if (!cfg.notesCommand?.length) return;
+  const [command, ...args] = cfg.notesCommand.map(expand) as [string, ...string[]];
+  const notes = JSON.parse((await run(command, args, { timeout: 60_000 })).stdout) as PenNote[];
+  if (!state.handed[NOTES]) {
+    // What came back before this runner knew of notes was answered by a person or a session then.
+    log(`${notes.length} earlier pen note(s) are left alone${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) return;
+    state.handed[NOTES] = notes.map((n) => n.id);
+    saveState(state);
+    return;
+  }
+  for (const note of pendingNotes(notes, state.handed[NOTES], await allDeckSessions())) {
+    const target = noteTarget(note.target)!;
+    const ref = `${target.repository}#${target.number}`;
+    if (liveFixes(fixes).filter((f) => f.title.startsWith('notes ')).length >= NOTE_SESSIONS) return;
+    try {
+      const { stdout } = await run('gh', ['api', `repos/${target.repository}/issues/${target.number}`], { maxBuffer: 10 * 1024 * 1024 });
+      const about = JSON.parse(stdout) as { body: string | null; pull_request?: unknown };
+      const of = (about.pull_request ? issueOf(about.body, target.repository) : null) ?? target;
+      const issue = `${of.repository}#${of.number}`;
+      const checkout = pathOf(target.repository);
+      const own = sessions.find((s) => !s.archived && sessionKey(s.title) === issue.toLowerCase() && s.status === 'running');
+      const holds = liveFixes(fixes).find((f) => parseFixTitle(f.title)!.issue === issue.toLowerCase());
+      const blocked = (own ?? holds) ? `${(own ?? holds)!.title} is working` : (fixBlocked(target.repository, issue, sessions, fixes) ?? (checkout ? await uncommitted(checkout) : null));
+      if (blocked) {
+        problems.push(`the pen notes on ${ref} wait: ${blocked}`);
+        continue;
+      }
+      const dir = checkout ?? expand(cfg.checkoutRoot);
+      const title = noteTitle(target, note.id, issue);
+      log(`starting ${title} in ${dir}${cfg.dryRun ? ' (dry run)' : ''}`);
+      if (cfg.dryRun) continue;
+      mkdirSync(FIX_DIR, { recursive: true });
+      const doneFile = join(FIX_DIR, `${fixKey(title)}.done`);
+      rmSync(doneFile, { force: true });
+      const prompt = renderTemplate(promptTemplate('notes.md'), {
+        ref,
+        url: note.target,
+        title: note.title,
+        issue: issue === ref ? 'this one, or none is named' : `https://github.com/${of.repository}/issues/${of.number}`,
+        notes: note.notes,
+        dir,
+        checkout: checkout
+          ? `The repository is checked out in ${checkout}, this directory, and other sessions use it too.`
+          : `The repository is not on this machine. If you have to change it: gh repo clone ${target.repository} ${join(dir, target.repository.split('/')[1]!)}`,
+        reply: cfg.packets
+          ? ` The owner reads on paper, so also write\n  the answer to a short Markdown file of its own in \`${FIX_DIR}\` and run \`${cfg.packets.queue.join(' ')} <file> --target ${note.target}\`: it goes out with the next batch.`
+          : '',
+        done_file: doneFile,
+      });
+      await withMessageFile(prompt, (file) => run('agent-deck', fixLaunchArgs(cfg, title, dir, file), { timeout: 180_000 }));
+      fixes.push({ id: title, title, path: dir, group: cfg.fixGroup, status: 'starting' });
+      state.handed[NOTES].push(note.id);
+      (state.fixes ??= {})[title] = { session: NOTES, reviews: [note.id], stops: state.fixes?.[title]?.stops };
+      saveState(state);
+    } catch (e) {
+      problems.push(`the pen notes on ${ref} could not be handed on, tried again next pass: ${(e as Error).message.split('\n')[0]}`);
+      log(`the pen notes on ${ref} could not be handed on: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2925,6 +3030,14 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       log(`${s.title}: ${report.note}`);
     }
     if (fixing) report.note = `a fresh session answers the review: ${fixing.title}; messages for the agent wait until it is done`;
+  }
+
+  // --- 3a. the owner's pen notes, after the reviews so that one session at a time gets a repository
+  try {
+    await startNotes(cfg, state, sessions, fixes, pathOf, problems);
+  } catch (e) {
+    problems.push(`the pen notes could not be looked after: ${(e as Error).message.split('\n')[0]}`);
+    log(`the pen notes could not be looked after: ${(e as Error).message.split('\n')[0]}`);
   }
 
   // --- 3b. the owner's sessions (rc3): an empty Claude Code session for each ask - no prompt, no
