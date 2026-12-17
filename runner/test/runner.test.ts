@@ -38,6 +38,9 @@ import {
   decideOpens,
   draftLine,
   finishedSessions,
+  holdBack,
+  liveTasks,
+  ownerStop,
   isDown,
   ownedReports,
   renames,
@@ -961,4 +964,24 @@ test('a fix session that stopped is no answered round: its reviews are handed on
   assert.equal(fixNotAnswered(state, title), 'person', 'the second stop of a round stays with a person');
   assert.deepEqual(state.handed.s1, [1, 2, 3]);
   assert.equal(fixNotAnswered(state, 'fix acme/web#7 round 1 for acme/plan#3'), 'unknown');
+});
+
+// --- the limits: at most maxTasks live sessions of work, nothing new while too much waits for the owner
+
+test('a new issue waits for a free task or for the owner; a check and an analysis never do', () => {
+  const start = (n: number, more: Partial<WorkItem> = {}) => ({ item: { ...item(`acme/r${n}`, n), ...more }, path: '/x', skip: null });
+  const analyse = { attemptId: ATTEMPT, title: 't', request: null, requestedBy: 'f' };
+  const all = [start(1), start(2, { check: true }), start(3), start(4, { analyse }), start(5)];
+  assert.deepEqual(holdBack(all, 2, 4, null).map((d) => d.skip), [null, null, null, null, '4 tasks live already (limit 4)'], 'two free: the first two new ones');
+  assert.deepEqual(holdBack(all, 0, 4, 'stop').map((d) => d.skip), ['stop', null, 'stop', null, 'stop']);
+  assert.deepEqual(holdBack([{ ...start(1), skip: 'no checkout' }, start(2)], 3, 4, null).map((d) => d.skip), ['no checkout', null], 'one that does not start takes no room');
+});
+
+test('what counts as a live task, and when the owner has too much waiting', () => {
+  const at = (group: string, status: string, archived = false): DeckSession => ({ ...session('acme/api#1', status, archived), group });
+  const groups = ['h/tasks', 'h/tasks', 'h/tasks'];
+  assert.equal(liveTasks([at('h/tasks', 'waiting'), at('h/tasks', 'running'), at('h/tasks', 'stopped'), at('h/tasks', 'idle', true), at('h/reviews', 'running')], groups), 2);
+  assert.equal(ownerStop(10, 10), null);
+  assert.match(ownerStop(11, 10)!, /11 things wait/);
+  assert.equal(ownerStop(null, 10), null, 'a count nobody could read stops nothing');
 });

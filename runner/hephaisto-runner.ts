@@ -90,6 +90,16 @@ export interface Config {
   /** Tasks that run here at once: as many task slots as this. */
   taskConcurrency: number;
   /**
+   * Live sessions of work - issues, their fixes, tasks - above which nothing new starts. What
+   * runs already goes on: a fix session, a deployment check, an investigation or an analysis is
+   * never held back, or a full house could not empty itself.
+   */
+  maxTasks: number;
+  /** A command that prints how many things wait for the owner (`scripts/today --waiting`). Null: not asked. */
+  waitingCommand: string[] | null;
+  /** Above this many things waiting for the owner, nothing new starts. */
+  waitingLimit: number;
+  /**
    * The agent-deck group of the fix sessions (rc26): one fresh session per review hand-off, in the
    * pull request's checkout, instead of the issue's long-lived session. None of the agents' rules
    * reaches it by name; the runner holds the issue's session while one lives.
@@ -755,6 +765,31 @@ export function decideStarts(work: WorkItem[], sessions: DeckSession[], pathOf: 
   return out;
 }
 
+/** The sessions that count against `maxTasks`: live ones in the groups of work, each once. */
+export function liveTasks(sessions: DeckSession[], groups: string[]): number {
+  return sessions.filter((s) => groups.includes(s.group) && !s.archived && !isDown(s.status)).length;
+}
+
+/** Why nothing new starts because of what waits for the owner, or null. An unknown count holds nothing back. */
+export function ownerStop(waiting: number | null, limit: number): string | null {
+  return waiting !== null && waiting > limit ? `${waiting} things wait for the owner (limit ${limit}), so nothing new starts` : null;
+}
+
+/**
+ * The start decisions after the limits: a new issue waits while too much waits for the owner or
+ * `maxTasks` sessions live. A deployment check finishes work that was begun, and an analysis is
+ * an answer a person waits for: neither is held back.
+ */
+export function holdBack(decisions: StartDecision[], live: number, maxTasks: number, stop: string | null): StartDecision[] {
+  return decisions.map((d) => {
+    if (d.skip || d.item.analyse || d.item.check) return d;
+    if (stop) return { ...d, skip: stop };
+    if (live >= maxTasks) return { ...d, skip: `${live} tasks live already (limit ${maxTasks})` };
+    live++;
+    return d;
+  });
+}
+
 /**
  * Sessions of an issue that live in another agent-deck group (#332): the owner's "open in Claude
  * Code" session, or one a person made by hand. The runner sees only its own group, so it would
@@ -1166,6 +1201,9 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     reviewMinutes: raw.reviewMinutes ?? 25,
     taskGroup: raw.taskGroup ?? `${raw.group ?? 'hephaisto-agents'}/tasks`,
     taskConcurrency: raw.taskConcurrency ?? 2,
+    maxTasks: raw.maxTasks ?? 4,
+    waitingCommand: raw.waitingCommand ?? null,
+    waitingLimit: raw.waitingLimit ?? 10,
     fixGroup: raw.fixGroup ?? `${raw.group ?? 'hephaisto-agents'}/fixes`,
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
@@ -1228,6 +1266,27 @@ async function allDeckSessions(): Promise<DeckSession[]> {
 
 async function deckSessions(group: string): Promise<DeckSession[]> {
   return (await allDeckSessions()).filter((s) => s.group === group || s.group.endsWith(`/${group}`));
+}
+
+const WAITING_EVERY_MS = 10 * 60_000;
+let waitingAsked = 0;
+let waitingCount: number | null = null;
+
+/** How many things wait for the owner, asked every ten minutes. A count that cannot be read leaves the last one. */
+async function waitingForOwner(cfg: Config): Promise<number | null> {
+  if (!cfg.waitingCommand?.length || Date.now() - waitingAsked < WAITING_EVERY_MS) return waitingCount;
+  waitingAsked = Date.now();
+  try {
+    const [command, ...args] = cfg.waitingCommand.map(expand) as [string, ...string[]];
+    const { stdout } = await run(command, args, { timeout: 120_000 });
+    if (!/^\d+$/.test(stdout.trim())) throw new Error(`it printed no number: ${stdout.trim().slice(0, 80)}`);
+    const count = Number(stdout.trim());
+    if (count !== waitingCount) log(`${count} things wait for the owner${count > cfg.waitingLimit ? `: over ${cfg.waitingLimit}, nothing new starts` : ''}`);
+    waitingCount = count;
+  } catch (e) {
+    log(`what waits for the owner could not be counted: ${(e as Error).message.split('\n')[0]}`);
+  }
+  return waitingCount;
 }
 
 /**
@@ -2232,7 +2291,7 @@ async function archiveSession(title: string, group: string): Promise<void> {
 }
 
 /** Takes the tasks there is room for and starts each in the background; sessions a restart left are archived. */
-async function startTasks(cfg: Config, token: string, asks: TaskAsk[]): Promise<void> {
+async function startTasks(cfg: Config, token: string, asks: TaskAsk[], room: number): Promise<void> {
   const running = new Set([...tasking.keys()].map(attemptKey));
   for (const s of await allDeckSessions()) {
     const attempt = s.group === cfg.taskGroup && !s.archived ? parseTaskTitle(s.title) : null;
@@ -2240,7 +2299,7 @@ async function startTasks(cfg: Config, token: string, asks: TaskAsk[]): Promise<
     log(`archiving ${s.title}: no task runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
     if (!cfg.dryRun) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 }).catch((e) => log(`it could not be archived: ${(e as Error).message.split('\n')[0]}`));
   }
-  for (const ask of decideTasks(asks, new Set(tasking.keys()), cfg.taskConcurrency)) {
+  for (const ask of decideTasks(asks, new Set(tasking.keys()), cfg.taskConcurrency).slice(0, Math.max(0, room))) {
     log(`taking ${ask.title}${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;
     let answerBy: Date;
@@ -2380,7 +2439,10 @@ export async function pass(cfg: Config, state: State): Promise<void> {
 
   // --- 1. start what has no session
   const queued: QueuedReport[] = [];
-  for (const d of decideStarts(work.issues, sessions, pathOf, cfg.sharedRepositories, fixes.map((f) => parseFixTitle(f.title)!.repository))) {
+  const workGroups = [cfg.group, cfg.fixGroup, cfg.taskGroup];
+  const stop = ownerStop(await waitingForOwner(cfg), cfg.waitingLimit);
+  const starts = decideStarts(work.issues, sessions, pathOf, cfg.sharedRepositories, fixes.map((f) => parseFixTitle(f.title)!.repository));
+  for (const d of holdBack(starts, liveTasks(await allDeckSessions(), workGroups), cfg.maxTasks, stop)) {
     const ref = `${d.item.repository}#${d.item.number}`;
     if (d.skip) {
       problems.push(`${ref}: ${d.skip}`);
@@ -2572,7 +2634,8 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   // --- 2d. tasks (rc25): code-fix plans and implementations and weekly review batches, each an
   // agent-deck session in the tasks group, run in the background like the reviews
   try {
-    await startTasks(cfg, token, work.tasks ?? []);
+    const room = stop ? 0 : cfg.maxTasks - liveTasks(await allDeckSessions(), workGroups);
+    await startTasks(cfg, token, work.tasks ?? [], room);
   } catch (e) {
     problems.push(`the tasks could not be looked after: ${(e as Error).message.split('\n')[0]}`);
   }
