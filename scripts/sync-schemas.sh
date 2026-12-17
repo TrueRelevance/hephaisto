@@ -10,7 +10,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-src=${1:-${DEV_CONTEXT_DIR:-$HOME/dev/dev-context}}
+src=${1:-${DEV_CONTEXT_DIR:-$HOME/work/dev-context}}
 [ -d "$src/schemas" ] || { echo "no schemas/ under $src" >&2; exit 1; }
 
 ctx_sha=$(git -C "$src" rev-parse HEAD 2>/dev/null || echo "uncommitted")
