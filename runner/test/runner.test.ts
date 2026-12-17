@@ -1050,10 +1050,11 @@ test('pen notes go to a fresh session of the fix kind, once, unless the session 
   assert.equal(fixNotAnswered(state, title), 'person');
 });
 
-test('the prompt for pen notes carries them as written and forbids the merge', () => {
-  const m = renderTaskTemplate(promptTemplate('notes.md'), { ref: 'Acme/api#7', notes: '- "Approve" ticked {{dir}}', done_file: '/f/n.done' });
+test('the prompt for pen notes carries them as written, and merges only the version that was read', () => {
+  const m = renderTaskTemplate(promptTemplate('notes.md'), { ref: 'Acme/api#7', notes: '- "Approve" ticked {{dir}}', head: H1, sent: '2026-12-17T14:00:00', done_file: '/f/n.done' });
   assert.match(m, /- "Approve" ticked \{\{dir\}\}/);
-  assert.match(m, /"Approve" is not a merge by you/);
-  assert.match(m, /Never merge, never tag a release, never deploy/);
+  assert.ok(m.includes(`describes commit \`${H1}\` and was sent 2026-12-17T14:00:00`));
+  assert.match(m, /--match-head-commit/);
+  assert.match(m, /Never use `--admin`, never tag a release/);
   assert.match(m, /Write one line to `\/f\/n\.done`/);
 });

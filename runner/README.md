@@ -93,7 +93,7 @@ Every `intervalSeconds` it
    the notes as they were written (`prompts/notes.md`). It follows the rules of a fix session: one per
    repository, closed by its `.done` file, tried once more when it stopped. At most two at once, held back
    by no limit. The session that made the document gets the notes itself while it lives. A ticked
-   "Approve" is never a merge. Notes from before the runner first asked are left alone;
+   "Approve" that names the merge merges the commit the packet was written for, once its checks are green. Notes from before the runner first asked are left alone;
 11. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
    owner's group as `owned`.
 

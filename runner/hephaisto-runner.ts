@@ -1998,7 +1998,7 @@ async function runPacket(cfg: Config, state: State, ask: PacketAsk): Promise<voi
     if (leaked.length) throw new Error(`the packet was not queued: it carries ${leaked.join(' and ')}`);
     writeFileSync(file, text);
     const [command, ...args] = cfg.packets!.queue.map(expand) as [string, ...string[]];
-    await run(command, [...args, file, '--target', ask.url], { timeout: 120_000 });
+    await run(command, [...args, file, '--target', ask.url, '--head', ask.headSha], { timeout: 120_000 });
     (state.packets ??= {})[packetKey(ask)] = ask.headSha;
     saveState(state);
     log(`the packet of ${ref} is queued for the owner's next batch`);
@@ -2044,6 +2044,9 @@ export interface PenNote {
   /** The pull request or issue they were posted on. */
   target: string;
   notes: string;
+  /** The commit the document describes, and when it was sent: what a ticked "Approve" is about. Empty when not known. */
+  head?: string;
+  sent?: string;
   /** The session that made the document, or empty. */
   session: string;
 }
@@ -2112,6 +2115,8 @@ async function startNotes(cfg: Config, state: State, sessions: DeckSession[], fi
         title: note.title,
         issue: issue === ref ? 'this one, or none is named' : `https://github.com/${of.repository}/issues/${of.number}`,
         notes: note.notes,
+        head: note.head || '(not known)',
+        sent: note.sent || '(not known)',
         dir,
         checkout: checkout
           ? `The repository is checked out in ${checkout}, this directory, and other sessions use it too.`
