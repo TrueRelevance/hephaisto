@@ -132,6 +132,7 @@ runner/start.sh                            # in tmux, for good
 | `ownerGroup` | the agent-deck group of the owner's empty sessions (default `me`, which may hold their other sessions too); the runner opens the empty ones, reports those of an issue or incident, and does nothing else with them |
 | `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
 | `sharedRepositories` | repositories whose issues are worked on elsewhere - a planning repository (default `["TrueRelevance/planning"]`): their agents are not held to one per repository (rc7) |
+| `model` | the model of a Claude session Hephaisto names none for: investigations, analyses, issues, fixes, packets (default `claude-opus-5-5`); the owner's empty sessions keep the machine's default |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
 | `codex` | the Codex CLI that reviews with an OpenAI model (default `codex`, from `PATH`) |

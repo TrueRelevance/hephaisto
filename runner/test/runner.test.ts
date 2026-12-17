@@ -107,6 +107,8 @@ import {
   liveFixes,
   parseFixTitle,
   startPrompt,
+  loadConfig,
+  toolArgs,
 } from '../hephaisto-runner.ts';
 
 // The runner's decisions, without gh, agent-deck or Hephaisto: every edge is a table.
@@ -240,10 +242,23 @@ test('a review hand-off is a fresh fix session, titled never as an issue\'s, tol
   assert.match(m, /starts with "done:" when you answered the round/);
   assert.match(m, /starts with "stopped:" and the reason when you did not answer it/);
 
-  const args = fixLaunchArgs({ fixGroup: 'hephaisto/tasks', tool: 'claude', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
+  const args = fixLaunchArgs({ fixGroup: 'hephaisto/tasks', tool: 'claude', model: 'claude-opus-5-5', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
   assert.deepEqual(args.slice(0, 5), ['launch', '-t', title, '-g', 'hephaisto/tasks']);
   assert.ok(args.includes('-auto-mode') && args.includes('-trust-folder') && args.includes('-no-parent'));
   assert.deepEqual(args.slice(-2), ['-q', '/dev/CaitApiExport']);
+});
+
+test('a session Hephaisto names no model for runs on the configured one, not on the default of the machine', () => {
+  assert.deepEqual(toolArgs({ tool: 'claude', model: 'claude-opus-5-5', autoMode: true }), ['-c', 'claude', '-model', 'claude-opus-5-5', '-auto-mode']);
+  assert.deepEqual(toolArgs({ tool: 'codex', model: 'claude-opus-5-5', autoMode: true }), ['-c', 'codex']);
+  const before = process.env.HEPHAISTO_URL;
+  process.env.HEPHAISTO_URL = 'https://hephaisto.example.com';
+  try {
+    assert.equal(loadConfig('/nowhere/config.json').model, 'claude-opus-5-5');
+  } finally {
+    if (before === undefined) delete process.env.HEPHAISTO_URL;
+    else process.env.HEPHAISTO_URL = before;
+  }
 });
 
 test('a live fix session holds its repository; a done, long idle or stopped one is closed (rc26)', () => {

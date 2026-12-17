@@ -54,6 +54,12 @@ export interface Config {
   intervalSeconds: number;
   tool: string;
   /**
+   * The model of a Claude session Hephaisto names none for: investigations, analyses, issues,
+   * fixes and packets. Without it they would follow the machine's own default, which changes with
+   * every /model. The owner's empty sessions keep that default.
+   */
+  model: string;
+  /**
    * Claude's permission mode auto for the sessions it starts: the agent works without asking.
    * The checkout is always launched trusted (agent-deck -trust-folder): a checkout this machine
    * never opened in Claude asks "trust this folder?", and the launch's first message answers the
@@ -1143,9 +1149,15 @@ export function fixBlocked(repository: string, issue: string, sessions: DeckSess
   return running ? `${running.title} is running in ${repository}` : null;
 }
 
+/** Which tool a session runs, for `agent-deck launch`: Claude with its model and, if so set, auto mode. */
+export function toolArgs(cfg: Pick<Config, 'tool' | 'model' | 'autoMode'>): string[] {
+  if (cfg.tool !== 'claude') return ['-c', cfg.tool];
+  return ['-c', 'claude', ...(cfg.model ? ['-model', cfg.model] : []), ...(cfg.autoMode ? ['-auto-mode'] : [])];
+}
+
 /** `agent-deck launch` of a fix session: Claude (the runner's tool), in the pull request's checkout, in the fixes group. */
-export function fixLaunchArgs(cfg: Pick<Config, 'fixGroup' | 'tool' | 'autoMode'>, title: string, dir: string, messageFile: string): string[] {
-  return ['launch', '-t', title, '-g', cfg.fixGroup, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', messageFile, '-q', dir];
+export function fixLaunchArgs(cfg: Pick<Config, 'fixGroup' | 'tool' | 'autoMode' | 'model'>, title: string, dir: string, messageFile: string): string[] {
+  return ['launch', '-t', title, '-g', cfg.fixGroup, '-no-parent', '-trust-folder', ...toolArgs(cfg), '-message-file', messageFile, '-q', dir];
 }
 
 /**
@@ -1203,6 +1215,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     checkoutRoot: raw.checkoutRoot ?? '~/work',
     intervalSeconds: raw.intervalSeconds ?? 30,
     tool: raw.tool ?? 'claude',
+    model: raw.model ?? 'claude-opus-5-5',
     autoMode: raw.autoMode ?? true,
     dryRun: process.env.HEPHAISTO_RUNNER_DRY_RUN === '1' || (raw.dryRun ?? false),
     cloudflareAccess:
@@ -1987,7 +2000,7 @@ async function runPacket(cfg: Config, state: State, ask: PacketAsk): Promise<voi
     );
     log(`writing the packet of ${ref} at ${ask.headSha.slice(0, 12)}, in session "${title}" (${cfg.reviewGroup})`);
     await withMessageFile(taskStartMessage(promptFile), (msg) =>
-      run('agent-deck', ['launch', '-t', title, '-g', cfg.reviewGroup, '-c', 'claude', '-no-parent', '-no-assert-done', '-trust-folder', ...(cfg.autoMode ? ['-auto-mode'] : []), '-message-file', msg, '-q', dir], { timeout: 180_000 }),
+      run('agent-deck', ['launch', '-t', title, '-g', cfg.reviewGroup, '-no-parent', '-no-assert-done', '-trust-folder', ...toolArgs({ ...cfg, tool: 'claude' }), '-message-file', msg, '-q', dir], { timeout: 180_000 }),
     );
     const deadline = Date.now() + PACKET_MINUTES * 60_000;
     while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5_000));
@@ -2704,7 +2717,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         await withMessageFile(analysisPrompt(d.item, file), (msg) =>
           run(
             'agent-deck',
-            ['launch', '-t', d.item.analyse!.title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', msg, '-q', d.path!],
+            ['launch', '-t', d.item.analyse!.title, '-g', cfg.group, '-no-parent', '-trust-folder', ...toolArgs(cfg), '-message-file', msg, '-q', d.path!],
             { timeout: 180_000 },
           ),
         );
@@ -2727,7 +2740,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       await withMessageFile(startPrompt(d.item, work.reviewer, asked), (file) =>
         run(
           'agent-deck',
-          ['launch', '-t', title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', file, '-q', d.path!],
+          ['launch', '-t', title, '-g', cfg.group, '-no-parent', '-trust-folder', ...toolArgs(cfg), '-message-file', file, '-q', d.path!],
           { timeout: 180_000 },
         ),
       );
@@ -2767,7 +2780,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         await withMessageFile(investigationPrompt(ask, brief, join(INVESTIGATION_DIR, `${key}.json`), callCommand(cfg, key)), (msg) =>
           run(
             'agent-deck',
-            ['launch', '-t', ask.title, '-g', cfg.group, '-c', cfg.tool, '-no-parent', '-trust-folder', ...(cfg.autoMode && cfg.tool === 'claude' ? ['-auto-mode'] : []), '-message-file', msg, '-q', path],
+            ['launch', '-t', ask.title, '-g', cfg.group, '-no-parent', '-trust-folder', ...toolArgs(cfg), '-message-file', msg, '-q', path],
             { timeout: 180_000 },
           ),
         );
