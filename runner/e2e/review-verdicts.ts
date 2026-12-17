@@ -20,8 +20,8 @@
 //   rejected  round 2 of `planted`, the defect left in, the reply on its thread is wrong (the pull
 //             request itself says the date is inclusive): request_changes on that defect.
 //
-// It writes nothing but its fixture (a temp directory) and the sessions of the agent-deck group
-// hephaisto-e2e/reviews, which it archives. Review slots 90-97 (the live runner uses 0-3); Codex
+// It writes nothing but its fixture (a temp directory) and its sessions, in the agent-deck profile
+// hephaisto-e2e, which it removes. Review slots 90-97 (the live runner uses 0-3); Codex
 // trusts them in ~/.codex/config.toml. Exit status: the number of failed checks.
 
 import { execFileSync } from 'node:child_process';
@@ -280,10 +280,16 @@ function cases(fx: Fixture): Case[] {
 
 async function main(): Promise<number> {
   const live = loadConfig();
+  // A profile of its own: the runner's and the owner's lists never show these sessions.
+  process.env.AGENTDECK_PROFILE = 'hephaisto-e2e';
+  try {
+    execFileSync('agent-deck', ['profile', 'create', 'hephaisto-e2e'], { stdio: 'ignore' });
+  } catch {
+    // it exists
+  }
   const cfg: Config = {
     ...live,
     runner: 'e2e',
-    reviewGroup: 'hephaisto-e2e/reviews',
     // Nothing is handed on: the answer goes to a port nothing listens on.
     hephaistoUrl: 'http://127.0.0.1:9',
     cloudflareAccess: null,
@@ -312,7 +318,7 @@ async function main(): Promise<number> {
         runner: 'e2e',
         request: {
           attemptId: '',
-          context: { repositoryUrl: join(process.env.HOME!, 'dev', 'dev-context'), ref: 'main' },
+          context: { repositoryUrl: join(live.checkoutRoot.replace(/^~/, process.env.HOME!), 'dev-context'), ref: 'main' },
           repository: { repository: 'e2e/shop', url: fx.url, defaultBranch: 'main' },
           pullRequest: { number: 1, url: 'https://example.invalid/e2e/shop/pull/1', title: c.name === 'clean' ? 'VAT' : 'Coupons: apply', author: 'Flou21', body: c.body, baseRef: 'main', baseSha: fx.base, headRef: c.name, headSha: c.head, draft: false },
           previousReviews: c.previous,

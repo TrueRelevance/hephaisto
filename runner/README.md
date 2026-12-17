@@ -10,7 +10,7 @@ Every `intervalSeconds` it
    and, with `github.agents.autoStart`, Ready issues labelled `agent-ready`; and, with
    `github.deployments`, an issue whose merge is in production and is to be checked (`check: true`,
    open or closed): a session started for one is told to check it read only, not to implement;
-2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto-agents` for each issue
+2. starts an `agent-deck` session titled `owner/repo#n` in group `hephaisto/tasks` for each issue
    that has none, in the repository's checkout - one agent per repository at a time. With a
    Hephaisto of v0.17.0-rc3 or later (`humanTitles: true` in the work) the title is the identifier,
    a space and the issue's first words (`TrueRelevance/CaitCsvExporter#58 OOM in scratch rebuild`,
@@ -25,7 +25,7 @@ Every `intervalSeconds` it
    when Hephaisto lists the head as having every review it gets (`reviewed` in the work; an older
    Hephaisto lists none and each is handed on as it comes). Since rc26 they go to a **fix
    session**, not to the issue's session: a fresh agent-deck session in group `fixGroup`
-   (`hephaisto-agents/fixes`), titled `fix owner/repo#pr round r for owner/repo#issue`, in the
+   (`hephaisto/tasks`), titled `fix owner/repo#pr round r for owner/repo#issue`, in the
    pull request's checkout, whose one message carries the pull request, the checkout and branch,
    the issue, the reviews and the rules (push once; decline with reasons; a finding against the
    owner's decisions goes back to the owner; nothing for input the data cannot produce or for
@@ -45,7 +45,7 @@ Every `intervalSeconds` it
    waits for;
 6. opens the empty sessions the owner asked for with **open in Claude Code** on an issue's or an
    incident's page (v0.17.0-rc3, `open` in the work): in group `ownerGroup`
-   (`hephaisto-owner`), titled `owner/repo#n <words>` or `incident <id8> <words>`, in the issue's
+   (`me`), titled `owner/repo#n <words>` or `incident <id8> <words>`, in the issue's
    checkout or `checkoutRoot`, with no prompt and no message. A live one for the identifier is
    left as it is; an archived or stopped one is brought back rather than doubled. The owner's group
    is not the agents': it counts toward no one-per-repository limit, gets no message or check, and
@@ -54,7 +54,7 @@ Every `intervalSeconds` it
    (`POST /api/runner/reviews/<attempt>/start`), clones the repository into a review slot,
    `~/.config/hephaisto-runner/reviews/slot-<n>/repo` - borrowing the local checkout's objects,
    never touching it - with dev-context beside it, and starts an agent-deck session there in group
-   `reviewGroup` (`hephaisto-agents/reviews`), titled `review owner/repo#n round r <attempt>` or
+   `reviewGroup` (`hephaisto/reviews`), titled `review owner/repo#n round r <attempt>` or
    `second opinion ...`: Claude Code for Claude's models and the coder's default, Codex (sandboxed
    to the checkout and the answer directory, never asking) for OpenAI's. The session reads
    Hephaisto's review prompt (`runner/prompts/pr-review.md`) from
@@ -69,7 +69,7 @@ Every `intervalSeconds` it
 8. runs Hephaisto's tasks (rc25, `tasks` in the work): what in-cluster coder Jobs did before - a
    code fix's **plan** and **implement** phases and the **weekly review**'s batches (#312). It takes
    each (`POST /api/runner/tasks/<attempt>/start`, which answers the deadline) and starts a Claude
-   session in group `taskGroup` (`hephaisto-agents/tasks`), titled by Hephaisto
+   session in group `taskGroup` (`hephaisto/tasks`), titled by Hephaisto
    (`plan owner/repo#n <attempt>`, `implement ...`, `weekly review batch i of n <attempt>`), in
    `~/.config/hephaisto-runner/tasks/slot-<n>`: the request in `out/request.json`, dev-context in
    `context/`, and for a plan or an implementation a clone of the repository in `repo/` (borrowing
@@ -118,17 +118,19 @@ runner/start.sh                            # in tmux, for good
 | `hephaistoUrl` | the console's address |
 | `runner` | the name `/agents` shows; the host name by default |
 | `group` | the agent-deck group its sessions live in; only those are its own |
-| `ownerGroup` | the agent-deck group of the owner's empty sessions (default `hephaisto-owner`); the runner opens and reports them and does nothing else with them |
+| `ownerGroup` | the agent-deck group of the owner's empty sessions (default `me`, which may hold their other sessions too); the runner opens the empty ones, reports those of an issue or incident, and does nothing else with them |
 | `checkoutRoot`, `checkouts` | where a repository is checked out: `checkouts[owner/repo]`, else `<checkoutRoot>/<repo>`. No checkout, no agent - `/agents` says so |
 | `sharedRepositories` | repositories whose issues are worked on elsewhere - a planning repository (default `["TrueRelevance/planning"]`): their agents are not held to one per repository (rc7) |
 | `autoMode` | start Claude with `--permission-mode auto` (default true) |
 | `dryRun` | decide and log, start and send nothing (also `HEPHAISTO_RUNNER_DRY_RUN=1`) |
 | `codex` | the Codex CLI that reviews with an OpenAI model (default `codex`, from `PATH`) |
-| `reviewGroup` | the agent-deck group of the review sessions (default `<group>/reviews`); none of the agents' rules reaches it |
+| `reviewGroup` | the agent-deck group of the review sessions (default `hephaisto/reviews`); none of the agents' rules reaches it |
 | `reviewConcurrency` | reviews that run here at once, and so the number of review slots (default 2) |
 | `reviewMinutes` | how long one review may take before it is given up (default 25, within Hephaisto's 30) |
-| `taskGroup` | the agent-deck group of the task sessions (default `<group>/tasks`); none of the agents' rules reaches it |
-| `fixGroup` | the agent-deck group of the fix sessions that answer a round of reviews (default `<group>/fixes`, rc26); none of the agents' rules reaches it |
+| `taskGroup` | the agent-deck group of the task sessions (default: `group`); their titles keep the agents' rules off them |
+| `fixGroup` | the agent-deck group of the fix sessions that answer a round of reviews (default: `group`, rc26); their titles keep the agents' rules off them |
+| `maxTasks` | live sessions of work - issues, fixes, tasks - above which no new issue and no new task starts (default 4). Fixes, deployment checks, analyses and investigations are never held back |
+| `waitingCommand`, `waitingLimit` | a command that prints how many things wait for the owner (`["~/work/scripts/today", "--waiting"]`), asked every ten minutes; above the limit (default 10) no new issue and no new task starts |
 | `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
@@ -144,6 +146,6 @@ The review prompt end to end, with real models (rc24): `node runner/e2e/review-v
 builds a small fixture repository - a change with a planted last-day defect, a copied helper and a
 test that passes regardless; a clean change; and two second rounds, one with a wrong finding the
 author answered rightly and one with a defect the author answered wrongly - and has every model
-review each through `runReview`, in review slots 90-97 and the agent-deck group
-`hephaisto-e2e/reviews`. Nothing reaches GitHub or Hephaisto. Codex must trust those slots'
+review each through `runReview`, in review slots 90-97 and the agent-deck profile
+`hephaisto-e2e`. Nothing reaches GitHub or Hephaisto. Codex must trust those slots'
 `repo` folders in `~/.codex/config.toml`, as it trusts slots 0-3. About ten minutes.

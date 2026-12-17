@@ -39,6 +39,7 @@ import {
   draftLine,
   finishedSessions,
   holdBack,
+  isOneRun,
   liveTasks,
   ownerStop,
   isDown,
@@ -305,7 +306,7 @@ test('an empty session is opened for the owner once: in the checkout, else the w
   assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#3 x', 'error')], pathOf, '/dev').map((d) => d.action), ['start']);
   assert.deepEqual(decideOpens([asks[0]!], [owned('acme/api#33 x', 'idle')], pathOf, '/dev').map((d) => d.action), ['launch'], '#33 is not #3');
   assert.ok(isDown('stopped') && isDown('error') && !isDown('waiting'));
-  assert.deepEqual(ownedReports([owned('acme/api#3 x', 'idle')]), [
+  assert.deepEqual(ownedReports([owned('acme/api#3 x', 'idle'), owned('Holiday plans', 'idle')]), [
     { id: 'acme/api#3 x@2026-12-02T10:00:00Z', title: 'acme/api#3 x', status: 'idle', path: '/dev/api', archived: false, createdAt: '2026-12-02T10:00:00Z', lastActivityAt: '2026-12-02T10:00:00Z' },
   ]);
 });
@@ -984,4 +985,10 @@ test('what counts as a live task, and when the owner has too much waiting', () =
   assert.equal(ownerStop(10, 10), null);
   assert.match(ownerStop(11, 10)!, /11 things wait/);
   assert.equal(ownerStop(null, 10), null, 'a count nobody could read stops nothing');
+});
+
+test('fixes, tasks and reviews in the agents\' group are not the agents\' sessions', () => {
+  const k = 'a'.repeat(32);
+  for (const t of ['fix acme/api#7 round 1 for acme/api#3', `plan acme/api#3 ${k}`, `weekly review batch 1 of 3 ${k}`, `review acme/api#7 round 1 ${k}`]) assert.ok(isOneRun(t), t);
+  for (const t of ['acme/api#3 OOM', `acme/api#3 analysis ${k}`, `shop/api investigation ${k}`, 'notes']) assert.ok(!isOneRun(t), t);
 });

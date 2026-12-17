@@ -61,7 +61,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
 
 1. **Starts** an agent-deck session titled `owner/repo#n` for every issue for an agent that has
    none - with a short human title after it since v0.17.0-rc3, see [session titles](#session-titles-v0-17-0-rc3) - - only where the repository is checked out on the machine, and one agent per repository
-   at a time (`~/dev` holds one checkout per repository), except in a planning repository
+   at a time (`checkoutRoot` holds one checkout per repository), except in a planning repository
    (`sharedRepositories`, default `TrueRelevance/planning`), whose issues are worked on in other
    repositories. Before that it **archives** the sessions of issues that are done (rc7) - not while
    the issue's merge is followed into production - and **brings back** an archived or stopped
@@ -74,7 +74,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    Hephaisto's reviews of it (account and marker, as Hephaisto reads them), and when the agent's
    turn is over hands on the newest round it has not handed on - unless it approves. Since rc26
    it waits until Hephaisto says every review of that head is in, and hands them all to a fresh
-   **fix session** (group `hephaisto-agents/fixes`, in the pull request's checkout) with one
+   **fix session** (group `hephaisto/tasks`, in the pull request's checkout) with one
    self-contained message, not to the issue's session: on planning#235 the issue's session carried
    ~230k tokens of context into each answer and pushed after each review. The fix session answers
    on GitHub, pushes once and is closed; the push is reviewed again, until the reviewer's last
@@ -116,7 +116,7 @@ test suites hold the same table.
 
 The issue page and the incident page have **open in Claude Code**: the runner opens an **empty**
 agent-deck session for it on the developer machine - no prompt, no message - for the owner to type
-into. It is in a group of its own, `ownerGroup` (`hephaisto-owner`), so none of the agents' rules
+into. It is in a group of its own, `ownerGroup` (`me`), so none of the agents' rules
 reach it: it counts toward no one-agent-per-repository, gets no message, review or check, and is
 never archived. It starts in the issue's checkout, an incident's in the checkout of the repository
 bound to its workload (`codeFix.repositories`), else in `checkoutRoot`.

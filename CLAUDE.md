@@ -919,7 +919,7 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   header's counts (`commentableLines`), and what does not fit moves into the summary.
 - **Coding agents are pulled, never pushed to** (`Agents/`, `runner/`). The runner on the Studio
   asks `/api/runner/work`, starts agent-deck sessions titled `owner/repo#n` in group
-  `hephaisto-agents`, hands reviews on, and reports; Hephaisto stores the reports in memory and
+  `hephaisto/tasks`, hands reviews on, and reports; Hephaisto stores the reports in memory and
   the hand-off as a LABEL on the issue (`github.agents.label`). `/api/runner` is outside the
   console's sign-in and checks a GitHub token with GitHub (`RunnerIdentity`, a login in
   `github.agents.logins`, the token's hash cached ten minutes); it is 404 while agents are off.

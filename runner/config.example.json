@@ -1,9 +1,9 @@
 {
   "hephaistoUrl": "https://hephaisto.example.com",
   "runner": "macstudio",
-  "group": "hephaisto-agents",
-  "ownerGroup": "hephaisto-owner",
-  "checkoutRoot": "~/dev",
+  "group": "hephaisto/tasks",
+  "ownerGroup": "me",
+  "checkoutRoot": "~/work",
   "checkouts": {
     "acme/hephaisto": "~/hephaisto"
   },
@@ -16,6 +16,9 @@
     "TrueRelevance/planning"
   ],
   "codex": "codex",
+  "maxTasks": 4,
+  "waitingCommand": ["~/work/scripts/today", "--waiting"],
+  "waitingLimit": 10,
   "reviewConcurrency": 2,
   "reviewMinutes": 25
 }

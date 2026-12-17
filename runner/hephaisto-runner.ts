@@ -888,9 +888,9 @@ export function draftLine(draft: string | null | undefined): string | null {
 /** A session that runs nothing: stopped, or ended in an error. */
 export const isDown = (status: string): boolean => status === 'stopped' || status === 'error';
 
-/** The owner's sessions as Hephaisto shows them. */
+/** The owner's sessions as Hephaisto shows them: those of an issue or an incident. The group holds the owner's other sessions too, and they stay here. */
 export function ownedReports(owned: DeckSession[]): OwnedReport[] {
-  return owned.map((s) => ({
+  return owned.filter((s) => parseTitle(s.title) || /^incident [0-9a-f]{8}\b/.test(s.title)).map((s) => ({
     id: s.id,
     title: s.title,
     status: s.status,
@@ -1182,10 +1182,10 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
   const cfg: Config = {
     hephaistoUrl: process.env.HEPHAISTO_URL ?? raw.hephaistoUrl ?? '',
     runner: raw.runner ?? hostname(),
-    group: raw.group ?? 'hephaisto-agents',
-    ownerGroup: raw.ownerGroup ?? 'hephaisto-owner',
+    group: raw.group ?? 'hephaisto/tasks',
+    ownerGroup: raw.ownerGroup ?? 'me',
     checkouts: raw.checkouts ?? {},
-    checkoutRoot: raw.checkoutRoot ?? '~/dev',
+    checkoutRoot: raw.checkoutRoot ?? '~/work',
     intervalSeconds: raw.intervalSeconds ?? 30,
     tool: raw.tool ?? 'claude',
     autoMode: raw.autoMode ?? true,
@@ -1196,15 +1196,15 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
         : (raw.cloudflareAccess ?? null),
     sharedRepositories: raw.sharedRepositories ?? ['TrueRelevance/planning'],
     codex: raw.codex ?? 'codex',
-    reviewGroup: raw.reviewGroup ?? `${raw.group ?? 'hephaisto-agents'}/reviews`,
+    reviewGroup: raw.reviewGroup ?? 'hephaisto/reviews',
     reviewConcurrency: raw.reviewConcurrency ?? 2,
     reviewMinutes: raw.reviewMinutes ?? 25,
-    taskGroup: raw.taskGroup ?? `${raw.group ?? 'hephaisto-agents'}/tasks`,
+    taskGroup: raw.taskGroup ?? raw.group ?? 'hephaisto/tasks',
     taskConcurrency: raw.taskConcurrency ?? 2,
     maxTasks: raw.maxTasks ?? 4,
     waitingCommand: raw.waitingCommand ?? null,
     waitingLimit: raw.waitingLimit ?? 10,
-    fixGroup: raw.fixGroup ?? `${raw.group ?? 'hephaisto-agents'}/fixes`,
+    fixGroup: raw.fixGroup ?? raw.group ?? 'hephaisto/tasks',
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
   return cfg;
@@ -1287,6 +1287,17 @@ async function waitingForOwner(cfg: Config): Promise<number | null> {
     log(`what waits for the owner could not be counted: ${(e as Error).message.split('\n')[0]}`);
   }
   return waitingCount;
+}
+
+/**
+ * A session of the runner's that follows no issue by itself: a fix, a task, a review. They may
+ * share the agents' group, and their title is what keeps the agents' rules off them.
+ */
+export const isOneRun = (title: string): boolean => !!(parseFixTitle(title) || parseTaskTitle(title) || parseReviewTitle(title));
+
+/** The agents' sessions: the issues', analyses and investigations. */
+async function agentSessions(cfg: Config): Promise<DeckSession[]> {
+  return (await deckSessions(cfg.group)).filter((s) => !isOneRun(s.title));
 }
 
 /**
@@ -2353,7 +2364,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     }
   }
 
-  let sessions = await deckSessions(cfg.group);
+  let sessions = await agentSessions(cfg);
 
   // --- 0. archive the sessions of issues that are done: it frees their repository (rc7)
   const done = finishedSessions(sessions, work.finished ?? [], work.issues);
@@ -2366,7 +2377,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       problems.push(`${s.title}: its issue is done, but the session could not be archived: ${(e as Error).message.split('\n')[0]}`);
     }
   }
-  if (done.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
+  if (done.length && !cfg.dryRun) sessions = await agentSessions(cfg);
 
   // --- 0b. bring back the session of an issue that is work again: a check, or messages (rc8)
   const waiting = new Set<string>();
@@ -2391,7 +2402,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       problems.push(`${s.title}: its issue is work again, but the session could not be brought back: ${(e as Error).message.split('\n')[0]}`);
     }
   }
-  if (revived.length && !cfg.dryRun) sessions = await deckSessions(cfg.group);
+  if (revived.length && !cfg.dryRun) sessions = await agentSessions(cfg);
 
   // --- 0c. a human title for the sessions still titled by their identifier alone (rc3), once
   if (work.humanTitles) {
@@ -2407,7 +2418,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         problems.push(`${session.title}: could not be given its human title: ${(e as Error).message.split('\n')[0]}`);
       }
     }
-    if (renamed) sessions = await deckSessions(cfg.group);
+    if (renamed) sessions = await agentSessions(cfg);
   }
 
   // --- 0d. fix sessions (rc26): those that are done, idle too long or stopped are closed; the
@@ -2494,7 +2505,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       queued.push({ repository: d.item.repository, number: d.item.number, reason: `the agent could not be started (${(e as Error).message.split('\n')[0]}); the next pass tries again` });
     }
   }
-  sessions = await deckSessions(cfg.group);
+  sessions = await agentSessions(cfg);
 
   // --- 1b. investigations (v0.17.0): a read-only session per incident Hephaisto hands out, in the
   // workload's checkout or the workspace root; sessions whose run is over are archived
@@ -2529,7 +2540,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         problems.push(`${ask.title}: the investigation could not be started, so Hephaisto's Job takes it: ${(e as Error).message.split('\n')[0]}`);
       }
     }
-    sessions = await deckSessions(cfg.group);
+    sessions = await agentSessions(cfg);
   }
 
   // --- 2. the answers analysis sessions wrote: to Hephaisto, then the session is archived
@@ -2574,7 +2585,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         }
       }
     }
-    sessions = await deckSessions(cfg.group);
+    sessions = await agentSessions(cfg);
   }
 
   // --- 2b. the answers investigation sessions wrote: to Hephaisto, which grounds them, then archived
@@ -2619,7 +2630,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         }
       }
     }
-    sessions = await deckSessions(cfg.group);
+    sessions = await agentSessions(cfg);
   }
 
   // --- 2c. pull request reviews on this machine (#343), each an agent-deck session in the reviews
