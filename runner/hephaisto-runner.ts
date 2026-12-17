@@ -206,7 +206,7 @@ export interface Work {
   label: string;
   issues: WorkItem[];
   problem: string | null;
-  /** Issues of the board that are done lately (rc7): their sessions are archived. */
+  /** Issues of the board that are done lately (rc7): their sessions are removed. */
   finished?: string[] | null;
   /** Incidents Hephaisto investigates on this machine first (v0.17.0). */
   investigations?: InvestigationAsk[] | null;
@@ -546,12 +546,12 @@ export function decideInvestigations(asks: InvestigationAsk[], sessions: DeckSes
   return asks.filter((a) => !has.has(a.title.trim().toLowerCase())).map((ask) => ({ ask, path: (ask.repository ? pathOf(ask.repository) : null) ?? workspace }));
 }
 
-/** Investigation sessions whose run is over (answered, given to the Job, or Hephaisto restarted): archived. */
+/** Investigation sessions whose run is over (answered, given to the Job, or Hephaisto restarted): removed, archived ones too. */
 export function endedInvestigations(sessions: DeckSession[], asks: InvestigationAsk[]): DeckSession[] {
   const open = new Set(asks.map((a) => attemptKey(a.attemptId)));
   return sessions.filter((s) => {
     const inv = parseInvestigationTitle(s.title);
-    return !s.archived && inv !== null && !open.has(inv.attempt);
+    return inv !== null && !open.has(inv.attempt);
   });
 }
 
@@ -945,15 +945,15 @@ export function sessionIssue(title: string): string | null {
 }
 
 /**
- * The sessions to archive because their issue is done (rc7): closed, or in the board's last
- * column. Never one whose issue is still work - a deployment check, an analysis still asked for.
+ * The sessions to remove because their issue is done (rc7): closed, or in the board's last
+ * column, archived ones too. Never one whose issue is still work - a deployment check, an analysis still asked for.
  */
 export function finishedSessions(sessions: DeckSession[], finished: string[], work: WorkItem[]): DeckSession[] {
   const done = new Set(finished.map((r) => r.toLowerCase()));
   const asked = new Set(work.map((w) => `${w.repository}#${w.number}`.toLowerCase()));
   return sessions.filter((s) => {
     const issue = sessionIssue(s.title);
-    return !s.archived && issue !== null && done.has(issue) && !asked.has(issue);
+    return issue !== null && done.has(issue) && !asked.has(issue);
   });
 }
 
@@ -986,7 +986,7 @@ export function analysisPrompt(item: WorkItem, file: string): string {
       item.repository +
       '"], "steps": ["what to do, in order"], "questions": ["what only a person can answer"]}',
     'Links and @-mentions show as plain text on the issue, so name dashboards, queries and files in words or code spans.',
-    'Then you are done: the runner hands the answer on and archives this session.',
+    'Then you are done: the runner hands the answer on and closes this session.',
   ].join('\n');
 }
 
@@ -1018,7 +1018,7 @@ export function investigationPrompt(ask: InvestigationAsk, briefFile: string, fi
     ' "model": "the model you are", "repository": "owner/repo you read", "ref": "the commit you read"}',
     'conclude and plan are the arguments of the conclude and propose_plan the brief describes. A plan action cites findings by their index in conclude.findings: "evidence_finding_ids": ["0"].',
     'Propose a cluster action only when one would help; a person or the policy engine decides, you execute nothing. code_refs are pointers into the code, never evidence.',
-    'Then you are done: the runner hands the answer to Hephaisto and archives this session.',
+    'Then you are done: the runner hands the answer to Hephaisto and closes this session.',
   ].join('\n');
 }
 
@@ -1643,9 +1643,9 @@ export function reviewAnswerNote(file: string): string {
   ].join('\n');
 }
 
-/** Review sessions in the reviews group that no review here runs in: a runner restart left them. Archived. */
+/** Review sessions in the reviews group that no review here runs in: a runner restart left them. Removed, archived ones too. */
 export function orphanReviews(sessions: DeckSession[], group: string, running: Set<string>): DeckSession[] {
-  return sessions.filter((s) => s.group === group && !s.archived && parseReviewTitle(s.title) && !running.has(parseReviewTitle(s.title)!.attempt));
+  return sessions.filter((s) => s.group === group && parseReviewTitle(s.title) && !running.has(parseReviewTitle(s.title)!.attempt));
 }
 
 /**
@@ -1700,7 +1700,7 @@ export function secretsIn(text: string, known: string[] = []): string[] {
 // ---------------------------------------------------------------------------------------------
 // A review on this machine: the edges
 
-/** The reviews that run here now, by attempt id. A restart forgets them (their sessions are archived); Hephaisto asks for them again. */
+/** The reviews that run here now, by attempt id. A restart forgets them (their sessions are removed); Hephaisto asks for them again. */
 const reviewing = new Map<string, Promise<void>>();
 
 /** The review slot each running review checks out in, by attempt id. */
@@ -1842,7 +1842,7 @@ export async function runReview(cfg: Config, ask: ReviewAsk, slot: number): Prom
     answer.error = (e as Error).message.split('\n')[0]!.slice(0, 500);
     log(`${ask.modelLabel} could not review ${ref}: ${answer.error}`);
   } finally {
-    await archiveReview(title, cfg.reviewGroup);
+    await removeSession(title, cfg.reviewGroup);
     rmSync(dir, { recursive: true, force: true });
   }
   try {
@@ -1854,13 +1854,21 @@ export async function runReview(cfg: Config, ask: ReviewAsk, slot: number): Prom
   return answer;
 }
 
-/** The session of a review, archived: its run is over. A session that is gone already is fine. */
-async function archiveReview(title: string, group: string): Promise<void> {
+/**
+ * Deletes a session whose run is over: its process and its line in agent-deck. Its transcript
+ * stays on disk with Claude's or Codex's other ones.
+ */
+async function remove(id: string): Promise<void> {
+  await run('agent-deck', ['remove', id, '--force', '-q'], { timeout: 60_000 });
+}
+
+/** A review's or task's session, removed: its run is over. A session that is gone already is fine. */
+async function removeSession(title: string, group: string): Promise<void> {
   try {
-    const s = (await allDeckSessions()).find((x) => x.group === group && x.title === title && !x.archived);
-    if (s) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+    const s = (await allDeckSessions()).find((x) => x.group === group && x.title === title);
+    if (s) await remove(s.id);
   } catch (e) {
-    log(`the review session "${title}" could not be archived: ${(e as Error).message.split('\n')[0]}`);
+    log(`the session "${title}" could not be removed: ${(e as Error).message.split('\n')[0]}`);
   }
 }
 
@@ -1868,8 +1876,8 @@ async function archiveReview(title: string, group: string): Promise<void> {
 async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Promise<void> {
   const running = new Set([...reviewing.keys()].map(attemptKey));
   for (const s of orphanReviews(await allDeckSessions(), cfg.reviewGroup, running)) {
-    log(`archiving ${s.title}: no review runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
-    if (!cfg.dryRun) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 }).catch((e) => log(`it could not be archived: ${(e as Error).message.split('\n')[0]}`));
+    log(`removing ${s.title}: no review runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (!cfg.dryRun) await remove(s.id).catch((e) => log(`it could not be removed: ${(e as Error).message.split('\n')[0]}`));
   }
   for (const ask of decideReviews(asks, new Set(reviewing.keys()), cfg.reviewConcurrency)) {
     const ref = `${ask.repository}#${ask.number}`;
@@ -2211,7 +2219,7 @@ export async function runTask(cfg: Config, ask: TaskAsk, slot: number, answerBy:
     result = null;
     log(`${ask.title} failed: ${error}`);
   } finally {
-    await archiveSession(ask.title, cfg.taskGroup);
+    await removeSession(ask.title, cfg.taskGroup);
     rmSync(dir, { recursive: true, force: true });
   }
   try {
@@ -2291,24 +2299,14 @@ async function publish(
   return { done: { ...done, outcome: 'pr_opened', prUrl: opened.url, prNumber: opened.number }, body: opened.body };
 }
 
-/** A task's or review's session, archived: its run is over. A session that is gone already is fine. */
-async function archiveSession(title: string, group: string): Promise<void> {
-  try {
-    const s = (await allDeckSessions()).find((x) => x.group === group && x.title === title && !x.archived);
-    if (s) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
-  } catch (e) {
-    log(`the session "${title}" could not be archived: ${(e as Error).message.split('\n')[0]}`);
-  }
-}
-
-/** Takes the tasks there is room for and starts each in the background; sessions a restart left are archived. */
+/** Takes the tasks there is room for and starts each in the background; sessions a restart left are removed. */
 async function startTasks(cfg: Config, token: string, asks: TaskAsk[], room: number): Promise<void> {
   const running = new Set([...tasking.keys()].map(attemptKey));
   for (const s of await allDeckSessions()) {
-    const attempt = s.group === cfg.taskGroup && !s.archived ? parseTaskTitle(s.title) : null;
+    const attempt = s.group === cfg.taskGroup ? parseTaskTitle(s.title) : null;
     if (!attempt || running.has(attempt)) continue;
-    log(`archiving ${s.title}: no task runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
-    if (!cfg.dryRun) await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 }).catch((e) => log(`it could not be archived: ${(e as Error).message.split('\n')[0]}`));
+    log(`removing ${s.title}: no task runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (!cfg.dryRun) await remove(s.id).catch((e) => log(`it could not be removed: ${(e as Error).message.split('\n')[0]}`));
   }
   for (const ask of decideTasks(asks, new Set(tasking.keys()), cfg.taskConcurrency).slice(0, Math.max(0, room))) {
     log(`taking ${ask.title}${cfg.dryRun ? ' (dry run)' : ''}`);
@@ -2366,15 +2364,15 @@ export async function pass(cfg: Config, state: State): Promise<void> {
 
   let sessions = await agentSessions(cfg);
 
-  // --- 0. archive the sessions of issues that are done: it frees their repository (rc7)
+  // --- 0. remove the sessions of issues that are done: it frees their repository (rc7)
   const done = finishedSessions(sessions, work.finished ?? [], work.issues);
   for (const s of done) {
-    log(`archiving ${s.title}: its issue is done${cfg.dryRun ? ' (dry run)' : ''}`);
+    log(`removing ${s.title}: its issue is done${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;
     try {
-      await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+      await remove(s.id);
     } catch (e) {
-      problems.push(`${s.title}: its issue is done, but the session could not be archived: ${(e as Error).message.split('\n')[0]}`);
+      problems.push(`${s.title}: its issue is done, but the session could not be removed: ${(e as Error).message.split('\n')[0]}`);
     }
   }
   if (done.length && !cfg.dryRun) sessions = await agentSessions(cfg);
@@ -2440,10 +2438,12 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     if (answered) delete state.fixes?.[f.title];
     saveState(state);
     try {
-      await run('agent-deck', ['session', 'archive', f.id], { timeout: 60_000 });
+      // One a person has to look at is kept, archived; every other one is gone.
+      if (next === 'person' || next === 'unknown') await run('agent-deck', ['session', 'archive', f.id], { timeout: 60_000 });
+      else await remove(f.id);
       rmSync(doneFile, { force: true });
     } catch (e) {
-      problems.push(`${f.title}: could not be archived: ${(e as Error).message.split('\n')[0]}`);
+      problems.push(`${f.title}: could not be closed: ${(e as Error).message.split('\n')[0]}`);
     }
   }
   fixes = liveFixes(await deckSessions(cfg.fixGroup));
@@ -2508,15 +2508,15 @@ export async function pass(cfg: Config, state: State): Promise<void> {
   sessions = await agentSessions(cfg);
 
   // --- 1b. investigations (v0.17.0): a read-only session per incident Hephaisto hands out, in the
-  // workload's checkout or the workspace root; sessions whose run is over are archived
+  // workload's checkout or the workspace root; sessions whose run is over are removed
   if (work.investigations) {
     for (const s of endedInvestigations(sessions, work.investigations)) {
-      log(`archiving ${s.title}: Hephaisto no longer waits for it${cfg.dryRun ? ' (dry run)' : ''}`);
+      log(`removing ${s.title}: Hephaisto no longer waits for it${cfg.dryRun ? ' (dry run)' : ''}`);
       if (cfg.dryRun) continue;
       try {
-        await run('agent-deck', ['session', 'archive', s.id], { timeout: 60_000 });
+        await remove(s.id);
       } catch (e) {
-        problems.push(`${s.title}: its investigation is over, but the session could not be archived: ${(e as Error).message.split('\n')[0]}`);
+        problems.push(`${s.title}: its investigation is over, but the session could not be removed: ${(e as Error).message.split('\n')[0]}`);
       }
     }
     for (const { ask, path } of decideInvestigations(work.investigations, sessions, pathOf, expand(cfg.checkoutRoot))) {
@@ -2543,7 +2543,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     sessions = await agentSessions(cfg);
   }
 
-  // --- 2. the answers analysis sessions wrote: to Hephaisto, then the session is archived
+  // --- 2. the answers analysis sessions wrote: to Hephaisto, then the session is removed
   if (existsSync(ANALYSIS_DIR)) {
     for (const name of readdirSync(ANALYSIS_DIR).filter((f) => /^[0-9a-f]{32}\.json$/.test(f))) {
       const attempt = name.slice(0, 32);
@@ -2566,8 +2566,10 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       }
       const id = `${attempt.slice(0, 8)}-${attempt.slice(8, 12)}-${attempt.slice(12, 16)}-${attempt.slice(16, 20)}-${attempt.slice(20)}`;
       let final = true;
+      let taken = false;
       try {
         await hephaisto(cfg, token, 'POST', '/api/runner/analysis', { attemptId: id, runner: cfg.runner, ...answer });
+        taken = true;
         log(`handed the analysis ${attempt} to Hephaisto, which posted it`);
       } catch (e) {
         const msg = (e as Error).message;
@@ -2579,16 +2581,18 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       rmSync(file, { force: true });
       if (session && !session.archived) {
         try {
-          await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
+          // A refused answer's session is kept, archived: without it the same ask would start again.
+          if (taken) await remove(session.id);
+          else await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
         } catch (e) {
-          problems.push(`${session.title}: answered, but could not be archived: ${(e as Error).message.split('\n')[0]}`);
+          problems.push(`${session.title}: answered, but could not be closed: ${(e as Error).message.split('\n')[0]}`);
         }
       }
     }
     sessions = await agentSessions(cfg);
   }
 
-  // --- 2b. the answers investigation sessions wrote: to Hephaisto, which grounds them, then archived
+  // --- 2b. the answers investigation sessions wrote: to Hephaisto, which grounds them, then removed
   if (existsSync(INVESTIGATION_DIR)) {
     for (const name of readdirSync(INVESTIGATION_DIR).filter((f) => /^[0-9a-f]{32}\.json$/.test(f))) {
       const attempt = name.slice(0, 32);
@@ -2610,8 +2614,10 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         continue;
       }
       let final = true;
+      let taken = false;
       try {
         const said = await hephaisto<{ message?: string }>(cfg, token, 'POST', '/api/runner/investigation', { attemptId: attemptId(attempt), runner: cfg.runner, ...answer });
+        taken = true;
         log(`handed the investigation ${attempt} to Hephaisto: ${said?.message ?? 'taken'}`);
       } catch (e) {
         const msg = (e as Error).message;
@@ -2624,9 +2630,11 @@ export async function pass(cfg: Config, state: State): Promise<void> {
       rmSync(join(INVESTIGATION_DIR, `${attempt}.brief.md`), { force: true });
       if (session && !session.archived) {
         try {
-          await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
+          // A refused answer's session is kept, archived: without it the same ask would start again.
+          if (taken) await remove(session.id);
+          else await run('agent-deck', ['session', 'archive', session.id], { timeout: 60_000 });
         } catch (e) {
-          problems.push(`${session.title}: answered, but could not be archived: ${(e as Error).message.split('\n')[0]}`);
+          problems.push(`${session.title}: answered, but could not be closed: ${(e as Error).message.split('\n')[0]}`);
         }
       }
     }
@@ -2635,7 +2643,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
 
   // --- 2c. pull request reviews on this machine (#343), each an agent-deck session in the reviews
   // group (#346): taken here, run in the background - a review takes minutes, a pass does not wait
-  // for it; sessions a restart left behind are archived
+  // for it; sessions a restart left behind are removed
   try {
     await startReviews(cfg, token, work.reviews ?? []);
   } catch (e) {

@@ -30,7 +30,7 @@ Every `intervalSeconds` it
    the issue, the reviews and the rules (push once; decline with reasons; a finding against the
    owner's decisions goes back to the owner; nothing for input the data cannot produce or for
    behaviour already on main). It writes `~/.config/hephaisto-runner/fixes/<title>.done` when it
-   is done, and is archived then - or once its turn has been over for 20 minutes, or it stopped.
+   is done, and is removed then - or once its turn has been over for 20 minutes, or it stopped.
    Since rc29 the line starts with `done:` or `stopped:`. A session that stopped, broke or went
    quiet without a `done` line did not answer its round: its reviews are handed on again, once,
    and a second stop of the same round is a problem on /agents for a person. No fix session starts
@@ -41,7 +41,7 @@ Every `intervalSeconds` it
 5. starts a read-only session for each incident Hephaisto investigates on this machine first
    (v0.17.0, `investigations` in the work), titled `<namespace>/<workload> investigation <attempt>`,
    in the workload's checkout or `checkoutRoot`; hands its answer file on
-   (`POST /api/runner/investigation`) and archives it, and archives a session Hephaisto no longer
+   (`POST /api/runner/investigation`) and removes it, and removes a session Hephaisto no longer
    waits for;
 6. opens the empty sessions the owner asked for with **open in Claude Code** on an issue's or an
    incident's page (v0.17.0-rc3, `open` in the work): in group `ownerGroup`
@@ -49,7 +49,7 @@ Every `intervalSeconds` it
    checkout or `checkoutRoot`, with no prompt and no message. A live one for the identifier is
    left as it is; an archived or stopped one is brought back rather than doubled. The owner's group
    is not the agents': it counts toward no one-per-repository limit, gets no message or check, and
-   is never archived by the runner;
+   is never removed by the runner;
 7. reviews pull requests (#343, `reviews` in the work), every model's since #346: takes each review
    (`POST /api/runner/reviews/<attempt>/start`), clones the repository into a review slot,
    `~/.config/hephaisto-runner/reviews/slot-<n>/repo` - borrowing the local checkout's objects,
@@ -60,8 +60,8 @@ Every `intervalSeconds` it
    Hephaisto's review prompt (`runner/prompts/pr-review.md`) from
    `slot-<n>/out/prompt.md` and writes its answer to `slot-<n>/out/answer.json`; the runner holds
    each comment to a line of the diff and hands the answer back (`POST /api/runner/review`), then
-   archives the session and empties the slot. Hephaisto posts it. `reviewConcurrency` reviews run at
-   a time, a pass does not wait for them, and a restart archives the sessions it left. A review that
+   removes the session and empties the slot. Hephaisto posts it. `reviewConcurrency` reviews run at
+   a time, a pass does not wait for them, and a restart removes the sessions it left. A review that
    carries a credential is not handed on. There is no other place it runs (rc25): one nobody
    takes in time is asked again, one that failed here fails its head until it is retried.
    A slot's path never changes, so each is trusted once: agent-deck does it for Claude; Codex asks

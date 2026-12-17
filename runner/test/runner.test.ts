@@ -108,7 +108,7 @@ const marker = (sha: string, verdict: string, round: number) => `text\n\n<!-- he
 const review = (id: number, login: string, body: string): Review => ({ id, user: { login }, body, state: 'COMMENTED', commit_id: H1, html_url: `https://github.com/r/pull/1#pullrequestreview-${id}`, submitted_at: '' });
 const pr = (number: number, state: string, body: string, createdAt = '2026-12-01T10:00:00Z', repository = 'acme/api'): PullRequest => ({ repository, number, url: `https://github.com/${repository}/pull/${number}`, state, body, headRefName: `agent/${number}`, createdAt });
 const item = (repository: string, number: number, auto = false): WorkItem => ({ itemId: `I${number}`, repository, number, title: 't', url: `https://github.com/${repository}/issues/${number}`, body: null, auto });
-const session = (title: string, status: string, archived = false): DeckSession => ({ id: title, title, path: '/x', group: 'hephaisto-agents', status, archived });
+const session = (title: string, status: string, archived = false): DeckSession => ({ id: title, title, path: '/x', group: 'hephaisto/tasks', status, archived });
 
 test('a session of an issue is titled owner/repo#n, and a human title may follow after a space (rc3)', () => {
   assert.deepEqual(parseTitle('TrueRelevance/hephaisto-agent-sandbox#3'), { repository: 'TrueRelevance/hephaisto-agent-sandbox', number: 3 });
@@ -231,8 +231,8 @@ test('a review hand-off is a fresh fix session, titled never as an issue\'s, tol
   assert.match(m, /starts with "done:" when you answered the round/);
   assert.match(m, /starts with "stopped:" and the reason when you did not answer it/);
 
-  const args = fixLaunchArgs({ fixGroup: 'hephaisto-agents/fixes', tool: 'claude', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
-  assert.deepEqual(args.slice(0, 5), ['launch', '-t', title, '-g', 'hephaisto-agents/fixes']);
+  const args = fixLaunchArgs({ fixGroup: 'hephaisto/tasks', tool: 'claude', autoMode: true }, title, '/dev/CaitApiExport', '/m.txt');
+  assert.deepEqual(args.slice(0, 5), ['launch', '-t', title, '-g', 'hephaisto/tasks']);
   assert.ok(args.includes('-auto-mode') && args.includes('-trust-folder') && args.includes('-no-parent'));
   assert.deepEqual(args.slice(-2), ['-q', '/dev/CaitApiExport']);
 });
@@ -240,7 +240,7 @@ test('a review hand-off is a fresh fix session, titled never as an issue\'s, tol
 test('a live fix session holds its repository; a done, long idle or stopped one is closed (rc26)', () => {
   const now = Date.parse('2026-12-14T12:00:00Z');
   const fix = (title: string, status: string, lastActivity = '2026-12-14T11:59:00Z', archived = false): DeckSession =>
-    ({ id: title, title, path: '/dev/x', group: 'hephaisto-agents/fixes', status, archived, last_activity_at: lastActivity }) as DeckSession;
+    ({ id: title, title, path: '/dev/x', group: 'hephaisto/tasks', status, archived, last_activity_at: lastActivity }) as DeckSession;
   const working = fix('fix acme/api#5 round 2 for acme/plan#1', 'running');
   const done = fix('fix acme/web#6 round 1 for acme/plan#2', 'waiting');
   const idle = fix('fix acme/web#7 round 1 for acme/plan#3', 'waiting', new Date(now - FIX_IDLE_MS - 1000).toISOString());
@@ -285,7 +285,7 @@ test('a live session still titled by its bare identifier gets its human title on
 });
 
 const open = (identifier: string, title: string, repository: string | null = 'acme/api'): OpenAsk => ({ identifier, title, repository, requestedBy: 'flo', askedAt: '2026-12-03T10:00:00Z' });
-const owned = (title: string, status: string, archived = false, at = '2026-12-02T10:00:00Z'): DeckSession => ({ id: `${title}@${at}`, title, path: '/dev/api', group: 'hephaisto-owner', status, archived, created_at: at, last_activity_at: at });
+const owned = (title: string, status: string, archived = false, at = '2026-12-02T10:00:00Z'): DeckSession => ({ id: `${title}@${at}`, title, path: '/dev/api', group: 'me', status, archived, created_at: at, last_activity_at: at });
 
 test('an empty session is opened for the owner once: in the checkout, else the workspace root, and an old one comes back instead of a second (rc3)', () => {
   const paths: Record<string, string> = { 'acme/api': '/dev/api' };
@@ -323,19 +323,19 @@ test('an issue\'s session in another group is moved into the runner\'s instead o
   const work = [item('acme/api', 3), item('acme/api', 4), item('acme/api', 5)];
   const mine = (title: string, group: string, status = 'idle', archived = false, at = '2026-12-02T10:00:00Z'): DeckSession => ({ ...owned(title, status, archived, at), group });
   const ids = (s: DeckSession[]) => s.map((x) => x.id);
-  assert.deepEqual(ids(strays(work, [mine('acme/api#3 Site tag rules', 'hephaisto-owner')], 'hephaisto-agents')), ['acme/api#3 Site tag rules@2026-12-02T10:00:00Z'], 'the owner\'s session of #204, as seen 2026-12-07');
-  assert.deepEqual(ids(strays(work, [mine('acme/api#3 x', 'my-sessions')], 'hephaisto-agents')), ['acme/api#3 x@2026-12-02T10:00:00Z'], 'any group, not only the owner\'s');
-  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'hephaisto-owner'), session('acme/api#3', 'stopped', true)], 'hephaisto-agents'), [], 'the runner has one already, even an archived one');
-  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'hephaisto-owner')], 'hephaisto-agents', ['ACME/api#3']), [], 'the owner\'s open ask is pending: it stays theirs');
-  assert.deepEqual(strays(work, [mine('acme/api#33 x', 'hephaisto-owner'), mine('incident 0a1b2c3d x', 'hephaisto-owner'), mine('Hephaisto', 'my-sessions')], 'hephaisto-agents'), [], 'not #33, incidents or other sessions');
-  assert.deepEqual(strays([{ ...item('acme/api', 3), analyse: { attemptId: 'a', request: null } as never }], [mine('acme/api#3 x', 'hephaisto-owner')], 'hephaisto-agents'), [], 'an analysis is not the issue\'s agent');
+  assert.deepEqual(ids(strays(work, [mine('acme/api#3 Site tag rules', 'me')], 'hephaisto/tasks')), ['acme/api#3 Site tag rules@2026-12-02T10:00:00Z'], 'the owner\'s session of #204, as seen 2026-12-07');
+  assert.deepEqual(ids(strays(work, [mine('acme/api#3 x', 'my-sessions')], 'hephaisto/tasks')), ['acme/api#3 x@2026-12-02T10:00:00Z'], 'any group, not only the owner\'s');
+  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'me'), session('acme/api#3', 'stopped', true)], 'hephaisto/tasks'), [], 'the runner has one already, even an archived one');
+  assert.deepEqual(strays(work, [mine('acme/api#3 x', 'me')], 'hephaisto/tasks', ['ACME/api#3']), [], 'the owner\'s open ask is pending: it stays theirs');
+  assert.deepEqual(strays(work, [mine('acme/api#33 x', 'me'), mine('incident 0a1b2c3d x', 'me'), mine('Hephaisto', 'my-sessions')], 'hephaisto/tasks'), [], 'not #33, incidents or other sessions');
+  assert.deepEqual(strays([{ ...item('acme/api', 3), analyse: { attemptId: 'a', request: null } as never }], [mine('acme/api#3 x', 'me')], 'hephaisto/tasks'), [], 'an analysis is not the issue\'s agent');
   assert.deepEqual(
-    ids(strays(work, [mine('acme/api#4 a', 'g', 'running', false, '2026-12-01T00:00:00Z'), mine('acme/api#4 b', 'g', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto-agents')),
+    ids(strays(work, [mine('acme/api#4 a', 'g', 'running', false, '2026-12-01T00:00:00Z'), mine('acme/api#4 b', 'g', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto/tasks')),
     ['acme/api#4 a@2026-12-01T00:00:00Z'],
     'a live one before a newer archived one',
   );
   assert.deepEqual(
-    ids(strays(work, [mine('acme/api#5 a', 'g', 'stopped', true, '2026-12-01T00:00:00Z'), mine('acme/api#5 b', 'h', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto-agents')),
+    ids(strays(work, [mine('acme/api#5 a', 'g', 'stopped', true, '2026-12-01T00:00:00Z'), mine('acme/api#5 b', 'h', 'stopped', true, '2026-12-05T00:00:00Z')], 'hephaisto/tasks')),
     ['acme/api#5 b@2026-12-05T00:00:00Z'],
     'else the newest, and only one per issue',
   );
@@ -461,10 +461,10 @@ test('an answer needs a summary; lists keep only their strings', () => {
 
 // --- done issues and planning repositories (rc7)
 
-test('a done issue\'s sessions are archived, its analyses too, but not while its issue is still work', () => {
+test('a done issue\'s sessions are removed, archived ones and its analyses too, but not while its issue is still work', () => {
   const analysis = `acme/api#7 analysis ${attemptKey(ATTEMPT)}`;
   const sessions = [session('acme/api#7', 'waiting'), session(analysis, 'stopped'), session('acme/api#8', 'waiting'), session('acme/web#7', 'waiting', true), session('notes', 'running')];
-  assert.deepEqual(finishedSessions(sessions, ['Acme/API#7', 'acme/web#7'], []).map((s) => s.title), ['acme/api#7', analysis]);
+  assert.deepEqual(finishedSessions(sessions, ['Acme/API#7', 'acme/web#7'], []).map((s) => s.title), ['acme/api#7', analysis, 'acme/web#7']);
   assert.deepEqual(finishedSessions(sessions, ['acme/api#7'], [{ ...item('acme/api', 7), check: true }]), [], 'a deployment check of it is running');
   assert.equal(sessionIssue('acme/api#7'), 'acme/api#7');
   assert.equal(sessionIssue(analysis), 'acme/api#7');
@@ -530,11 +530,11 @@ test('an investigation starts once per attempt, in the workload\'s checkout or e
   assert.equal(decideInvestigations([inv()], [session(inv().title, 'stopped', true)], pathOf, '/dev').length, 0, 'the attempt has its session');
 });
 
-test('an investigation session whose run is over is archived; one Hephaisto still waits for is not', () => {
+test('an investigation session whose run is over is removed; one Hephaisto still waits for is not', () => {
   const mine = session(inv().title, 'running');
   assert.deepEqual(endedInvestigations([mine, session('acme/api#1', 'running')], [inv()]), []);
   assert.deepEqual(endedInvestigations([mine, session('acme/api#1', 'running')], []).map((s) => s.title), [inv().title]);
-  assert.deepEqual(endedInvestigations([session(inv().title, 'stopped', true)], []), [], 'archived already');
+  assert.equal(endedInvestigations([session(inv().title, 'stopped', true)], []).length, 1, 'an archived one too');
 });
 
 test('the investigation prompt reads the brief, cites only Hephaisto\'s tools through the runner, forbids changes and names the answer file', () => {
@@ -653,11 +653,11 @@ test('Claude Code reviews with Claude\'s models and the coder\'s default; Codex 
   assert.equal(reviewTool('gpt-6.2-astra'), 'codex');
 });
 
-const CFG = { reviewGroup: 'hephaisto-agents/reviews', autoMode: true, codex: 'codex' };
+const CFG = { reviewGroup: 'hephaisto/reviews', autoMode: true, codex: 'codex' };
 
 test('a review is a session in the reviews group, in its slot\'s checkout, answering into the out directory (#346)', () => {
   const claude = reviewLaunchArgs(CFG, { model: 'claude-fable-5-2', effort: 'high' }, 'T', '/s/repo', '/s/out', '/m.txt');
-  assert.deepEqual(claude.slice(0, 5), ['launch', '-t', 'T', '-g', 'hephaisto-agents/reviews']);
+  assert.deepEqual(claude.slice(0, 5), ['launch', '-t', 'T', '-g', 'hephaisto/reviews']);
   for (const flag of ['-no-parent', '-trust-folder', '-auto-mode', '-no-assert-done']) assert.ok(claude.includes(flag), flag);
   assert.deepEqual(claude.slice(claude.indexOf('-c'), claude.indexOf('-c') + 4), ['-c', 'claude', '-model', 'claude-fable-5-2']);
   assert.ok(!claude.includes('-additional-path'), 'it would make a multi-repository session of it');
@@ -681,11 +681,11 @@ test('a review session\'s title names the pull request and the attempt, and is n
   assert.equal(parseReviewTitle('TrueRelevance/CaitMatchingService#95'), null);
 });
 
-test('a restart leaves review sessions behind: those in the reviews group no review runs in are archived (#346)', () => {
+test('a restart leaves review sessions behind: those in the reviews group no review runs in are removed (#346)', () => {
   const k = (c: string) => c.repeat(32);
-  const s = (title: string, group = 'hephaisto-agents/reviews', archived = false): DeckSession => ({ id: title, title, path: '/x', group, status: 'idle', archived });
-  const sessions = [s(`review a/b#1 round 1 ${k('a')}`), s(`review a/b#1 round 1 ${k('b')}`), s(`review a/b#1 round 1 ${k('c')}`, 'hephaisto-agents/reviews', true), s(`review a/b#1 round 1 ${k('d')}`, 'my-sessions'), s('a/b#1')];
-  assert.deepEqual(orphanReviews(sessions, 'hephaisto-agents/reviews', new Set([k('b')])).map((x) => x.title), [`review a/b#1 round 1 ${k('a')}`]);
+  const s = (title: string, group = 'hephaisto/reviews', archived = false): DeckSession => ({ id: title, title, path: '/x', group, status: 'idle', archived });
+  const sessions = [s(`review a/b#1 round 1 ${k('a')}`), s(`review a/b#1 round 1 ${k('b')}`), s(`review a/b#1 round 1 ${k('c')}`, 'hephaisto/reviews', true), s(`review a/b#1 round 1 ${k('d')}`, 'my-sessions'), s('a/b#1')];
+  assert.deepEqual(orphanReviews(sessions, 'hephaisto/reviews', new Set([k('b')])).map((x) => x.title), [`review a/b#1 round 1 ${k('a')}`, `review a/b#1 round 1 ${k('c')}`]);
 });
 
 test('a review takes the lowest free slot, so the checkouts keep their paths', () => {
@@ -900,7 +900,7 @@ test("an implementation's result is what the runner did with the commits; the pu
 });
 
 test('a task session is launched with Claude in the tasks group, never asking for a model id that is none', () => {
-  const args = taskLaunchArgs({ taskGroup: 'hephaisto-agents/tasks', autoMode: true }, { model: 'claude-opus-5-5', title: 't' }, '/d', '/m');
+  const args = taskLaunchArgs({ taskGroup: 'hephaisto/tasks', autoMode: true }, { model: 'claude-opus-5-5', title: 't' }, '/d', '/m');
   assert.deepEqual(args.slice(0, 4), ['launch', '-t', 't', '-g']);
   assert.ok(args.includes('-auto-mode'));
   assert.deepEqual(args.slice(args.indexOf('-model'), args.indexOf('-model') + 2), ['-model', 'claude-opus-5-5']);

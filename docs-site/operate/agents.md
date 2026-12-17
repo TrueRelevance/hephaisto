@@ -63,7 +63,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    none - with a short human title after it since v0.17.0-rc3, see [session titles](#session-titles-v0-17-0-rc3) - - only where the repository is checked out on the machine, and one agent per repository
    at a time (`checkoutRoot` holds one checkout per repository), except in a planning repository
    (`sharedRepositories`, default `TrueRelevance/planning`), whose issues are worked on in other
-   repositories. Before that it **archives** the sessions of issues that are done (rc7) - not while
+   repositories. Before that it **removes** the sessions of issues that are done (rc7) - not while
    the issue's merge is followed into production - and **brings back** an archived or stopped
    session whose issue is work again: a deployment check at once, any other issue when messages
    from the planner wait (rc8). The agent is told to branch, implement,
@@ -86,7 +86,7 @@ with an agent, highest priority first. The runner reports the start, and Hephais
    An ask from the planner's *analyse and plan* (rc6; *ask Claude* until rc5) starts a session titled `owner/repo#n analysis <attempt>`
    in the checkout, beside the repository's agent if there is one. It investigates read-only and
    writes its answer to `~/.config/hephaisto-runner/analysis/<attempt>.json`; the next pass hands
-   that to `POST /api/runner/analysis` and archives the session. An answer file that is not JSON
+   that to `POST /api/runner/analysis` and removes the session. An answer file that is not JSON
    with a summary is kept as `.bad` and reported.
 5. **Investigates incidents** (v0.17.0, below). For each investigation Hephaisto hands out
    (`investigations` in the work) it starts a read-only session titled
