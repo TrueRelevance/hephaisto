@@ -40,6 +40,12 @@ import {
   finishedSessions,
   holdBack,
   isOneRun,
+  decidePacket,
+  isPacketTitle,
+  packetDocument,
+  packetTitle,
+  PACKET_DIFF_LINES,
+  type PacketAsk,
   liveTasks,
   ownerStop,
   isDown,
@@ -989,6 +995,30 @@ test('what counts as a live task, and when the owner has too much waiting', () =
 
 test('fixes, tasks and reviews in the agents\' group are not the agents\' sessions', () => {
   const k = 'a'.repeat(32);
-  for (const t of ['fix acme/api#7 round 1 for acme/api#3', `plan acme/api#3 ${k}`, `weekly review batch 1 of 3 ${k}`, `review acme/api#7 round 1 ${k}`]) assert.ok(isOneRun(t), t);
+  for (const t of ['fix acme/api#7 round 1 for acme/api#3', `plan acme/api#3 ${k}`, `weekly review batch 1 of 3 ${k}`, `review acme/api#7 round 1 ${k}`, `packet acme/api#7 ${k.slice(0, 12)}`]) assert.ok(isOneRun(t), t);
   for (const t of ['acme/api#3 OOM', `acme/api#3 analysis ${k}`, `shop/api investigation ${k}`, 'notes']) assert.ok(!isOneRun(t), t);
+});
+
+// --- packets
+
+test('a pull request gets one packet per head: not twice, not after a failure, again after a push', () => {
+  const ask = (number: number, headSha: string): PacketAsk => ({ repository: 'Acme/api', number, title: 't', url: `https://github.com/Acme/api/pull/${number}`, headSha });
+  const asks = [ask(1, H1), ask(2, H1)];
+  assert.equal(decidePacket(asks, {}, new Set())?.number, 1);
+  assert.equal(decidePacket(asks, { 'acme/api#1': H1 }, new Set())?.number, 2);
+  assert.equal(decidePacket(asks, { 'acme/api#1': H2, 'acme/api#2': H1 }, new Set())?.number, 1, 'a new head');
+  assert.equal(decidePacket([asks[0]!], {}, new Set([packetTitle(asks[0]!)])), null, 'it failed here');
+  assert.equal(decidePacket([ask(3, '')], {}, new Set()), null, 'no head');
+  assert.ok(isPacketTitle(packetTitle(asks[0]!)) && !isPacketTitle('packet list for the trip'));
+  assert.equal(parseTitle(packetTitle(asks[0]!)), null, 'no rule for an issue\'s session finds it');
+});
+
+test('a packet has every part, and carries the diff only when it is short', () => {
+  const packet = ['# x', '## What and why', '## What changed', '## Evidence', '## Risks and what was not checked', '## Decision', '- [ ] Approve'].join('\n');
+  assert.match(packetDocument(packet, '+a\n-b\n'), /## Appendix: the diff\n\n```diff\n\+a\n-b\n```\n$/);
+  assert.match(packetDocument(packet, '+```js\n'), /\n````diff\n\+```js\n````\n$/, 'a fence in the diff does not end the block');
+  assert.match(packetDocument(packet, '+a\n'.repeat(PACKET_DIFF_LINES + 1)), /The diff has 151 lines/);
+  assert.throws(() => packetDocument(packet.replace('## Evidence', ''), ''), /no ## Evidence/);
+  const prompt = promptTemplate('packet.md');
+  for (const part of ['## What and why', '## What changed', '## Evidence', '## Risks', '## Decision', '- [ ]']) assert.ok(prompt.includes(part), part);
 });

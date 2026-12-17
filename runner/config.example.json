@@ -19,6 +19,10 @@
   "maxTasks": 4,
   "waitingCommand": ["~/work/scripts/today", "--waiting"],
   "waitingLimit": 10,
+  "packets": {
+    "list": ["~/work/scripts/today", "--packets"],
+    "queue": ["~/work/scripts/boox", "queue"]
+  },
   "reviewConcurrency": 2,
   "reviewMinutes": 25
 }

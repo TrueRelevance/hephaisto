@@ -49,7 +49,7 @@ checkout, a launch that failed), *handed over; the runner starts it on its next 
 runner reported lately*. The same line is in the issue's details.
 
 An issue is **done** for the agents when it is closed or its Status reaches the last column: it
-is no longer work, and the runner archives its sessions - its own and analyses of it - which
+is no longer work, and the runner removes its sessions - its own and analyses of it - which
 frees the repository for the next one. While a check of its deployment runs, its session stays.
 
 With `autoStart`, a person can also say in advance that an agent may take an issue: a **Ready**
@@ -118,7 +118,7 @@ The issue page and the incident page have **open in Claude Code**: the runner op
 agent-deck session for it on the developer machine - no prompt, no message - for the owner to type
 into. It is in a group of its own, `ownerGroup` (`me`), so none of the agents' rules
 reach it: it counts toward no one-agent-per-repository, gets no message, review or check, and is
-never archived. It starts in the issue's checkout, an incident's in the checkout of the repository
+never removed. It starts in the issue's checkout, an incident's in the checkout of the repository
 bound to its workload (`codeFix.repositories`), else in `checkoutRoot`.
 
 When a session for the issue lives already - the owner's own, or the issue's agent's - the page
@@ -179,7 +179,7 @@ path, and no Job since rc25.
 4. It writes the arguments of its last two calls to `~/.config/hephaisto-runner/investigation/<attempt>.json`:
    `conclude` (findings citing step ids with verbatim excerpts, summary, confidence, code
    references) and `plan` (an action cites findings by their index). The next pass hands that to
-   `POST /api/runner/investigation` and archives the session.
+   `POST /api/runner/investigation` and removes the session.
 5. Hephaisto applies it through the investigation's own `conclude` and `propose_plan`: grounding,
    the plan and the policy engine are the in-process loop's, and a citation of anything but a
    step is discarded. The investigation's executor is `Runner` - *on the developer machine* on

@@ -83,7 +83,12 @@ Every `intervalSeconds` it
    request, ready for review, with the session's description and `Part of owner/repo#n`.
    `taskConcurrency` tasks run at once. A task waits in Hephaisto until a runner takes it; a
    Hephaisto restart forgets it, and the attempt or batch fails;
-9. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
+9. writes a **packet** for each pull request `packets.list` names: the two pages the owner decides from
+   on the e-reader. A read-only Claude session in `reviewGroup`, titled `packet owner/repo#n <head>`, writes it from
+   the pull request, its reviews, its issue and its checks (`prompts/packet.md`); the runner checks that every part
+   is there, appends a diff of up to 150 lines, refuses one that carries a credential, and gives it to
+   `packets.queue`. One per head, one at a time, in a review slot's place;
+10. reports the sessions to Hephaisto (`POST /api/runner/report`), shown on `/agents` - the
    owner's group as `owned`.
 
 An investigation session calls the investigation's own tools through the runner:
@@ -131,6 +136,7 @@ runner/start.sh                            # in tmux, for good
 | `fixGroup` | the agent-deck group of the fix sessions that answer a round of reviews (default: `group`, rc26); their titles keep the agents' rules off them |
 | `maxTasks` | live sessions of work - issues, fixes, tasks - above which no new issue and no new task starts (default 4). Fixes, deployment checks, analyses and investigations are never held back |
 | `waitingCommand`, `waitingLimit` | a command that prints how many things wait for the owner (`["~/work/scripts/today", "--waiting"]`), asked every ten minutes; above the limit (default 10) no new issue and no new task starts |
+| `packets` | `{"list": [...], "queue": [...]}`: the commands that name the pull requests needing a packet and take a finished one. Without it none are written |
 | `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 

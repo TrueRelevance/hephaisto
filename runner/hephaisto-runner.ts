@@ -100,6 +100,11 @@ export interface Config {
   /** Above this many things waiting for the owner, nothing new starts. */
   waitingLimit: number;
   /**
+   * The packets the owner decides pull requests from: `list` prints the pull requests that need
+   * one (JSON, PacketAsk[]), `queue` takes a packet's file and `--target <url>`. Null: none are written.
+   */
+  packets: { list: string[]; queue: string[] } | null;
+  /**
    * The agent-deck group of the fix sessions (rc26): one fresh session per review hand-off, in the
    * pull request's checkout, instead of the issue's long-lived session. None of the agents' rules
    * reaches it by name; the runner holds the issue's session while one lives.
@@ -420,6 +425,8 @@ export interface State {
   messages?: Record<string, number[]>;
   /** The fix sessions started, by title: whose reviews they carry and how often the round stopped unanswered (rc29). */
   fixes?: Record<string, FixRecord>;
+  /** The head each pull request's last packet was written for, by `owner/repo#n` in lower case. */
+  packets?: Record<string, string>;
 }
 
 /** A fix session as the runner started it: the issue's session its reviews were handed for, and which (rc29). */
@@ -1204,6 +1211,7 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
     maxTasks: raw.maxTasks ?? 4,
     waitingCommand: raw.waitingCommand ?? null,
     waitingLimit: raw.waitingLimit ?? 10,
+    packets: raw.packets ?? null,
     fixGroup: raw.fixGroup ?? raw.group ?? 'hephaisto/tasks',
   };
   if (!/^https?:\/\//.test(cfg.hephaistoUrl)) throw new Error(`hephaistoUrl is not set: put it in ${path} or HEPHAISTO_URL`);
@@ -1213,9 +1221,9 @@ export function loadConfig(path = join(CONFIG_DIR, 'config.json')): Config {
 function loadState(): State {
   try {
     const state = JSON.parse(readFileSync(join(CONFIG_DIR, 'state.json'), 'utf8')) as State;
-    return { handed: state.handed ?? {}, messages: state.messages ?? {}, fixes: state.fixes ?? {} };
+    return { handed: state.handed ?? {}, messages: state.messages ?? {}, fixes: state.fixes ?? {}, packets: state.packets ?? {} };
   } catch {
-    return { handed: {}, messages: {}, fixes: {} };
+    return { handed: {}, messages: {}, fixes: {}, packets: {} };
   }
 }
 
@@ -1293,7 +1301,7 @@ async function waitingForOwner(cfg: Config): Promise<number | null> {
  * A session of the runner's that follows no issue by itself: a fix, a task, a review. They may
  * share the agents' group, and their title is what keeps the agents' rules off them.
  */
-export const isOneRun = (title: string): boolean => !!(parseFixTitle(title) || parseTaskTitle(title) || parseReviewTitle(title));
+export const isOneRun = (title: string): boolean => !!(parseFixTitle(title) || parseTaskTitle(title) || parseReviewTitle(title) || isPacketTitle(title));
 
 /** The agents' sessions: the issues', analyses and investigations. */
 async function agentSessions(cfg: Config): Promise<DeckSession[]> {
@@ -1879,7 +1887,8 @@ async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Prom
     log(`removing ${s.title}: no review runs in it here${cfg.dryRun ? ' (dry run)' : ''}`);
     if (!cfg.dryRun) await remove(s.id).catch((e) => log(`it could not be removed: ${(e as Error).message.split('\n')[0]}`));
   }
-  for (const ask of decideReviews(asks, new Set(reviewing.keys()), cfg.reviewConcurrency)) {
+  // A packet's session takes a review slot's place while it runs.
+  for (const ask of decideReviews(asks, new Set(reviewing.keys()), cfg.reviewConcurrency - (packeting ? 1 : 0))) {
     const ref = `${ask.repository}#${ask.number}`;
     log(`taking the review of ${ref} by ${ask.modelLabel}${ask.second ? ' (second opinion)' : ''}${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;
@@ -1901,6 +1910,117 @@ async function startReviews(cfg: Config, token: string, asks: ReviewAsk[]): Prom
         }),
     );
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Packets: a pull request whose reviews are over goes to the owner as two pages to decide from.
+// Which ones need one, and where a packet goes, are commands of the workspace; a session writes it.
+
+/** A pull request that needs a packet, as `packets.list` prints it. */
+export interface PacketAsk {
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  headSha: string;
+}
+
+export const PACKET_DIR = join(CONFIG_DIR, 'packets');
+/** A diff up to this many lines is appended to its packet. */
+export const PACKET_DIFF_LINES = 150;
+const PACKETS_EVERY_MS = 10 * 60_000;
+const PACKET_MINUTES = 15;
+
+export const packetTitle = (a: Pick<PacketAsk, 'repository' | 'number' | 'headSha'>): string => `packet ${a.repository}#${a.number} ${a.headSha.slice(0, 12)}`;
+export const isPacketTitle = (title: string): boolean => /^packet [A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[1-9][0-9]* [0-9a-f]{12}$/.test(title.trim());
+const packetKey = (a: PacketAsk): string => `${a.repository}#${a.number}`.toLowerCase();
+
+/** The next pull request to write a packet for: one whose head has none and did not fail here before. */
+export function decidePacket(asks: PacketAsk[], written: Record<string, string>, failed: Set<string>): PacketAsk | null {
+  return asks.find((a) => /^[0-9a-f]{40}$/.test(a.headSha) && written[packetKey(a)] !== a.headSha && !failed.has(packetTitle(a))) ?? null;
+}
+
+/** The document for the queue: the session's packet, checked, and the diff behind it when it is short. A thrown error says what is missing. */
+export function packetDocument(text: string, diff: string): string {
+  const missing = ['## What and why', '## What changed', '## Evidence', '## Risks', '## Decision', '- [ ]'].filter((part) => !text.includes(part));
+  if (missing.length) throw new Error(`the packet has no ${missing.join(', ')}`);
+  const lines = diff.trimEnd().split('\n');
+  // A fence longer than any run of backticks in the diff, or the diff would end it.
+  const fence = '`'.repeat(Math.max(3, ...(diff.match(/`+/g) ?? []).map((m) => m.length + 1)));
+  const appendix = diff.trim() && lines.length <= PACKET_DIFF_LINES ? `${fence}diff\n${lines.join('\n')}\n${fence}` : `The diff has ${lines.length} lines, too many for paper. Read it on GitHub when the packet is not enough.`;
+  return `${text.trim()}\n\n## Appendix: the diff\n\n${appendix}\n`;
+}
+
+let packeting: Promise<void> | null = null;
+let packetsAsked = 0;
+const packetsFailed = new Set<string>();
+
+/** One packet: a read-only session writes it, the runner checks it and puts it in the owner's queue. Never throws. */
+async function runPacket(cfg: Config, state: State, ask: PacketAsk): Promise<void> {
+  const title = packetTitle(ask);
+  const ref = `${ask.repository}#${ask.number}`;
+  const dir = join(PACKET_DIR, 'work');
+  const file = join(dir, `${ask.repository.split('/')[1]}-${ask.number}.md`);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    const promptFile = join(dir, 'prompt.md');
+    writeFileSync(
+      promptFile,
+      renderTemplate(promptTemplate('packet.md'), {
+        ref,
+        url: ask.url,
+        title: ask.title,
+        head_sha: ask.headSha,
+        checkout: checkoutOf(cfg, ask.repository) ?? '(none on this machine)',
+        answer_file: file,
+      }),
+    );
+    log(`writing the packet of ${ref} at ${ask.headSha.slice(0, 12)}, in session "${title}" (${cfg.reviewGroup})`);
+    await withMessageFile(taskStartMessage(promptFile), (msg) =>
+      run('agent-deck', ['launch', '-t', title, '-g', cfg.reviewGroup, '-c', 'claude', '-no-parent', '-no-assert-done', '-trust-folder', ...(cfg.autoMode ? ['-auto-mode'] : []), '-message-file', msg, '-q', dir], { timeout: 180_000 }),
+    );
+    const deadline = Date.now() + PACKET_MINUTES * 60_000;
+    while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5_000));
+    if (!existsSync(file)) throw new Error(`the session wrote no packet within ${PACKET_MINUTES} minutes`);
+    const { stdout: diff } = await run('gh', ['pr', 'diff', ask.url], { maxBuffer: 50 * 1024 * 1024, timeout: 120_000 });
+    const text = packetDocument(readFileSync(file, 'utf8'), diff);
+    const leaked = secretsIn(text, [cfg.cloudflareAccess?.clientSecret ?? '', await ghToken().catch(() => '')]);
+    if (leaked.length) throw new Error(`the packet was not queued: it carries ${leaked.join(' and ')}`);
+    writeFileSync(file, text);
+    const [command, ...args] = cfg.packets!.queue.map(expand) as [string, ...string[]];
+    await run(command, [...args, file, '--target', ask.url], { timeout: 120_000 });
+    (state.packets ??= {})[packetKey(ask)] = ask.headSha;
+    saveState(state);
+    log(`the packet of ${ref} is queued for the owner's next batch`);
+  } catch (e) {
+    // Not tried again for this head until the runner restarts.
+    packetsFailed.add(title);
+    log(`the packet of ${ref} could not be written: ${(e as Error).message.split('\n')[0]}`);
+  } finally {
+    await removeSession(title, cfg.reviewGroup);
+  }
+}
+
+/** Starts the next packet in the background: one at a time, in a review slot's place, the list asked every ten minutes. */
+async function startPackets(cfg: Config, state: State): Promise<void> {
+  if (!cfg.packets || packeting) return;
+  for (const s of await allDeckSessions()) {
+    if (s.group !== cfg.reviewGroup || !isPacketTitle(s.title)) continue;
+    log(`removing ${s.title}: no packet is written in it here${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (!cfg.dryRun) await remove(s.id);
+  }
+  if (reviewing.size >= cfg.reviewConcurrency || Date.now() - packetsAsked < PACKETS_EVERY_MS) return;
+  const [command, ...args] = cfg.packets.list.map(expand) as [string, ...string[]];
+  const asks = JSON.parse((await run(command, args, { timeout: 120_000 })).stdout) as PacketAsk[];
+  const next = decidePacket(asks, state.packets ?? {}, packetsFailed);
+  // More may be due: the next pass asks again once this one is done.
+  if (!next) packetsAsked = Date.now();
+  if (!next) return;
+  if (cfg.dryRun) return log(`would write the packet of ${next.repository}#${next.number} (dry run)`);
+  packeting = runPacket(cfg, state, next).finally(() => {
+    packeting = null;
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2648,6 +2768,15 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     await startReviews(cfg, token, work.reviews ?? []);
   } catch (e) {
     problems.push(`the reviews could not be looked after: ${(e as Error).message.split('\n')[0]}`);
+  }
+
+  // --- 2c'. the packets the owner decides from, once a pull request's reviews are over
+  try {
+    await startPackets(cfg, state);
+  } catch (e) {
+    packetsAsked = Date.now();
+    problems.push(`the packets could not be looked after: ${(e as Error).message.split('\n')[0]}`);
+    log(`the packets could not be looked after: ${(e as Error).message.split('\n')[0]}`);
   }
 
   // --- 2d. tasks (rc25): code-fix plans and implementations and weekly review batches, each an
