@@ -77,7 +77,7 @@ const COUPON_BASE = L(
 
 const BASE = {
   'README.md': '# shop\n\nPrices for a small shop. `npm test` runs node --test.\n',
-  'CLAUDE.md': '# shop\n\nTypeScript, run with node directly. Prices are whole cents. A percentage of a price is `percentOf` from `src/money.ts`, never computed by hand. Coupons come from `parseCoupon`.\n',
+  'AGENTS.md': '# shop\n\nTypeScript, run with node directly. Prices are whole cents. A percentage of a price is `percentOf` from `src/money.ts`, never computed by hand. Coupons come from `parseCoupon`.\n',
   'package.json': '{ "name": "shop", "type": "module", "scripts": { "test": "node --test" } }\n',
   'src/money.ts': L(
     '/** Prices are whole cents. `percentOf` is `percent` percent of an amount in cents, rounded half up to a whole cent. */',

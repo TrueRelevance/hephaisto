@@ -908,6 +908,10 @@ export function ownedReports(owned: DeckSession[]): OwnedReport[] {
   }));
 }
 
+/** Codex as a second pair of hands (owner, 2026-12-16): Claude may give it a part, and answers for the result. */
+const CODEX_HINT =
+  '   A self-contained part may go to Codex, when that is faster: codex exec -s workspace-write -C <checkout> "<what, which files, how to check it, do not commit>" < /dev/null. It has no network. Read its diff, run the tests yourself and commit it yourself: you answer for it.';
+
 /** What a new agent is told. The issue's own text it reads from GitHub itself. */
 export function startPrompt(item: WorkItem, reviewer: string | null, messages: AgentMessage[] = []): string {
   const ref = `${item.repository}#${item.number}`;
@@ -929,10 +933,11 @@ export function startPrompt(item: WorkItem, reviewer: string | null, messages: A
     '',
     `Read it first, with its comments: gh issue view ${item.number} -R ${item.repository} --comments`,
     '',
-    'Then, following this repository\'s CLAUDE.md (and the workspace\'s, if there is one above it):',
+    'Then, following this repository\'s AGENTS.md (CLAUDE.md where there is none; and the workspace\'s, if there is one above it):',
     `1. Pull the default branch and branch from it: agent/${item.number}-<a few words>.`,
     '2. Implement what the issue asks. Keep the change to what it asks.',
-    '3. Run the repository\'s tests and checks, and verify the change the way its CLAUDE.md says.',
+    '3. Run the repository\'s tests and checks, and verify the change the way its AGENTS.md says.',
+    CODEX_HINT,
     `4. Commit, push, and open ONE pull request, ready for review (not a draft), assigned to you, whose description says "Part of ${ref}" - never "Closes" or "Fixes": the issue is closed by a person once the deployment is checked - and what you verified.`,
     '',
     `The pull request is reviewed independently by Hephaisto${reviewer ? ` (GitHub account ${reviewer})` : ''}. When its review arrives you will be told here; answer every comment then - fix and push, or reply on the thread why not.`,
@@ -1167,7 +1172,7 @@ export function fixPrompt(a: { issue: string; issueUrl: string; pr: PullRequest;
     '- One about input the stored data cannot produce, or about behaviour that is already on the default branch and that this pull request does not make worse: do not build it; reply on its thread why.',
     '- A remark that starts with "Non-blocking:" is your choice: take it only when it is small and clearly right.',
     '',
-    "Keep the change to what the findings need, follow the repository's CLAUDE.md, and run its tests and checks.",
+    "Keep the change to what the findings need, follow the repository's AGENTS.md (CLAUDE.md where there is none), and run its tests and checks.",
     'Then commit and push ONCE, at the end: every push is a new head, and a new head is reviewed again. Never merge the pull request, never push to the default branch.',
     ...(a.final ? ['', "This was the reviewer's last round: after your push a person takes over."] : []),
     '',

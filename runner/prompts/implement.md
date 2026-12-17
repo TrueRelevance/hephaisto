@@ -23,8 +23,11 @@ A person approved the plan in `{{request_file}}` (its `plan`). Carry it out.
    refactors, renames, extra features, dependency or Cait-pin changes unless a step says so.
 3. Where the repository has a test project, add or adjust a hermetic test that exercises the
    changed behaviour. Where there is none, do not create one.
-4. Build and run the tests the way the repository's CLAUDE.md says. Report what you ran and its
+4. Build and run the tests the way the repository's AGENTS.md says (CLAUDE.md where there is none). Report what you ran and its
    exit code.
+   A self-contained step may go to Codex when that is faster: `codex exec -s workspace-write -C {{repo_dir}}
+   "<what, which files, how to check it, do not commit>" < /dev/null`. It has no network. Read its diff, run the
+   tests yourself and commit it yourself: you answer for it.
 5. Commit as you go, one commit per plan step, `type(scope): lowercase clause`, and end every
    commit message with:
 
