@@ -140,7 +140,26 @@ public sealed partial class DeploymentTracker(
 
     /// <summary>Every commit followed, newest first.</summary>
     public IReadOnlyList<DeploymentView> Recent =>
-        [.. followed.Values.Select(f => f.View(ChecksOf(f))).OrderByDescending(v => v.Steps.Count > 0 ? v.Steps[^1].At : DateTimeOffset.MinValue)];
+        Overtaken([.. followed.Values.Select(f => f.View(ChecksOf(f))).OrderByDescending(v => v.Steps.Count > 0 ? v.Steps[^1].At : DateTimeOffset.MinValue)]);
+
+    /// <summary>
+    /// A commit that failed or was given up on is done once a newer commit of its repository has
+    /// rolled out (hephaisto#353): that image carries its change. One overtaken by the next merge
+    /// within minutes never runs in a pod of its own, so it was always given up and stayed the
+    /// owner's for a week, as did a CI failure a later build had fixed.
+    /// </summary>
+    public static IReadOnlyList<DeploymentView> Overtaken(IReadOnlyList<DeploymentView> views)
+    {
+        ArgumentNullException.ThrowIfNull(views);
+
+        static DateTimeOffset First(DeploymentView v) => v.Steps.Count > 0 ? v.Steps[0].At : DateTimeOffset.MinValue;
+
+        return [.. views.Select(v => v.State is "failed" or "given up"
+            && views.Where(n => n.RolledOutAt is not null && First(n) > First(v) && string.Equals(n.Repository, v.Repository, StringComparison.OrdinalIgnoreCase))
+                .MinBy(First) is { } newer
+                ? v with { State = "done", Problem = $"overtaken: {newer.Short} rolled out after it, with its change" }
+                : v)];
+    }
 
     /// <summary>The waits of <paramref name="f"/>'s checks, or null when none will be asked: the same conditions as the tick's.</summary>
     private DeploymentChecks? ChecksOf(Followed f)

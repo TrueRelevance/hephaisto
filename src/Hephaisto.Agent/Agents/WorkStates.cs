@@ -131,11 +131,18 @@ public static class WorkStates
     {
         ArgumentNullException.ThrowIfNull(d);
 
-        foreach (var (check, asked, answer) in new[] { ("startup", d.StartupAskedAt, notes?.Startup), ("settled", d.SettledAskedAt, notes?.Settled) })
+        // The newest answered check decides (hephaisto#353): a startup check that was "too early to
+        // tell" is over once the settled check said works.
+        foreach (var (check, asked, answer) in new[] { ("settled", d.SettledAskedAt, notes?.Settled), ("startup", d.StartupAskedAt, notes?.Startup) })
         {
-            if (asked is { } at && answer is { } said && said.At >= at && !Works(said.Result))
+            if (asked is { } at && answer is { } said && said.At >= at)
             {
-                return new("check found something", TodayTurn.You, $"the {check} check of {d.Short}: {said.Result}");
+                if (!Works(said.Result))
+                {
+                    return new("check found something", TodayTurn.You, $"the {check} check of {d.Short}: {said.Result}");
+                }
+
+                break;
             }
         }
 

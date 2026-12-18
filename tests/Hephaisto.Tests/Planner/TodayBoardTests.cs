@@ -214,6 +214,51 @@ public sealed class TodayBoardTests
     }
 
     [Fact]
+    public void The_newest_answered_check_decides_a_startup_check_too_early_to_tell_is_over_once_the_settled_one_works()
+    {
+        // hephaisto#353: three merged pull requests stayed under "needs you" for days, their startup
+        // check "too early to tell", their settled check "works".
+        var settled = new DeploymentView("acme/web", "abc1234def", "settled check asked", [], [], ["acme/web#7"], "1 of 1", Now.AddMinutes(-30), Now.AddMinutes(-25), Now.AddMinutes(-5), null);
+        var early = new IssueNotes(null, false, "Settled check: works", Now.AddMinutes(-1), null,
+            new CheckNote("too early to tell. Started cleanly", Now.AddMinutes(-20), null), new CheckNote("works", Now.AddMinutes(-1), null));
+
+        WorkStates.Deployment(settled, early).Should().Match<WorkState>(w => w.Done && w.State == "deployed");
+        WorkStates.OfPull(Pull(9, PullRequestReviewState.Merged), settled, 5, early).Done.Should().BeTrue();
+        WorkStates.Deployment(settled, early with { Settled = null })
+            .Should().Match<WorkState>(w => w.Turn == TodayTurn.You && w.Why!.Contains("startup check"), "while the settled check is not answered, the startup answer stands");
+        WorkStates.Deployment(settled, early with { Startup = new CheckNote("works", Now.AddMinutes(-20), null), Settled = new CheckNote("looks wrong", Now.AddMinutes(-1), null) })
+            .Should().Match<WorkState>(w => w.Turn == TodayTurn.You && w.Why!.Contains("settled check"));
+    }
+
+    [Fact]
+    public void A_failed_or_given_up_commit_is_done_once_a_newer_commit_of_its_repository_rolled_out()
+    {
+        // hephaisto#353: one overtaken by the next merge within minutes never ran in a pod of its
+        // own and was given up; a CI failure a later build fixed stayed the owner's.
+        static DeploymentView At(string repository, string sha, string state, DateTimeOffset first, DateTimeOffset? rolledOut = null) =>
+            new(repository, sha, state, [new DeploymentStep("build", first, null, null)], [], [], null, rolledOut, null, null, state is "failed" or "given up" ? "not rolled out in time" : null);
+
+        var givenUp = At("acme/web", "aaaaaaa1", "given up", Now.AddHours(-10));
+        var failed = At("acme/web", "bbbbbbb2", "failed", Now.AddHours(-9));
+        var newer = At("ACME/web", "ccccccc3", "settled check asked", Now.AddHours(-8), Now.AddHours(-7));
+        var older = At("acme/web", "ddddddd4", "done", Now.AddHours(-12), Now.AddHours(-11));
+        var other = At("acme/api", "eeeeeee5", "failed", Now.AddHours(-10));
+
+        var views = DeploymentTracker.Overtaken([givenUp, failed, newer, older, other]);
+
+        views.Where(v => v.Repository == "acme/web" && v.Sha is "aaaaaaa1" or "bbbbbbb2").Should().AllSatisfy(v =>
+        {
+            v.State.Should().Be("done");
+            v.Problem.Should().Contain("ccccccc");
+        });
+        views.Single(v => v.Sha == "eeeeeee5").State.Should().Be("failed", "no newer commit of its own repository rolled out");
+        DeploymentTracker.Overtaken([failed, At("acme/web", "fffffff6", "building", Now.AddHours(-1))]).Single(v => v.Sha == "bbbbbbb2").State
+            .Should().Be("failed", "a newer commit only counts once it rolled out");
+        DeploymentTracker.Overtaken([failed, older]).Single(v => v.Sha == "bbbbbbb2").State.Should().Be("failed", "an older rollout does not carry its change");
+        WorkStates.OfPull(Pull(9, PullRequestReviewState.Merged), views.Single(v => v.Sha == "aaaaaaa1"), 5).Done.Should().BeTrue();
+    }
+
+    [Fact]
     public void The_notes_are_read_for_the_issues_of_every_followed_commit_not_only_todays()
     {
         // hephaisto#333, rc8's rollout on 2026-12-07: the tracker took back 27 commits of the week, the
