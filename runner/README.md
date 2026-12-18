@@ -148,6 +148,13 @@ runner/start.sh                            # in tmux, for good
 | `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |
 
+agent-deck has a cap of its own per group (`max_concurrent`, 1 for a new group), and an issue's
+session holds a place while its issue is open, idle too. A launch into a full group is only
+queued, and a queued session never starts by itself (#351). So the runner keeps the limits above
+and lifts agent-deck's cap on its groups (`group`, `taskGroup`, `fixGroup`, `reviewGroup`: 0, no
+cap) when it starts. A group that does not exist yet is lifted on a later pass. A session that is
+queued anyway is started on the next pass, with its launch message. The owner's group is left alone.
+
 Its credential is `gh auth token`, sent to Hephaisto as a bearer token. Hephaisto asks GitHub
 whose it is and accepts the login only when it is in `github.agents.logins`; it keeps no token.
 

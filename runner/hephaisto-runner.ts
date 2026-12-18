@@ -1298,6 +1298,44 @@ async function deckSessions(group: string): Promise<DeckSession[]> {
   return (await allDeckSessions()).filter((s) => s.group === group || s.group.endsWith(`/${group}`));
 }
 
+/** The agent-deck groups the runner launches its own sessions into: not the owner's. */
+export function runnerGroups(cfg: Pick<Config, 'group' | 'taskGroup' | 'fixGroup' | 'reviewGroup'>): string[] {
+  return [...new Set([cfg.group, cfg.taskGroup, cfg.fixGroup, cfg.reviewGroup])];
+}
+
+/**
+ * Sessions agent-deck only queued (#351): its cap on the group was full at the launch, and such a
+ * session never starts by itself. `agent-deck session start` runs it with its launch message.
+ */
+export function queuedSessions(sessions: DeckSession[], groups: string[]): DeckSession[] {
+  return sessions.filter((s) => !s.archived && s.status === 'queued' && groups.some((g) => s.group === g || s.group.endsWith(`/${g}`)));
+}
+
+/** The groups whose agent-deck cap is lifted already, in this process. */
+const uncapped = new Set<string>();
+
+/**
+ * Lifts agent-deck's cap on the runner's groups (#351): the runner keeps its own limits, and an
+ * issue's session holds a place there while its issue is open, idle too. A group that does not
+ * exist yet is tried again on the next pass.
+ */
+async function uncapGroups(cfg: Config, problems: string[]): Promise<void> {
+  for (const group of runnerGroups(cfg).filter((g) => !uncapped.has(g))) {
+    try {
+      const shown = JSON.parse((await run('agent-deck', ['group', 'show', group, '--json'], { timeout: 60_000 })).stdout) as { max_concurrent?: number };
+      if (shown.max_concurrent !== 0) {
+        log(`lifting agent-deck's cap of ${shown.max_concurrent} on group ${group}: the runner keeps its own limits${cfg.dryRun ? ' (dry run)' : ''}`);
+        if (cfg.dryRun) continue;
+        await run('agent-deck', ['group', 'update', group, '--max-concurrent', '0', '-q'], { timeout: 60_000 });
+      }
+      uncapped.add(group);
+    } catch (e) {
+      if (/NOT_FOUND|not found/.test(`${(e as { stdout?: string }).stdout ?? ''}`)) continue;
+      problems.push(`agent-deck's cap on group ${group} could not be lifted: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+}
+
 const WAITING_EVERY_MS = 10 * 60_000;
 let waitingAsked = 0;
 let waitingCount: number | null = null;
@@ -2595,6 +2633,18 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     const p = expand(configured ?? join(cfg.checkoutRoot, repository.split('/')[1]!));
     return existsSync(join(p, '.git')) ? p : null;
   };
+
+  // --- 0. agent-deck's cap off the runner's groups, and what it only queued started (#351)
+  await uncapGroups(cfg, problems);
+  for (const s of queuedSessions(await allDeckSessions(), runnerGroups(cfg))) {
+    log(`starting ${s.title}: agent-deck only queued it${cfg.dryRun ? ' (dry run)' : ''}`);
+    if (cfg.dryRun) continue;
+    try {
+      await run('agent-deck', ['session', 'start', s.id], { timeout: 120_000 });
+    } catch (e) {
+      problems.push(`${s.title}: agent-deck only queued it, and it could not be started: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
 
   // --- 0a. an issue's session in another group is moved into the runner's (#332): a second one
   // could never be launched beside it

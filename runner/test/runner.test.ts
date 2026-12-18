@@ -51,6 +51,8 @@ import {
   type PacketAsk,
   liveTasks,
   ownerStop,
+  queuedSessions,
+  runnerGroups,
   isDown,
   ownedReports,
   renames,
@@ -1009,6 +1011,13 @@ test('what counts as a live task, and when the owner has too much waiting', () =
   assert.equal(ownerStop(10, 10), null);
   assert.match(ownerStop(11, 10)!, /11 things wait/);
   assert.equal(ownerStop(null, 10), null, 'a count nobody could read stops nothing');
+});
+
+test('agent-deck\'s cap is lifted on the runner\'s groups, and what it only queued is started (#351)', () => {
+  assert.deepEqual(runnerGroups({ group: 'h/tasks', taskGroup: 'h/tasks', fixGroup: 'h/tasks', reviewGroup: 'h/reviews' }), ['h/tasks', 'h/reviews'], 'each group once, not the owner\'s');
+  const at = (group: string, status: string, archived = false): DeckSession => ({ ...session('acme/api#1', status, archived), group });
+  const queued = queuedSessions([at('h/tasks', 'queued'), at('h/tasks', 'idle'), at('h/tasks', 'queued', true), at('me', 'queued'), at('x/h/reviews', 'queued')], ['h/tasks', 'h/reviews']);
+  assert.deepEqual(queued.map((s) => [s.group, s.status, !!s.archived]), [['h/tasks', 'queued', false], ['x/h/reviews', 'queued', false]], 'not an archived one, not the owner\'s');
 });
 
 test('fixes, tasks and reviews in the agents\' group are not the agents\' sessions', () => {
