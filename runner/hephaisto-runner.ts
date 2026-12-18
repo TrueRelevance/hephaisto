@@ -1311,6 +1311,28 @@ export function queuedSessions(sessions: DeckSession[], groups: string[]): DeckS
   return sessions.filter((s) => !s.archived && s.status === 'queued' && groups.some((g) => s.group === g || s.group.endsWith(`/${g}`)));
 }
 
+/** How often the runner updates Codex: `codex update` takes most of a minute even when it is current. */
+export const CODEX_UPDATE_EVERY_MS = 60 * 60_000;
+let codexUpdated = 0;
+
+/**
+ * Keeps Codex current (#352): its sessions start with the update check off, since an "Update
+ * available" prompt held every review session until agent-deck gave up on it. So the runner
+ * updates Codex itself, at most once an hour. A failed update leaves the version that runs.
+ */
+async function updateCodex(cfg: Config): Promise<void> {
+  if (cfg.dryRun || Date.now() - codexUpdated < CODEX_UPDATE_EVERY_MS) return;
+  codexUpdated = Date.now();
+  try {
+    const before = (await run(cfg.codex, ['--version'], { timeout: 60_000 })).stdout.trim();
+    await run(cfg.codex, ['update'], { timeout: 300_000 });
+    const after = (await run(cfg.codex, ['--version'], { timeout: 60_000 })).stdout.trim();
+    if (after !== before) log(`Codex updated: ${before} -> ${after}`);
+  } catch (e) {
+    log(`Codex could not be updated, the installed one stays: ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+
 /** The groups whose agent-deck cap is lifted already, in this process. */
 const uncapped = new Set<string>();
 
@@ -1687,7 +1709,7 @@ export function reviewLaunchArgs(
   const tool =
     reviewTool(model) === 'claude'
       ? ['-c', 'claude', ...(model ? ['-model', model] : []), '-effort', effort, ...(cfg.autoMode ? ['-auto-mode'] : [])]
-      : ['-c', `${cfg.codex} -s workspace-write -a never --add-dir ${outDir} -m ${model} -c model_reasoning_effort=${effort}`];
+      : ['-c', `${cfg.codex} -s workspace-write -a never --add-dir ${outDir} -m ${model} -c model_reasoning_effort=${effort} -c check_for_update_on_startup=false`];
   return ['launch', '-t', title, '-g', cfg.reviewGroup, '-no-parent', '-no-assert-done', '-trust-folder', ...tool, '-message-file', messageFile, '-q', repoDir];
 }
 
@@ -2634,8 +2656,9 @@ export async function pass(cfg: Config, state: State): Promise<void> {
     return existsSync(join(p, '.git')) ? p : null;
   };
 
-  // --- 0. agent-deck's cap off the runner's groups, and what it only queued started (#351)
+  // --- 0. agent-deck's cap off the runner's groups, Codex current (#352), and what agent-deck only queued started (#351)
   await uncapGroups(cfg, problems);
+  await updateCodex(cfg);
   for (const s of queuedSessions(await allDeckSessions(), runnerGroups(cfg))) {
     log(`starting ${s.title}: agent-deck only queued it${cfg.dryRun ? ' (dry run)' : ''}`);
     if (cfg.dryRun) continue;

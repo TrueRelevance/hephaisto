@@ -692,7 +692,7 @@ test('a review is a session in the reviews group, in its slot\'s checkout, answe
 
   const codex = reviewLaunchArgs(CFG, { model: 'gpt-6.2-astra', effort: 'high"; rm -rf' }, 'T', '/s/repo', '/s/out', '/m.txt');
   const cmd = codex[codex.indexOf('-c') + 1]!;
-  assert.equal(cmd, 'codex -s workspace-write -a never --add-dir /s/out -m gpt-6.2-astra -c model_reasoning_effort=high', 'sandboxed, never asking; an odd effort is not passed on');
+  assert.equal(cmd, 'codex -s workspace-write -a never --add-dir /s/out -m gpt-6.2-astra -c model_reasoning_effort=high -c check_for_update_on_startup=false', 'sandboxed, never asking, no update prompt; an odd effort is not passed on');
   assert.ok(!codex.includes('-auto-mode'));
   assert.throws(() => reviewLaunchArgs(CFG, { model: 'gpt; rm -rf ~', effort: 'high' }, 'T', '/r', '/o', '/m'), /is not one/);
 });
