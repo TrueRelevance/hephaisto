@@ -849,6 +849,15 @@ github:
     skipAuthors: []
     # owner/repo entries an owner/* leaves out: neither listed nor reviewed.
     skipRepositories: []
+    # Light review (#362): a pull request of `repository` whose every changed file matches one of
+    # `paths` - an analysis, a plan, docs - gets ONE advisory round: no second opinion, its verdict
+    # posted as a comment (never changes requested), and the ready label right after it. A pull
+    # request that also touches any other file gets the normal review. A path is a glob from the
+    # repository's root: `*` within one name, `**` any number of directories, matched whole -
+    # "*.md" is the Markdown files at the root, "**/*.md" every one. Empty: no light reviews.
+    #   - repository: acme/planning
+    #     paths: ["analyses/**", "docs/**", "*.md"]
+    light: []
     # Off: a verdict of approve is posted as a comment, so the agent's account never counts
     # toward a branch protection's required approvals.
     approve: false

@@ -1450,6 +1450,29 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$"
               }
             },
+            "light": {
+              "type": "array",
+              "description": "#362: a pull request of the repository whose every changed file matches one of the paths (globs: *, **) gets one advisory round - no second opinion, a comment for a verdict, ready right after it.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["repository", "paths"],
+                "properties": {
+                  "repository": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            },
             "approve": {
               "type": "boolean",
               "description": "Post a verdict of approve as an approval. Off: as a comment, so the agent never counts toward required approvals."

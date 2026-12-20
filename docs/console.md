@@ -114,6 +114,11 @@ dashboards in Grafana. Hephaisto is the screen in front of them.
   (`node --test runner/test/runner.test.ts`). Against the stand-in, whose `/user` answers the bot for any
   token, run it with `HEPHAISTO_RUNNER_TOKEN=<20+ characters>` and `HEPHAISTO_RUNNER_DRY_RUN=1` -
   never send the owner's `gh` token to the dev cluster.
+- **A light review is decided per head from the change's files** (#362): a repository with `Light`
+  paths has its pull request's files read for every new head (one that cannot be read waits); when
+  every file matches, the round limit is 1 (`MaxRounds(light)`), `SecondWanted` is false and the
+  verdict is posted as a comment. Nothing new is stored: `KnownReviews.Light` holds it for the head,
+  and a restart reads the files again. A light review that asks for changes is `HandedOver`.
 - **A review's comments are held to the diff's new-side lines** by the hunk header's counts (the runner's
   `commentableLines`), and what does not fit moves into the summary.
 

@@ -21,6 +21,7 @@ import {
   type InvestigationAsk,
   type PullRequest,
   type Review,
+  type State,
   type WorkItem,
   agentMessages,
   analysisPrompt,
@@ -42,6 +43,7 @@ import {
   isOneRun,
   decidePacket,
   noteTarget,
+  noteReply,
   noteTitle,
   pendingNotes,
   isPacketTitle,
@@ -98,12 +100,15 @@ import {
   parseTitle,
   readAnswer,
   FIX_IDLE_MS,
+  FIX_RETRY_MS,
   endedFixes,
   fixAnswered,
   fixNotAnswered,
   fixBlocked,
   fixKey,
   fixLaunchArgs,
+  fixLaunchFailed,
+  fixLaunchWait,
   fixPrompt,
   fixTitle,
   liveFixes,
@@ -993,6 +998,42 @@ test('a fix session that stopped is no answered round: its reviews are handed on
   assert.equal(fixNotAnswered(state, 'fix acme/web#7 round 1 for acme/plan#3'), 'unknown');
 });
 
+test('a fix whose launch failed on a busy checkout waits 10 minutes, as one problem, not a try every pass (#361)', () => {
+  const title = 'fix acme/web#6 round 1 for acme/plan#2';
+  const state: State = { handed: {}, fixes: {} };
+  const t0 = Date.parse('2026-12-20T12:00:00Z');
+  const busy = 'the checkout has uncommitted work of acme/web#9';
+  const launches: number[] = [];
+  const problems = new Set<string>();
+  // the fix path of a pass, as the runner does it: wait, else launch; a failure is recorded
+  const pass = (now: number, launchFails: boolean): void => {
+    const wait = fixLaunchWait(state, title, now);
+    if (wait) {
+      problems.add(`${title} waits: ${wait}`);
+      return;
+    }
+    launches.push(now);
+    if (launchFails) {
+      fixLaunchFailed(state, title, { session: 's1', reviews: [7, 8] }, busy, now);
+      problems.add(`${title} waits: ${fixLaunchWait(state, title, now)}`);
+    } else state.fixes![title] = { session: 's1', reviews: [7, 8], stops: state.fixes![title]?.stops };
+  };
+  for (let now = t0; now < t0 + FIX_RETRY_MS; now += 30_000) pass(now, true);
+  assert.deepEqual(launches, [t0], 'one failed launch, no second one within 10 minutes');
+  assert.deepEqual([...problems], [`${title} waits: its fix session could not be started (${busy}), tried again after 12:10 UTC`], 'the wait is one problem, the same words every pass');
+  assert.deepEqual(state.fixes![title], { session: 's1', reviews: [7, 8], stops: undefined, failed: { at: '2026-12-20T12:00:00.000Z', why: busy } });
+
+  pass(t0 + FIX_RETRY_MS, false);
+  assert.deepEqual(launches, [t0, t0 + FIX_RETRY_MS], 'tried again after 10 minutes');
+  assert.equal(state.fixes![title]!.failed, undefined, 'a launch that worked forgets the failure');
+  assert.equal(fixLaunchWait(state, title, t0 + FIX_RETRY_MS + 30_000), null);
+  assert.equal(fixLaunchWait(state, 'fix acme/web#7 round 1 for acme/plan#3', t0), null, 'a fix never launched does not wait');
+
+  const stopped: State = { handed: {}, fixes: { [title]: { session: 's1', reviews: [7, 8], stops: 1 } } };
+  fixLaunchFailed(stopped, title, { session: 's1', reviews: [7, 8] }, busy, t0);
+  assert.equal(stopped.fixes![title]!.stops, 1, 'a failed launch keeps the count of stops (rc29)');
+});
+
 // --- the limits: at most maxTasks live sessions of work, nothing new while too much waits for the owner
 
 test('a new issue waits for a free task or for the owner; a check and an analysis never do', () => {
@@ -1059,6 +1100,14 @@ test('pen notes go to a fresh session of the fix kind, once, unless the session 
   assert.deepEqual(parseFixTitle(title), { repository: 'Acme/api', number: 7, round: 202621895498703, issue: 'acme/planning#12' });
   assert.equal(parseTitle(title), null, "no rule for an issue's session finds it");
   assert.equal(isOneRun(title), true);
+
+  // The answer to pen notes goes to the owner at once when there is a send command, else with the next batch.
+  const url = 'https://github.com/Acme/api/pull/7';
+  assert.equal(noteReply(null, url), '');
+  const queued = noteReply({ list: ['l'], queue: ['boox', 'queue'] }, url);
+  assert.match(queued, /`boox queue <file> --target https:\/\/github\.com\/Acme\/api\/pull\/7`: it goes out with the next batch\./);
+  const sent = noteReply({ list: ['l'], queue: ['boox', 'queue'], send: ['boox', 'send'] }, url);
+  assert.match(sent, /`boox send <file> --target https:\/\/github\.com\/Acme\/api\/pull\/7`: it goes to the owner at once\./);
 
   const note = (id: number, session = '', target = 'https://github.com/Acme/api/pull/7') => ({ id, title: 't', target, notes: '- ticked', session });
   const deck = (id: string, status: string, archived = false): DeckSession => ({ id, title: id, path: '/', group: 'me', status, archived });

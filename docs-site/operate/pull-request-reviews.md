@@ -122,6 +122,33 @@ GitHub refuses *changes requested* and *approval* on a pull request the account 
 there every review is a comment. Leave `approve` off unless the account may count toward a
 branch protection's required approvals.
 
+## Light review
+
+*New in v0.17.0 (#362).* A pull request that holds only an analysis or a plan gates nothing, and
+a full review of it costs time and quota. `light` names, per repository, the paths such work lives
+in. A pull request whose **every** changed file (a renamed file's former name too) matches one of
+its repository's paths gets a light review:
+
+- **one round**: a push after it is no new round, and *review again* is refused;
+- **no second opinion**;
+- **advice**: posted as a comment whatever its verdict, headed *Hephaisto light review*, and the
+  pull request is *ready for you* right after it - with the ready label, and *review: rounds used
+  up* (or *approved*) for a status.
+
+Everything else - the settle time, the labels, the statuses - is as for any pull request. One that
+also touches any other file gets the normal review. A path is a glob from the repository's root,
+matched whole: `*` is any part of one name, `**` any number of directories, so `*.md` is the
+Markdown files at the root and `**/*.md` every one. The repository is matched without regard to
+case. Empty (the default): no pull request gets a light review.
+
+```yaml
+github:
+  pullRequestReview:
+    light:
+      - repository: TrueRelevance/planning
+        paths: ["analyses/**", "docs/**", "*.md"]
+```
+
 ## Configuration
 
 ```yaml

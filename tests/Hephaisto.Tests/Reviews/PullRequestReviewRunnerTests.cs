@@ -1173,6 +1173,148 @@ public class PullRequestReviewRunnerTests
         runner.Reviewer.SecondModel.Should().BeNull();
     }
 
+    // --- light review (#362) ----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("analyses/**", "analyses/362-light/plan.md", true)]
+    [InlineData("analyses/**", "analyses/data.csv", true)]
+    [InlineData("analyses/**", "src/analyses/x.md", false)]
+    [InlineData("*.md", "README.md", true)]
+    [InlineData("*.md", "docs/README.md", false)]
+    [InlineData("**/*.md", "README.md", true)]
+    [InlineData("**/*.md", "docs/a/b.md", true)]
+    [InlineData("docs/*.md", "docs/a/b.md", false)]
+    [InlineData("docs/?.md", "docs/a.md", true)]
+    [InlineData("a.b", "aXb", false)]
+    [InlineData("/docs/**", "docs/x", true)]
+    public void A_light_path_is_a_glob_matched_whole(string pattern, string path, bool matches) =>
+        LightReviewPaths.Matches(pattern, path).Should().Be(matches);
+
+    private static GitHubPullRequestFiles FilesOf(params string[] names) =>
+        new([.. names.Select(n => new GitHubPullRequestFile(n, "modified", null, "@@ -1 +1 @@\n-a\n+b"))], Complete: true);
+
+    [Fact]
+    public void A_change_is_light_only_when_every_file_is_on_the_paths()
+    {
+        string[] paths = ["analyses/**", "docs/**", "*.md"];
+
+        GitHubPullRequestReviewOptions.AllLight(FilesOf("analyses/1/plan.md", "README.md", "docs/x.png"), paths).Should().BeTrue();
+        GitHubPullRequestReviewOptions.AllLight(FilesOf("analyses/1/plan.md", "src/A.cs"), paths).Should().BeFalse("one file of code is a normal review");
+        GitHubPullRequestReviewOptions.AllLight(FilesOf("README.md") with { Complete = false }, paths).Should().BeFalse("a change not listed whole is not known to be light");
+        GitHubPullRequestReviewOptions.AllLight(FilesOf(), paths).Should().BeFalse();
+        GitHubPullRequestReviewOptions.AllLight(new([new GitHubPullRequestFile("docs/A.cs", "renamed", "src/A.cs", "")], true), paths)
+            .Should().BeFalse("a file moved out of the code changes the code");
+    }
+
+    [Fact]
+    public void Light_entries_are_found_without_regard_to_case_and_checked()
+    {
+        var o = new GitHubPullRequestReviewOptions { Enabled = true, Repositories = ["acme/*"] };
+        o.LightPaths("acme/planning").Should().BeEmpty();
+        o.Problems().Should().BeEmpty("no light entry: nothing changes");
+
+        o.Light.Add(new LightReviewPaths { Repository = "Acme/Planning", Paths = ["analyses/**"] });
+        o.LightPaths("acme/planning").Should().Equal("analyses/**");
+        o.LightPaths("acme/api").Should().BeEmpty();
+        o.MaxRounds(light: true).Should().Be(1);
+        o.MaxRounds(light: false).Should().Be(5);
+        o.Problems().Should().BeEmpty();
+
+        o.Light.Add(new LightReviewPaths { Repository = "acme/*", Paths = ["x"] });
+        o.Light.Add(new LightReviewPaths { Repository = "acme/docs", Paths = [] });
+        o.Problems().Should().Contain(p => p.Contains("Light entry 'acme/*' is not owner/repo", StringComparison.Ordinal))
+            .And.Contain(p => p.Contains("Light entry 'acme/docs' needs at least one path", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_light_review_says_it_is_advice()
+    {
+        var body = PullRequestReviewText.Body(Result("request_changes", "x"), Head1, 1, 1, light: true);
+
+        body.Should().StartWith("**Hephaisto light review** of").And.Contain("round 1 of 1: remarks, advisory")
+            .And.Contain("A light review, advisory").And.Contain("A person takes over").And.NotContain("changes requested");
+        body.Should().EndWith(PullRequestReviewText.Marker(Head1, "request_changes", 1), "the marker keeps the model's verdict");
+    }
+
+    [Fact]
+    public async Task A_light_pull_request_gets_one_advisory_round_without_a_second_opinion_and_is_a_persons_after_it()
+    {
+        var (runner, gh, launcher) = Build(o =>
+        {
+            o.StatusLabels = true;
+            o.Light.Add(new LightReviewPaths { Repository = "ACME/api", Paths = ["analyses/**", "*.md"] });
+        }, settings: new FixedReviewer("claude-opus-5-5", "claude-fable-5-2"));
+        gh.Open.Add(Pr(12, Head1));
+        gh.Files[12] = FilesOf("analyses/362/plan.md", "README.md");
+
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Models.Should().Equal(["claude-opus-5-5"], "no second opinion on a light review");
+        runner.Snapshot.Rows.Single().Light.Should().BeTrue();
+
+        await runner.PassAsync(Ct);
+        var posted = gh.Posted.Should().ContainSingle().Subject;
+        posted.Event.Should().Be(GitHubReviewEvent.Comment, "advice: never changes requested");
+        posted.Body.Should().Contain("light review").And.Contain("round 1 of 1");
+
+        await runner.PassAsync(Ct, listNow: true);
+        var row = runner.Snapshot.Rows.Single();
+        row.State.Should().Be(PullRequestReviewState.HandedOver, "its findings are advice: a person's now");
+        gh.LabelWrites.Should().Contain("+ready-for-review #12").And.Contain("+review: rounds used up #12")
+            .And.NotContain(l => l.StartsWith("+2nd opinion", StringComparison.Ordinal));
+
+        // A push on a light change: no new round.
+        gh.Open[0] = Pr(12, Head2);
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Requests.Should().ContainSingle();
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.HandedOver);
+        (await runner.ReviewAgainAsync(Repo, 12, "flo", Ct)).Started.Should().BeFalse("its one round is used");
+    }
+
+    [Fact]
+    public async Task A_light_approval_is_ready()
+    {
+        var (runner, gh, launcher) = Build(o => o.Light.Add(new LightReviewPaths { Repository = Repo, Paths = ["docs/**"] }));
+        launcher.VerdictOf = _ => "approve";
+        gh.Open.Add(Pr(12, Head1));
+        gh.Files[12] = FilesOf("docs/a.md");
+
+        await runner.PassAsync(Ct, listNow: true);
+        await runner.PassAsync(Ct);
+        await runner.PassAsync(Ct, listNow: true);
+
+        runner.Snapshot.Rows.Single().State.Should().Be(PullRequestReviewState.Ready);
+        gh.LabelWrites.Should().Contain("+ready-for-review #12");
+    }
+
+    [Fact]
+    public async Task A_pull_request_that_also_touches_code_gets_the_normal_review()
+    {
+        var (runner, gh, launcher) = Build(o => o.Light.Add(new LightReviewPaths { Repository = Repo, Paths = ["analyses/**", "*.md"] }),
+            settings: new FixedReviewer("claude-opus-5-5", "claude-fable-5-2"));
+        gh.Open.Add(Pr(12, Head1));
+        gh.Files[12] = FilesOf("analyses/362/plan.md", "src/A.cs");
+
+        await runner.PassAsync(Ct, listNow: true);
+        launcher.Models.Should().Equal("claude-opus-5-5", "claude-fable-5-2");
+        await runner.PassAsync(Ct);
+
+        gh.Posted.Single(p => !p.Body.Contains("second opinion", StringComparison.Ordinal)).Event.Should().Be(GitHubReviewEvent.RequestChanges);
+        gh.Posted.Should().NotContain(p => p.Body.Contains("light review", StringComparison.Ordinal));
+        runner.Snapshot.Rows.Single().Light.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_light_change_whose_files_cannot_be_read_waits()
+    {
+        var (runner, gh, launcher) = Build(o => o.Light.Add(new LightReviewPaths { Repository = Repo, Paths = ["docs/**"] }));
+        gh.Open.Add(Pr(12, Head1));     // no files listed: the fake refuses
+
+        await runner.PassAsync(Ct, listNow: true);
+
+        launcher.Requests.Should().BeEmpty();
+        runner.Snapshot.Rows.Single().Note.Should().StartWith("its changed files could not be read");
+    }
+
     private static (PullRequestReviewRunner Runner, FakeGitHub GitHub, FakeLauncher Launcher) Build(
         Action<GitHubPullRequestReviewOptions>? configure = null, TestClock? clock = null, IReviewerSettings? settings = null, RunnerReviews? onRunner = null, string? runner = "macstudio")
     {

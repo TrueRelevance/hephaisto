@@ -35,7 +35,8 @@ Every `intervalSeconds` it
    quiet without a `done` line did not answer its round: its reviews are handed on again, once,
    and a second stop of the same round is a problem on /agents for a person. No fix session starts
    in a checkout with uncommitted changes to tracked files - the round waits, and /agents names
-   the files
+   the files. A fix session that could not be launched is tried again after 10 minutes, not on
+   every pass; until then the wait is one problem on /agents, with agent-deck's reason (#361).
    While it lives, the issue's session is handed nothing (planner messages wait), no other fix
    session starts in that repository, and none starts while another issue's agent runs there;
 5. starts a read-only session for each incident Hephaisto investigates on this machine first
@@ -143,7 +144,7 @@ runner/start.sh                            # in tmux, for good
 | `fixGroup` | the agent-deck group of the fix sessions that answer a round of reviews (default: `group`, rc26); their titles keep the agents' rules off them |
 | `maxTasks` | live sessions of work - issues, fixes, tasks - above which no new issue and no new task starts (default 4). Fixes, deployment checks, analyses and investigations are never held back |
 | `waitingCommand`, `waitingLimit` | a command that prints how many things wait for the owner (`["~/work/scripts/today", "--waiting"]`), asked every ten minutes; above the limit (default 10) no new issue and no new task starts |
-| `packets` | `{"list": [...], "queue": [...]}`: the commands that name the pull requests needing a packet and take a finished one. Without it none are written |
+| `packets` | `{"list": [...], "queue": [...], "send": [...]}`: the commands that name the pull requests needing a packet, take a finished one for the next batch, and (`send`, optional) put the answer to pen notes in front of the owner at once. Without it none are written; without `send` the answer is queued too |
 | `notesCommand` | the command that prints the owner's pen notes as JSON (`["~/work/scripts/boox", "notes"]`). Without it nobody acts on them |
 | `taskConcurrency` | Hephaisto's tasks (plans, implementations, weekly review batches) that run here at once (default 2). A task session runs in auto mode, so its model (`codeFix.model`) has to have it: a Haiku session stops at its first permission prompt and answers nothing |
 | `cloudflareAccess` | `{"clientId": "…", "clientSecret": "…"}`: a Cloudflare Access service token, when the console's host is behind Access (also `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`). Without it every request is a redirect to the Access login, and the runner says so |

@@ -900,6 +900,15 @@ spec:
             - name: GitHub__PullRequestReview__SkipRepositories__{{ $i }}
               value: {{ $r | quote }}
             {{- end }}
+            {{- range $i, $l := .light }}
+            # Light review (#362): one advisory round for a change whose every file is on these paths.
+            - name: GitHub__PullRequestReview__Light__{{ $i }}__Repository
+              value: {{ $l.repository | quote }}
+            {{- range $j, $p := $l.paths }}
+            - name: GitHub__PullRequestReview__Light__{{ $i }}__Paths__{{ $j }}
+              value: {{ $p | quote }}
+            {{- end }}
+            {{- end }}
             - name: GitHub__PullRequestReview__Approve
               value: {{ .approve | default false | quote }}
             - name: GitHub__PullRequestReview__StatusLabels

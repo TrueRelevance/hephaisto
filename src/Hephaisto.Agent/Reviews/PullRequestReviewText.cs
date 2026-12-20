@@ -139,13 +139,14 @@ public static partial class PullRequestReviewText
 
     /// <summary>The review's text: a heading, the model's summary, what happens next, and the marker last.</summary>
     public static string Body(
-        PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null, ReviewAuthor? by = null)
+        PullRequestReviewResult result, string headSha, int round, int maxRounds, IReadOnlyList<PullRequestReviewComment>? movedComments = null, string? diff = null, ReviewAuthor? by = null,
+        bool light = false)
     {
         var verdict = ReviewVerdicts.Of(result.Verdict);
-        var word = verdict == ReviewVerdicts.Approve ? "nothing blocking" : "changes requested";
+        var word = verdict == ReviewVerdicts.Approve ? "nothing blocking" : light ? "remarks, advisory" : "changes requested";
 
         var sb = new StringBuilder();
-        sb.Append(by is { Second: true } ? $"**Hephaisto review, second opinion by {by.Name}** of `" : "**Hephaisto review** of `")
+        sb.Append(by is { Second: true } ? $"**Hephaisto review, second opinion by {by.Name}** of `" : light ? "**Hephaisto light review** of `" : "**Hephaisto review** of `")
             .Append(headSha[..Math.Min(12, headSha.Length)]).Append("`, round ")
             .Append(round).Append(" of ").Append(maxRounds).Append(": ").Append(word).Append("\n\n");
         sb.Append(SummaryStart).Append('\n');
@@ -164,7 +165,10 @@ public static partial class PullRequestReviewText
             sb.Append('\n');
         }
 
-        sb.Append(round >= maxRounds
+        sb.Append(light
+            ? "<sub>A light review, advisory: every file this pull request changes is on this repository's list for light reviews (analyses, plans, docs), "
+              + "so it gets this one round, no second opinion, and nothing in it blocks. A person takes over from here.</sub>"
+            : round >= maxRounds
             ? "<sub>This was the last automatic review of this pull request: a person takes over from here.</sub>"
             : $"<sub>Reviewed by {Who(by)}, independently of the author. Fix each blocking finding or answer it here; a remark marked non-blocking is the author's choice. A new push is reviewed again.</sub>");
 

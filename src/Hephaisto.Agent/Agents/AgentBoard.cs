@@ -347,7 +347,7 @@ public sealed class AgentBoard(
     internal static IReadOnlyList<AgentReviewedHead> ReviewedHeadsOf(IEnumerable<PullRequestReviewRow> rows, int maxRounds) =>
         [.. rows
             .Where(r => r is { ClosedAt: null, Last: not null, State: PullRequestReviewState.Reviewed or PullRequestReviewState.Ready or PullRequestReviewState.HandedOver })
-            .Select(r => new AgentReviewedHead(r.Repository, r.Number, r.Last!.Sha, r.Rounds >= maxRounds))];
+            .Select(r => new AgentReviewedHead(r.Repository, r.Number, r.Last!.Sha, r.Rounds >= (r.Light ? 1 : maxRounds)))];
 
     /// <summary>
     /// The session to show for an issue or an incident (rc3): the owner's own live one, else the

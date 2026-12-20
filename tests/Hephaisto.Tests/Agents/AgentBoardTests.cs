@@ -40,12 +40,14 @@ public class AgentBoardTests
             Row(6, PullRequestReviewState.WaitingForBase),
             Row(7, PullRequestReviewState.Merged, closedAt: DateTimeOffset.UnixEpoch),
             Row(8, PullRequestReviewState.Reviewed) with { Last = null },
+            Row(9, PullRequestReviewState.HandedOver) with { Light = true },   // a light review's one round (#362)
         ], maxRounds: 5);
 
         heads.Should().Equal(
             new AgentReviewedHead("acme/api", 1, new string('a', 40), false),
             new AgentReviewedHead("acme/api", 4, new string('a', 40), false),
-            new AgentReviewedHead("acme/api", 5, new string('a', 40), true));
+            new AgentReviewedHead("acme/api", 5, new string('a', 40), true),
+            new AgentReviewedHead("acme/api", 9, new string('a', 40), true));
     }
 
     [Fact]

@@ -62,6 +62,7 @@ public enum PullRequestReviewGroup
 /// <param name="ClosedAt">When it was merged or closed; null while it is open.</param>
 /// <param name="Second">The newest second opinion (#343), beside <paramref name="Last"/>.</param>
 /// <param name="Labels">Its labels on GitHub as the pass read them, before the pass's own writes (rc27).</param>
+/// <param name="Light">Every file it changes is on its repository's list for a light review (#362): one advisory round.</param>
 public sealed record PullRequestReviewRow(
     string Repository,
     int Number,
@@ -77,7 +78,8 @@ public sealed record PullRequestReviewRow(
     string? Note,
     DateTimeOffset? ClosedAt = null,
     PostedReview? Second = null,
-    IReadOnlyList<BoardLabel>? Labels = null)
+    IReadOnlyList<BoardLabel>? Labels = null,
+    bool Light = false)
 {
     public string Reference => $"{Repository}#{Number}";
 
@@ -151,11 +153,15 @@ internal sealed record ReviewJob(string Repository, int Number, string HeadSha, 
 
     /// <summary>What the runner is handed.</summary>
     public PullRequestReviewRequest? Request { get; init; }
+
+    /// <summary>A light review (#362): posted as a comment, the pull request's one round.</summary>
+    public bool Light { get; init; }
 }
 
 /// <summary>What this process last read of a pull request's reviews.</summary>
 /// <param name="Head">The head with nothing left to do; anything else is read again.</param>
-internal sealed record KnownReviews(string? Head, int Rounds, PostedReview? Last, PostedReview? Second)
+/// <param name="Light">Its change, as last read, gets a light review (#362).</param>
+internal sealed record KnownReviews(string? Head, int Rounds, PostedReview? Last, PostedReview? Second, bool Light = false)
 {
     public static readonly KnownReviews None = new(null, 0, null, null);
 }
@@ -321,9 +327,9 @@ public sealed class PullRequestReviewRunner(
     /// Whether a round gets a second opinion: the first round of a pull request only, when a second
     /// model is set. On planning#235's ten pull requests (2026-12-14) the second opinion found a few
     /// of the best defects on its first pass and then, on every later head, new small things - and
-    /// each of them a new head, so both reviewers ran again.
+    /// each of them a new head, so both reviewers ran again. Never for a light review (#362).
     /// </summary>
-    private bool SecondWanted(int round) => choice.SecondModel is not null && round <= 1;
+    private bool SecondWanted(int round, bool light) => choice.SecondModel is not null && round <= 1 && !light;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -408,7 +414,7 @@ public sealed class PullRequestReviewRunner(
             return (false, "a review of it is running already");
         }
 
-        if (row.Rounds >= github.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest)
+        if (row.Rounds >= github.CurrentValue.PullRequestReview.MaxRounds(row.Light))
         {
             return (false, $"its {row.Rounds} rounds are used up: a person takes over");
         }
@@ -440,7 +446,7 @@ public sealed class PullRequestReviewRunner(
         // The page's rounds can be a pass old; the pass just read them from GitHub.
         var read = Snapshot.Rows.FirstOrDefault(r => string.Equals(Key(r.Repository, r.Number), key, StringComparison.OrdinalIgnoreCase));
 
-        if (read is { } spent && spent.Rounds >= github.CurrentValue.PullRequestReview.MaxReviewsPerPullRequest)
+        if (read is { } spent && spent.Rounds >= github.CurrentValue.PullRequestReview.MaxRounds(spent.Light))
         {
             asked.TryRemove(key, out _);
             return (false, $"its {spent.Rounds} rounds are used up: a person takes over");
@@ -743,7 +749,7 @@ public sealed class PullRequestReviewRunner(
         var key = Key(repository, pr.Number);
         var known = seen.TryGetValue(key, out var s) ? s : KnownReviews.None;
         PullRequestReviewRow Row(PullRequestReviewState state, string? note) =>
-            new(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt, state, known.Rounds, known.Last, note, Second: known.Second);
+            new(repository, pr.Number, pr.Title, pr.Url, pr.Author.Login, pr.Draft, pr.HeadSha, pr.UpdatedAt, state, known.Rounds, known.Last, note, Second: known.Second, Light: known.Light);
 
         if (pr.Draft && !o.IncludeDrafts)
         {
@@ -803,14 +809,33 @@ public sealed class PullRequestReviewRunner(
             var reviewed = atHead.Any(r => !r.Second);
             var round = reviewed ? atHead.First(r => !r.Second).Round : rounds + 1;
 
+            // A light review (#362): in a repository with light paths, a change whose every file is on
+            // them gets one round, no second opinion, and a comment for a verdict. Its files are read
+            // for that, whatever else happens to the head; one that cannot be read waits.
+            GitHubResult<GitHubPullRequestFiles>? listed = null;
+            var light = false;
+
+            if (o.LightPaths(repository) is { Count: > 0 } paths)
+            {
+                var read = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
+
+                if (!read.Ok)
+                {
+                    return Row(PullRequestReviewState.Waiting, $"its changed files could not be read: {read.Describe()}");
+                }
+
+                listed = read;
+                light = GitHubPullRequestReviewOptions.AllLight(read.Value!, paths);
+            }
+
             // A second opinion (#343) is asked for a pull request's first round only - or later for
             // the same head, in the same round - and never holds the pull request up: one that
             // cannot be had is left out for that head.
-            var secondDone = !SecondWanted(round) || atHead.Any(r => r.Second)
+            var secondDone = !SecondWanted(round, light) || atHead.Any(r => r.Second)
                 || (failed.TryGetValue(key + SecondSlot, out var sf) && sf.Head == pr.HeadSha);
-            var spent = !reviewed && rounds >= o.MaxReviewsPerPullRequest;
+            var spent = !reviewed && rounds >= o.MaxRounds(light);
             var settled = (reviewed && secondDone) || spent;
-            known = new KnownReviews(settled ? pr.HeadSha : string.Empty, rounds, ours.LastOrDefault(r => !r.Second), ours.LastOrDefault(r => r.Second));
+            known = new KnownReviews(settled ? pr.HeadSha : string.Empty, rounds, ours.LastOrDefault(r => !r.Second), ours.LastOrDefault(r => r.Second), light);
             seen[key] = known;
 
             if (settled)
@@ -827,7 +852,7 @@ public sealed class PullRequestReviewRunner(
                     // The head moved, but did the change? A merge of the base into a stacked pull
                     // request brings the base's commits and leaves the pull request's own diff as it
                     // was: that is no new round.
-                    var files = await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
+                    var files = listed ?? await client.ListPullRequestFilesAsync(repository, pr.Number, ct).ConfigureAwait(false);
                     diff = files.Ok ? PullRequestReviewText.DiffHash(files.Value!) : null;
 
                     if (!again && diff is not null && known.Last is { } last && last.Diff == diff)
@@ -839,7 +864,7 @@ public sealed class PullRequestReviewRunner(
                     }
                 }
 
-                var note = reviewed ? null : await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: false, diff, ct).ConfigureAwait(false);
+                var note = reviewed ? null : await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: false, diff, light, ct).ConfigureAwait(false);
 
                 if (!reviewed && running.TryGetValue(key, out var started) && started.HeadSha == pr.HeadSha && started.Round == round)
                 {
@@ -848,7 +873,7 @@ public sealed class PullRequestReviewRunner(
 
                 if (!secondDone)
                 {
-                    var secondNote = await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: true, diff, ct).ConfigureAwait(false);
+                    var secondNote = await StartOrWaitAsync(client, repository, pr, bot, ours, o, now, round, second: true, diff, light, ct).ConfigureAwait(false);
                     note ??= secondNote;
                 }
 
@@ -875,9 +900,12 @@ public sealed class PullRequestReviewRunner(
             }
         }
 
+        // A light review is advice (#362): whatever it found, the pull request is a person's after it.
         return known.Last is { } l && l.Sha == pr.HeadSha
-            ? Row(PullRequestReviewState.Reviewed, null)
-            : Row(PullRequestReviewState.HandedOver, $"{known.Rounds} reviews: a person takes over");
+            ? known.Light && ReviewVerdicts.Of(l.Verdict) != ReviewVerdicts.Approve
+                ? Row(PullRequestReviewState.HandedOver, "a light review, advisory: a person takes over")
+                : Row(PullRequestReviewState.Reviewed, null)
+            : Row(PullRequestReviewState.HandedOver, known.Light ? "its light review is done: a person takes over" : $"{known.Rounds} reviews: a person takes over");
     }
 
     /// <summary>
@@ -926,7 +954,7 @@ public sealed class PullRequestReviewRunner(
     /// </summary>
     private async Task<string?> StartOrWaitAsync(
         IGitHubClient client, string repository, GitHubOpenPullRequest pr, string bot, IReadOnlyList<PostedReview> ours, GitHubPullRequestReviewOptions o, DateTimeOffset now,
-        int round, bool second, string? diff, CancellationToken ct)
+        int round, bool second, string? diff, bool light, CancellationToken ct)
     {
         var key = Key(repository, pr.Number);
         var slot = second ? key + SecondSlot : key;
@@ -949,6 +977,7 @@ public sealed class PullRequestReviewRunner(
         var job = new ReviewJob(repository, pr.Number, pr.HeadSha, round, string.Equals(pr.Author.Login, bot, StringComparison.OrdinalIgnoreCase), attemptId, now, diff)
         {
             By = new ReviewAuthor(model.Id, model.Name, OnRunner: true, second),
+            Light = light,
         };
 
         // Read only for a review that starts: its earlier findings and the author's replies to them (rc24).
@@ -1038,6 +1067,9 @@ public sealed class PullRequestReviewRunner(
         var known = seen.TryGetValue(key, out var k) ? k : KnownReviews.None;
         var reviewerName = ReviewerModels.Resolve(choice.Model, o).Name;
         var settling = row.State == PullRequestReviewState.Waiting && row.Note?.StartsWith("settling", StringComparison.Ordinal) == true;
+        var light = running.TryGetValue(key, out var lj) && lj.HeadSha == head ? lj.Light : known.Light;
+        var max = o.MaxRounds(light);
+        var kind = light ? " (light review)" : null;
 
         (ReviewStep, string) Reviewer()
         {
@@ -1048,13 +1080,20 @@ public sealed class PullRequestReviewRunner(
 
             if (running.TryGetValue(key, out var j) && j.HeadSha == head)
             {
-                return (ReviewStep.Reviewing, $"{j.By.Name} reviews it, round {j.Round} of {o.MaxReviewsPerPullRequest}");
+                return (ReviewStep.Reviewing, $"{j.By.Name} reviews it, round {j.Round} of {max}{kind}");
             }
 
             if (known.Last is { } last && last.Sha == head)
             {
                 var step = ReviewStatuses.OfVerdict(last.Verdict);
-                return (step, $"{(step switch { ReviewStep.Approved => "approved: nothing blocking", ReviewStep.ChangesRequested => "changes requested", _ => "remarks, none blocking" })}, round {last.Round} of {o.MaxReviewsPerPullRequest}");
+
+                // A light review's findings are advice (#362): the pull request is a person's now.
+                if (light && step == ReviewStep.ChangesRequested)
+                {
+                    return (ReviewStep.RoundsUsedUp, "light review, advisory: remarks for a person, who takes over");
+                }
+
+                return (step, $"{(step switch { ReviewStep.Approved => "approved: nothing blocking", ReviewStep.ChangesRequested => "changes requested", _ => "remarks, none blocking" })}, round {last.Round} of {max}{kind}");
             }
 
             if (failed.TryGetValue(key, out var f) && f.Head == head)
@@ -1078,7 +1117,7 @@ public sealed class PullRequestReviewRunner(
             : known.Rounds + 1;
 
         // No second model, a round after the first, the reviewer's rounds used up, or the review waits for its base: no second opinion now.
-        if (!SecondWanted(round) || reviewer is ReviewStep.RoundsUsedUp or ReviewStep.WaitsForBase)
+        if (!SecondWanted(round, light) || reviewer is ReviewStep.RoundsUsedUp or ReviewStep.WaitsForBase)
         {
             return new ReviewStatus(head, reviewer, reviewerText, ReviewStep.None, string.Empty);
         }
@@ -1341,10 +1380,11 @@ public sealed class PullRequestReviewRunner(
             return null;
         }
 
-        // A second opinion is advice beside the review that counts: a comment, whatever its verdict.
-        var reviewEvent = job.Second ? GitHubReviewEvent.Comment : PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
+        // A second opinion is advice beside the review that counts, and a light review (#362) advice
+        // altogether: a comment, whatever its verdict.
+        var reviewEvent = job.Second || job.Light ? GitHubReviewEvent.Comment : PullRequestReviewText.Event(result.Verdict, o.Approve, job.OwnPullRequest);
         var comments = result.Comments.Select(PullRequestReviewText.Comment).ToList();
-        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, diff: job.Diff, by: job.By);
+        var body = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxRounds(job.Light), diff: job.Diff, by: job.By, light: job.Light);
 
         Wrote(Key(job.Repository, job.Number));
         var first = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, body, comments, ct).ConfigureAwait(false);
@@ -1360,7 +1400,7 @@ public sealed class PullRequestReviewRunner(
             // 422: GitHub took a line for one outside the diff after all. The review is not lost:
             // its comments go into the text.
             logger.LogWarning("GitHub refused the review of {Repository}#{Number} with its comments ({Detail}); posting them in the text.", job.Repository, job.Number, first.Describe());
-            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxReviewsPerPullRequest, result.Comments, job.Diff, job.By);
+            var all = PullRequestReviewText.Body(result, job.HeadSha, job.Round, o.MaxRounds(job.Light), result.Comments, job.Diff, job.By, job.Light);
             var second = await client.CreatePullRequestReviewAsync(job.Repository, job.Number, job.HeadSha, reviewEvent, all, [], ct).ConfigureAwait(false);
 
             if (second.Ok)
@@ -1391,10 +1431,10 @@ public sealed class PullRequestReviewRunner(
 
         // The head is done once its second opinion is running or not wanted; one still to start
         // keeps it open, and the next pass reads it again.
-        var settled = !SecondWanted(job.Round) || running.ContainsKey(key + SecondSlot);
+        var settled = !SecondWanted(job.Round, job.Light) || running.ContainsKey(key + SecondSlot);
         seen[key] = job.Second
             ? known with { Second = review }
-            : known with { Head = settled ? job.HeadSha : string.Empty, Rounds = Math.Max(known.Rounds, job.Round), Last = review };
+            : known with { Head = settled ? job.HeadSha : string.Empty, Rounds = Math.Max(known.Rounds, job.Round), Last = review, Light = job.Light };
 
         logger.LogInformation(
             "Reviewed {Repository}#{Number} at {Head} by {Model}{Second}: {Verdict}, {Comments} comments, ${Cost} ({Billing}).",
