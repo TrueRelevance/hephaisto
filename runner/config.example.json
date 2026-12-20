@@ -22,7 +22,8 @@
   "waitingLimit": 10,
   "packets": {
     "list": ["~/work/scripts/today", "--packets"],
-    "queue": ["~/work/scripts/boox", "queue"]
+    "queue": ["~/work/scripts/boox", "queue"],
+    "send": ["~/work/scripts/boox", "send"]
   },
   "notesCommand": ["~/work/scripts/boox", "notes"],
   "reviewConcurrency": 2,

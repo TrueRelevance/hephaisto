@@ -42,6 +42,7 @@ import {
   isOneRun,
   decidePacket,
   noteTarget,
+  noteReply,
   noteTitle,
   pendingNotes,
   isPacketTitle,
@@ -1059,6 +1060,14 @@ test('pen notes go to a fresh session of the fix kind, once, unless the session 
   assert.deepEqual(parseFixTitle(title), { repository: 'Acme/api', number: 7, round: 202621895498703, issue: 'acme/planning#12' });
   assert.equal(parseTitle(title), null, "no rule for an issue's session finds it");
   assert.equal(isOneRun(title), true);
+
+  // The answer to pen notes goes to the owner at once when there is a send command, else with the next batch.
+  const url = 'https://github.com/Acme/api/pull/7';
+  assert.equal(noteReply(null, url), '');
+  const queued = noteReply({ list: ['l'], queue: ['boox', 'queue'] }, url);
+  assert.match(queued, /`boox queue <file> --target https:\/\/github\.com\/Acme\/api\/pull\/7`: it goes out with the next batch\./);
+  const sent = noteReply({ list: ['l'], queue: ['boox', 'queue'], send: ['boox', 'send'] }, url);
+  assert.match(sent, /`boox send <file> --target https:\/\/github\.com\/Acme\/api\/pull\/7`: it goes to the owner at once\./);
 
   const note = (id: number, session = '', target = 'https://github.com/Acme/api/pull/7') => ({ id, title: 't', target, notes: '- ticked', session });
   const deck = (id: string, status: string, archived = false): DeckSession => ({ id, title: id, path: '/', group: 'me', status, archived });

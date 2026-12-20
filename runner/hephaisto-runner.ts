@@ -108,8 +108,10 @@ export interface Config {
   /**
    * The packets the owner decides pull requests from: `list` prints the pull requests that need
    * one (JSON, PacketAsk[]), `queue` takes a packet's file and `--target <url>`. Null: none are written.
+   * `send` takes a file and `--target <url>` too, but puts it in front of the owner at once: the answer
+   * to their pen notes uses it, because they wait for it. Without it that answer is queued as well.
    */
-  packets: { list: string[]; queue: string[] } | null;
+  packets: { list: string[]; queue: string[]; send?: string[] } | null;
   /** A command that prints the owner's pen notes (JSON, PenNote[]). Null: nobody acts on them. */
   notesCommand: string[] | null;
   /**
@@ -2134,6 +2136,13 @@ export function noteTarget(url: string): { repository: string; number: number } 
   return m ? { repository: m[1]!, number: Number(m[2]) } : null;
 }
 
+/** How the session for pen notes puts its answer on paper: at once with `packets.send`, else with the next batch. */
+export function noteReply(packets: Config['packets'], target: string): string {
+  if (!packets) return '';
+  const [command, when] = packets.send?.length ? [packets.send, 'it goes to the owner at once'] : [packets.queue, 'it goes out with the next batch'];
+  return ` The owner reads on paper, so also write\n  the answer to a short Markdown file of its own in \`${FIX_DIR}\` and run \`${command.join(' ')} <file> --target ${target}\`: ${when}.`;
+}
+
 export const noteTitle = (t: { repository: string; number: number }, id: number, issue: string): string => `notes ${t.repository}#${t.number} note ${id} for ${issue}`;
 
 /**
@@ -2194,9 +2203,7 @@ async function startNotes(cfg: Config, state: State, sessions: DeckSession[], fi
         checkout: checkout
           ? `The repository is checked out in ${checkout}, this directory, and other sessions use it too.`
           : `The repository is not on this machine. If you have to change it: gh repo clone ${target.repository} ${join(dir, target.repository.split('/')[1]!)}`,
-        reply: cfg.packets
-          ? ` The owner reads on paper, so also write\n  the answer to a short Markdown file of its own in \`${FIX_DIR}\` and run \`${cfg.packets.queue.join(' ')} <file> --target ${note.target}\`: it goes out with the next batch.`
-          : '',
+        reply: noteReply(cfg.packets, note.target),
         done_file: doneFile,
       });
       await withMessageFile(prompt, (file) => run('agent-deck', fixLaunchArgs(cfg, title, dir, file), { timeout: 180_000 }));
