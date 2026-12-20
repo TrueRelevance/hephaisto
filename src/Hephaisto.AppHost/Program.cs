@@ -21,7 +21,7 @@ var postgres = builder
 var db = postgres.AddDatabase("hephaisto");
 
 var agent = builder
-    .AddProject<Projects.Hephaisto_Agent>("hephaisto")
+    .AddDotnetProject("hephaisto", "../Hephaisto.Agent/Hephaisto.Agent.csproj")
     .WithReference(db)
     .WaitFor(db)
     .WithHttpHealthCheck("/healthz")
@@ -30,7 +30,7 @@ var agent = builder
     .WithEnvironment("HEPHAISTO_MODE", "observe");
 
 builder
-    .AddProject<Projects.Hephaisto_Simulator>("simulator")
+    .AddDotnetProject("simulator", "../Hephaisto.Simulator/Hephaisto.Simulator.csproj")
     .WithReference(agent)
     .WaitFor(agent);
 
