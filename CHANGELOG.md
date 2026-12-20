@@ -148,6 +148,13 @@ everything happening now.
 - **GPT-6.3 Astra as reviewer or second opinion** (rc28): offered on /agents beside GPT-6.2
   Astra, which stays so a choice stored before keeps working. It reviews through the Codex CLI on
   the developer machine, which needs a Codex that knows the model (0.177.4 does).
+- **Light review for analyses and plans** (#362): `pullRequestReview.light` lists repositories
+  with paths (globs, `*` and `**`). A pull request whose every changed file matches one of its
+  repository's paths gets one round, no second opinion, a comment for a verdict - never
+  *changes requested* - and the ready label right after it; a push after it is no new round. One
+  that also touches any other file gets the normal review. In one epic 19 of 28 rounds on such
+  pull requests asked for changes and five were merged with the findings open. Empty (the
+  default): nothing changes.
 
 ### Upgrading
 - **rc25: the in-cluster Jobs are gone; the chart and the runner change together.** Pin the chart

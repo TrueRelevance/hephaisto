@@ -134,6 +134,32 @@ public sealed partial class GitHubPullRequestReviewOptions
     /// <summary>Codex's reasoning effort on the runner: <c>low</c>, <c>medium</c>, <c>high</c> or <c>xhigh</c>.</summary>
     public string RunnerReasoningEffort { get; set; } = "high";
 
+    /// <summary>
+    /// Light review (#362): a pull request of one of these repositories whose every changed file
+    /// matches one of its paths - an analysis, a plan, docs - gets one advisory round: no second
+    /// opinion, posted as a comment whatever its verdict, and a person's right after it. In one epic
+    /// 19 of 28 rounds on such pull requests asked for changes and five were merged with the findings
+    /// open: the rounds gated nothing. A pull request that also touches any other file gets the
+    /// normal review. Empty: every pull request gets the normal review.
+    /// </summary>
+    public List<LightReviewPaths> Light { get; set; } = [];
+
+    /// <summary>The paths of <paramref name="repository"/>'s <see cref="Light"/> entries; empty when it has none.</summary>
+    public IReadOnlyList<string> LightPaths(string repository) =>
+        [.. Light.Where(l => string.Equals(l.Repository?.Trim(), repository.Trim(), StringComparison.OrdinalIgnoreCase)).SelectMany(l => l.Paths)];
+
+    /// <summary>
+    /// Whether every file of a change matches one of <paramref name="paths"/> - a renamed file's
+    /// former name too. A change GitHub could not list whole, or an empty one, is not light.
+    /// </summary>
+    public static bool AllLight(GitHubPullRequestFiles change, IReadOnlyList<string> paths) =>
+        paths.Count > 0 && change.Complete && change.Files.Count > 0
+        && change.Files.All(f => paths.Any(p => LightReviewPaths.Matches(p, f.Filename))
+            && (string.IsNullOrEmpty(f.PreviousFilename) || paths.Any(p => LightReviewPaths.Matches(p, f.PreviousFilename))));
+
+    /// <summary>The rounds a pull request gets: one for a light review, else <see cref="MaxReviewsPerPullRequest"/>.</summary>
+    public int MaxRounds(bool light) => light ? 1 : MaxReviewsPerPullRequest;
+
     public IReadOnlyList<string> Problems()
     {
         if (!Enabled)
@@ -208,6 +234,19 @@ public sealed partial class GitHubPullRequestReviewOptions
             problems.Add($"GitHub:PullRequestReview:Models entry '{model.Id}' is not a model id (letters, digits, '.', '-', '_', ':').");
         }
 
+        foreach (var light in Light)
+        {
+            if (!RepositoryName().IsMatch(light.Repository?.Trim() ?? string.Empty))
+            {
+                problems.Add($"GitHub:PullRequestReview:Light entry '{light.Repository}' is not owner/repo.");
+            }
+
+            if (light.Paths.Count == 0 || light.Paths.Any(string.IsNullOrWhiteSpace))
+            {
+                problems.Add($"GitHub:PullRequestReview:Light entry '{light.Repository}' needs at least one path, and no empty one.");
+            }
+        }
+
         if (RunnerReasoningEffort is not ("low" or "medium" or "high" or "xhigh"))
         {
             problems.Add("GitHub:PullRequestReview:RunnerReasoningEffort must be low, medium, high or xhigh.");
@@ -251,6 +290,49 @@ public sealed partial class GitHubPullRequestReviewOptions
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")]
     internal static partial Regex ModelId();
+}
+
+/// <summary>
+/// One repository's paths for a light review (#362). A path is a glob on the file's path from the
+/// repository's root: <c>*</c> is any part of one name, <c>**</c> any number of directories
+/// (<c>analyses/**</c>, <c>**/*.md</c>), <c>?</c> one character; anything else is itself. A path is
+/// matched whole: <c>*.md</c> is the Markdown files at the root only.
+/// </summary>
+public sealed class LightReviewPaths
+{
+    /// <summary><c>owner/repo</c>, matched without regard to case.</summary>
+    public string Repository { get; set; } = string.Empty;
+
+    public List<string> Paths { get; set; } = [];
+
+    /// <summary>Whether <paramref name="path"/> matches the glob <paramref name="pattern"/>.</summary>
+    public static bool Matches(string pattern, string path)
+    {
+        var p = pattern.Trim().TrimStart('/');
+        var sb = new System.Text.StringBuilder("^");
+
+        for (var i = 0; i < p.Length; i++)
+        {
+            if (p[i] == '*' && i + 1 < p.Length && p[i + 1] == '*')
+            {
+                // "**/" is any number of directories, none included; a "**" elsewhere is anything.
+                var slash = i + 2 < p.Length && p[i + 2] == '/';
+                sb.Append(slash ? "(?:.*/)?" : ".*");
+                i += slash ? 2 : 1;
+            }
+            else
+            {
+                sb.Append(p[i] switch
+                {
+                    '*' => "[^/]*",
+                    '?' => "[^/]",
+                    _ => Regex.Escape(p[i].ToString()),
+                });
+            }
+        }
+
+        return Regex.IsMatch(path, sb.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
 }
 
 /// <summary>A model the console offers as a pull request's reviewer (#343).</summary>

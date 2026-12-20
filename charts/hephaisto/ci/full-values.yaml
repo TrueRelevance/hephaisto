@@ -251,6 +251,9 @@ github:
     includeDrafts: false
     skipAuthors: ["renovate[bot]"]
     skipRepositories: ["acme/website"]
+    light:
+      - repository: acme/planning
+        paths: ["analyses/**", "docs/**", "*.md"]
     approve: false
     cloneBaseUrl: https://github.com
   botLogin: hephaisto-bot
