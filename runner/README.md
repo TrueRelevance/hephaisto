@@ -35,7 +35,8 @@ Every `intervalSeconds` it
    quiet without a `done` line did not answer its round: its reviews are handed on again, once,
    and a second stop of the same round is a problem on /agents for a person. No fix session starts
    in a checkout with uncommitted changes to tracked files - the round waits, and /agents names
-   the files
+   the files. A fix session that could not be launched is tried again after 10 minutes, not on
+   every pass; until then the wait is one problem on /agents, with agent-deck's reason (#361).
    While it lives, the issue's session is handed nothing (planner messages wait), no other fix
    session starts in that repository, and none starts while another issue's agent runs there;
 5. starts a read-only session for each incident Hephaisto investigates on this machine first

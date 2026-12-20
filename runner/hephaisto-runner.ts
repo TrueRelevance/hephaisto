@@ -444,6 +444,8 @@ export interface FixRecord {
   session: string;
   reviews: number[];
   stops?: number;
+  /** When its launch last failed, and why (#361): the round waits FIX_RETRY_MS for the next try. */
+  failed?: { at: string; why: string };
 }
 
 const CONFIG_DIR = process.env.HEPHAISTO_RUNNER_DIR ?? join(homedir(), '.config', 'hephaisto-runner');
@@ -1118,6 +1120,24 @@ export function fixNotAnswered(state: State, title: string): 'again' | 'person' 
   f.stops = 1;
   state.handed[f.session] = (state.handed[f.session] ?? []).filter((id) => !f.reviews.includes(id));
   return 'again';
+}
+
+/** How long a fix waits after its session could not be launched (#361): mostly a checkout busy with someone's work, which takes minutes, not a pass. */
+export const FIX_RETRY_MS = 10 * 60_000;
+
+/** Records a failed launch of a fix session (#361): its round waits FIX_RETRY_MS instead of being tried on every pass. */
+export function fixLaunchFailed(state: State, title: string, record: FixRecord, why: string, now: number): void {
+  (state.fixes ??= {})[title] = { ...record, stops: state.fixes?.[title]?.stops, failed: { at: new Date(now).toISOString(), why } };
+}
+
+/**
+ * Why a fix session is not launched yet, or null when it may be (#361): its last launch failed less
+ * than FIX_RETRY_MS ago. The words stay the same while it waits: one problem on /agents, not one per pass.
+ */
+export function fixLaunchWait(state: State, title: string, now: number): string | null {
+  const failed = state.fixes?.[title]?.failed;
+  const again = failed ? Date.parse(failed.at) + FIX_RETRY_MS : NaN;
+  return now < again ? `its fix session could not be started (${failed!.why}), tried again after ${new Date(again).toISOString().slice(11, 16)} UTC` : null;
 }
 
 /** The fix sessions that hold an issue's session: live, of that issue. */
@@ -3090,15 +3110,17 @@ export async function pass(cfg: Config, state: State): Promise<void> {
           continue;
         }
         const dir = pathOf(pr.repository) ?? s.path;
-        const blocked = fixBlocked(pr.repository, ref, sessions, fixes) ?? (await uncommitted(dir));
+        const title = fixTitle(pr, next.round, ref);
+        // after a failed launch nothing is tried, not even git status, until FIX_RETRY_MS are over (#361)
+        const retry = fixLaunchWait(state, title, Date.now());
+        const blocked = retry ?? fixBlocked(pr.repository, ref, sessions, fixes) ?? (await uncommitted(dir));
         if (blocked) {
           report.note = `review round ${next.round} of ${short} waits: ${blocked}`;
           // a checkout only a person can clean up is a problem, not a turn to wait for (rc29)
-          if (blocked.includes('uncommitted')) problems.push(`${s.title}: ${report.note}`);
+          if (retry || blocked.includes('uncommitted')) problems.push(`${s.title}: ${report.note}`);
           handed = true;
           continue;
         }
-        const title = fixTitle(pr, next.round, ref);
         log(`starting ${title} in ${dir} for review ${nextOnes.map((r) => r.id).join(' and ')} (${nextOnes.map((r) => r.verdict).join(' / ')})${cfg.dryRun ? ' (dry run)' : ''}`);
         handed = true;
         if (cfg.dryRun) continue;
@@ -3111,7 +3133,13 @@ export async function pass(cfg: Config, state: State): Promise<void> {
             run('agent-deck', fixLaunchArgs(cfg, title, dir, file), { timeout: 180_000 }),
           );
         } catch (e) {
-          report.note = `review round ${next.round} of ${short}: its fix session could not be started, tried again next pass: ${(e as Error).message.split('\n')[0]}`;
+          // agent-deck's reason is the last line of its stderr; the first line of the message is only the command
+          const err = e as Error & { stderr?: string };
+          const why = err.stderr?.trim().split('\n').at(-1) || err.message.split('\n')[0]!;
+          fixLaunchFailed(state, title, { session: s.id, reviews: nextOnes.map((r) => r.id) }, why, Date.now());
+          saveState(state);
+          report.note = `review round ${next.round} of ${short} waits: ${fixLaunchWait(state, title, Date.now())}`;
+          problems.push(`${s.title}: ${report.note}`);
           log(`${title}: ${report.note}`);
           continue;
         }
