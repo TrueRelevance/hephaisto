@@ -33,7 +33,7 @@
 
   <ItemGroup Label="LLM">
     <!-- Markdig renders GitHub's markdown in the planner, with raw HTML switched off (SafeMarkdown). -->
-    <PackageVersion Include="Markdig" Version="1.4.0" />
+    <PackageVersion Include="Markdig" Version="1.8.0" />
     <!-- Google.GenAI ships AsIChatClient(model) in-box, so no adapter layer. -->
     <PackageVersion Include="Google.GenAI" Version="2.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
