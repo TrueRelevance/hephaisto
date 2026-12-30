@@ -45,10 +45,10 @@
     <PackageVersion Include="OpenAI" Version="2.15.0" />
     <!-- McpClientTool derives from AIFunction, so grafana-mcp tools drop straight
          into ChatOptions.Tools. -->
-    <PackageVersion Include="ModelContextProtocol" Version="2.2.0" />
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.2.0" />
+    <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
     <!-- The server side (#157): /mcp over stateless streamable HTTP, [Authorize] on tools. -->
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="Kubernetes">
