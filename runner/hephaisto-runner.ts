@@ -435,6 +435,8 @@ export interface State {
   messages?: Record<string, number[]>;
   /** The fix sessions started, by title: whose reviews they carry and how often the round stopped unanswered (rc29). */
   fixes?: Record<string, FixRecord>;
+  /** The issues whose messages agent-deck last refused to deliver, by reference: when, and why. */
+  refused?: Record<string, { at: string; why: string }>;
   /** The head each pull request's last packet was written for, by `owner/repo#n` in lower case. */
   packets?: Record<string, string>;
 }
@@ -1138,6 +1140,22 @@ export function fixLaunchWait(state: State, title: string, now: number): string 
   const failed = state.fixes?.[title]?.failed;
   const again = failed ? Date.parse(failed.at) + FIX_RETRY_MS : NaN;
   return now < again ? `its fix session could not be started (${failed!.why}), tried again after ${new Date(again).toISOString().slice(11, 16)} UTC` : null;
+}
+
+/** How long an issue's messages wait after agent-deck refused them: a refusal takes 14 s, and on every pass it holds up everything else. */
+export const MESSAGE_RETRY_MS = 10 * 60_000;
+
+/** Why an issue's messages are not tried yet, or null when they may be: agent-deck refused them less than MESSAGE_RETRY_MS ago. */
+export function messageWait(state: State, ref: string, now: number): string | null {
+  const refused = state.refused?.[ref.toLowerCase()];
+  const again = refused ? Date.parse(refused.at) + MESSAGE_RETRY_MS : NaN;
+  return now < again ? `agent-deck did not deliver them (${refused!.why}), tried again after ${new Date(again).toISOString().slice(11, 16)} UTC` : null;
+}
+
+/** agent-deck's reason for a failed call: the last line of its stderr; the first line of the message is only the command. */
+export function failureReason(e: unknown): string {
+  const err = e as Error & { stderr?: string };
+  return err.stderr?.trim().split('\n').at(-1) || err.message.split('\n')[0]!;
 }
 
 /** The fix sessions that hold an issue's session: live, of that issue. */
@@ -3060,6 +3078,9 @@ export async function pass(cfg: Config, state: State): Promise<void> {
         if (pending.length && !canTakeMessage(s.status)) {
           report.note = `${pending.length} message(s) from the planner wait for the agent's turn to end (${s.status})`;
           handed = true;
+        } else if (pending.length && messageWait(state, ref, Date.now())) {
+          report.note = `${pending.length} message(s) from the planner wait: ${messageWait(state, ref, Date.now())}`;
+          handed = true;
         } else if (pending.length) {
           // A person's message alone, the deployment checks in a later turn (rc7).
           const now = nextMessages(pending);
@@ -3067,15 +3088,24 @@ export async function pass(cfg: Config, state: State): Promise<void> {
           handed = true;
           if (!cfg.dryRun) {
             // Recorded even when unconfirmed, as a review is: a retry would type into the pane again.
-            const sent = await withMessageFile(messageText(ref, now), (file) =>
-              run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
-            );
+            let sent: { stderr: string };
+            try {
+              sent = await withMessageFile(messageText(ref, now), (file) =>
+                run('agent-deck', ['session', 'send', '-q', '-message-file', file, s.id], { timeout: 120_000 }),
+              );
+            } catch (e) {
+              (state.refused ??= {})[ref.toLowerCase()] = { at: new Date().toISOString(), why: failureReason(e) };
+              saveState(state);
+              report.note = `${pending.length} message(s) from the planner wait: ${messageWait(state, ref, Date.now())}`;
+              throw new Error(`agent-deck did not deliver them: ${failureReason(e)}`);
+            }
+            delete state.refused?.[ref.toLowerCase()];
             if (sent.stderr.trim()) report.note = `a message from the planner was sent, but agent-deck could not confirm it arrived: look at the session`;
             markHanded(state, ref, now);
           }
         }
       } catch (e) {
-        log(`${s.title}: its messages could not be read: ${(e as Error).message.split('\n')[0]}`);
+        log(`${s.title}: its messages could not be handed on: ${(e as Error).message.split('\n')[0]}`);
       }
     }
     try {
@@ -3133,9 +3163,7 @@ export async function pass(cfg: Config, state: State): Promise<void> {
             run('agent-deck', fixLaunchArgs(cfg, title, dir, file), { timeout: 180_000 }),
           );
         } catch (e) {
-          // agent-deck's reason is the last line of its stderr; the first line of the message is only the command
-          const err = e as Error & { stderr?: string };
-          const why = err.stderr?.trim().split('\n').at(-1) || err.message.split('\n')[0]!;
+          const why = failureReason(e);
           fixLaunchFailed(state, title, { session: s.id, reviews: nextOnes.map((r) => r.id) }, why, Date.now());
           saveState(state);
           report.note = `review round ${next.round} of ${short} waits: ${fixLaunchWait(state, title, Date.now())}`;

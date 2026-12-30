@@ -109,6 +109,9 @@ import {
   fixLaunchArgs,
   fixLaunchFailed,
   fixLaunchWait,
+  failureReason,
+  messageWait,
+  MESSAGE_RETRY_MS,
   fixPrompt,
   fixTitle,
   liveFixes,
@@ -1130,4 +1133,17 @@ test('the prompt for pen notes carries them as written, and merges only the vers
   assert.match(m, /--match-head-commit/);
   assert.match(m, /Never use `--admin`, never tag a release/);
   assert.match(m, /Write one line to `\/f\/n\.done`/);
+});
+
+test('messages agent-deck refused wait, instead of holding up every pass', () => {
+  const t0 = Date.parse('2026-12-30T10:00:00Z');
+  const state: State = { handed: {}, refused: { 'acme/plan#3': { at: new Date(t0).toISOString(), why: 'no prompt' } } };
+  assert.equal(messageWait(state, 'Acme/plan#3', t0 + 30_000), 'agent-deck did not deliver them (no prompt), tried again after 10:10 UTC');
+  assert.equal(messageWait(state, 'acme/plan#3', t0 + MESSAGE_RETRY_MS), null);
+  assert.equal(messageWait(state, 'acme/plan#4', t0), null, 'another issue does not wait');
+});
+
+test("a failed call's reason is the last line of its stderr, else the first of its message", () => {
+  assert.equal(failureReason(Object.assign(new Error('Command failed: agent-deck\nmore'), { stderr: 'warning\nno prompt\n' })), 'no prompt');
+  assert.equal(failureReason(new Error('Command failed: agent-deck\nmore')), 'Command failed: agent-deck');
 });
